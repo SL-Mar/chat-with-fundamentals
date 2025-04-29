@@ -1,33 +1,39 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faHome, faInfoCircle, faEnvelope,
   faBookOpen, faCog, faCodeBranch, faSignOutAlt, faHandshake
 } from '@fortawesome/free-solid-svg-icons';
-import Link from 'next/link';
+import { api } from '../lib/api'; // Adjust path if needed
 
 const Header = () => {
   const router = useRouter();
 
   const handleLogout = async () => {
     try {
-      await fetch('http://localhost:8000/shutdown', { method: 'POST' });
-      router.push('/goodbye');
+      fetch('http://localhost:8000/shutdown', { method: 'POST' });
+  
+      setTimeout(() => {
+        window.location.href = '/goodbye';
+      }, 300);
     } catch (error) {
-      console.error('Logout failed', error);
+      console.error('Shutdown failed', error);
+      window.location.href = '/goodbye';
     }
   };
-
+  
+  
   return (
     <header className="flex flex-col items-center p-4 bg-gray-200 dark:bg-gray-800">
       <h1 className="text-3xl font-bold text-gray-800 dark:text-gray-200">
         Chat with Fundamentals
       </h1>
       <p className="text-sm text-gray-600 dark:text-gray-400">
-        Local-first Equity Research with EODHD APIs
+        Equity Research with EODHD APIs
       </p>
 
       <nav className="mt-2 w-full flex justify-center">
