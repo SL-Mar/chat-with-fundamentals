@@ -4,7 +4,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../../../lib/api';
 import { ReturnsResponse } from '../../../types/equity';
-import ReturnsAnalytics from '../../ReturnsAnalytics';
+import HistogramChart from '../../HistogramChart';
 
 interface ReturnsTabProps {
   ticker: string;
@@ -90,9 +90,9 @@ export default function ReturnsTab({ ticker }: ReturnsTabProps) {
         <div className="mb-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-2xl font-bold text-slate-200">Returns Distribution & Beta Analysis</h2>
+              <h2 className="text-2xl font-bold text-slate-200">Returns Distribution</h2>
               <p className="text-sm text-slate-400 mt-1">
-                Statistical analysis of daily returns and correlation with benchmark
+                Statistical analysis of daily returns frequency
               </p>
             </div>
           </div>
@@ -144,31 +144,8 @@ export default function ReturnsTab({ ticker }: ReturnsTabProps) {
           </div>
         </div>
 
-        {/* Returns Analytics Component */}
-        <ReturnsAnalytics data={returnsData} />
-
-        {/* Additional Info */}
-        <div className="mt-6 bg-blue-900/20 border border-blue-700 rounded-lg p-4">
-          <h3 className="text-sm font-semibold text-blue-300 mb-2">📊 Understanding These Metrics</h3>
-          <div className="text-xs text-blue-200 space-y-1">
-            <p>
-              <strong>Returns Distribution:</strong> Shows the frequency of daily returns. A normal distribution
-              suggests predictable behavior, while fat tails indicate extreme events.
-            </p>
-            <p>
-              <strong>Beta (β):</strong> Measures sensitivity to market movements. β &gt; 1 means more volatile than
-              market, β &lt; 1 means less volatile, β = 1 moves with market.
-            </p>
-            <p>
-              <strong>R² (R-squared):</strong> Shows how much of the stock's movement is explained by the benchmark.
-              Higher R² means stronger correlation with the market.
-            </p>
-            <p>
-              <strong>Alpha (α):</strong> The y-intercept of the regression line. Positive alpha suggests outperformance
-              independent of market movements.
-            </p>
-          </div>
-        </div>
+        {/* Histogram Chart */}
+        <HistogramChart data={returnsData} />
       </div>
     </div>
   );
