@@ -115,8 +115,14 @@ window.cwfViews = function (env) {
   const valid = (n) => n.isConnected;
   const caption = (b) =>
     labels[b.kind] + (["longs", "shorts", "heatmap"].includes(b.kind) ? " · " + market(b.area) : "");
+  function sameName(v) {
+    return v.id && items.some((item) => item.id !== v.id && item.program.name === v.program.name);
+  }
+  function viewLabel(v) {
+    return sameName(v) ? v.program.name + " #" + v.id : v.program.name;
+  }
   function deleteIcon(v) {
-    const label = esc("Delete View “" + v.program.name + "”");
+    const label = esc("Delete View “" + viewLabel(v) + "”");
     return `<button type="button" class="view-delete" data-act="deleteView" data-id="${v.id}" title="${label}" aria-label="${label}"></button>`;
   }
   function sidebar() {
@@ -125,7 +131,7 @@ window.cwfViews = function (env) {
         .map((v) => {
           const isCurrent = active?.id === v.id && env.info().page === "view";
           return `<div class="view-entry${isCurrent ? " current" : ""}">
-          <button type="button" class="view-open${isCurrent ? " active" : ""}" data-act="view" data-id="${v.id}" title="${esc(v.program.name)}"${isCurrent ? ' aria-current="page"' : ""}><i aria-hidden="true">${icons[v.program.blocks[0]?.kind] || "◇"}</i><span>${esc(v.program.name)}</span></button>
+          <button type="button" class="view-open${isCurrent ? " active" : ""}" data-act="view" data-id="${v.id}" title="${esc(viewLabel(v))}"${isCurrent ? ' aria-current="page"' : ""}><i aria-hidden="true">${icons[v.program.blocks[0]?.kind] || "◇"}</i><span>${esc(v.program.name)}</span>${sameName(v) ? `<small class="copy-id">#${v.id}</small>` : ""}</button>
           ${deleteIcon(v)}
         </div>`;
         })
@@ -134,9 +140,10 @@ window.cwfViews = function (env) {
   async function deleteSavedView(id) {
     const target = id ? items.find((item) => item.id === id) : active;
     if (!target?.id) return;
+    const label = viewLabel(target);
     if (
       !confirm(
-        `Delete “${target.program.name}” and its notes? This removes the View on all paired devices. Your journal and market data will stay.`,
+        `Delete “${label}” and its notes? This removes the View on all paired devices. Your journal and market data will stay.`,
       )
     )
       return;
@@ -159,8 +166,17 @@ window.cwfViews = function (env) {
         sidebar();
         if (env.info().page === "company") render();
       }
-    } else sidebar();
-    say("Deleted “" + target.program.name + "”.");
+    } else {
+      sidebar();
+      // Keep the open View's label in sync without rebuilding charts or in-progress edits.
+      const title = $(".view-head .view-name");
+      if (title && active?.id) {
+        title.textContent = viewLabel(active);
+        const trash = $(".view-head .view-delete");
+        if (trash) trash.outerHTML = deleteIcon(active);
+      }
+    }
+    say("Deleted “" + label + "”.");
   }
   async function init() {
     items = (await api("views", { action: "list" })).items;
@@ -276,7 +292,7 @@ window.cwfViews = function (env) {
   function view() {
     const p = current(),
       empty = !p.blocks.length;
-    return `<div class="view-head"><div class="line"><button class="view-name" data-act="rename" title="Rename View">${esc(p.name)}</button><small>${active.id ? "Saved locally" : "Draft"}</small></div>
+    return `<div class="view-head"><div class="line"><button class="view-name" data-act="rename" title="Rename View">${esc(viewLabel(active))}</button><small>${active.id ? "Saved locally" : "Draft"}</small></div>
    <div class="line">${previousProgram ? btn("undo", "Undo", "", "ghost") : ""}${!empty ? btn("refreshView", "↻", "", "ghost") : ""}${btn("blockPicker", "＋ Block", "", "primary")}${active?.id ? deleteIcon(active) : ""}${btn("viewMenu", "•••", "", "ghost")}</div></div>
    <div id="canvas" class="${empty ? "blank" : ""}">${
      empty
@@ -1232,7 +1248,7 @@ window.cwfViews = function (env) {
         return;
       case "viewMenu":
         return popup(
-          current().name,
+          viewLabel(active),
           `<div class="actions">${btn("rename", "Rename")}${btn("cloneView", "Duplicate")}${active.id ? btn("deleteView", "Delete View", "", "neg") : ""}</div><details><summary>Inspect all rules</summary><pre>${esc(JSON.stringify(current(), (k, x) => (k === "note" ? undefined : x), 2))}</pre></details>`,
         );
       case "rename":

@@ -82,7 +82,7 @@ Simple momentum requests, linked daily, weekly or monthly charts and named FX pa
 
 ## Build a View
 
-Use the trash icon next to a saved View to remove it. Confirm the name before deleting. This removes its layout and notes from the shared library on desktop and phone. The journal and data stay in place. The editor supports 15 block types, up to 12 blocks per model-generated layout and 24 per saved View. New data sources and calculations require an implementation in the app.
+Use the trash icon next to a saved View to remove it. When names match, the sidebar and confirmation show a unique number for each View. This removes its layout and notes from the shared library on desktop and phone. The journal and data stay in place. The editor supports 15 block types, up to 12 blocks per model-generated layout and 24 per saved View. New data sources and calculations require an implementation in the app.
 
 | Block | What you can do |
 | --- | --- |

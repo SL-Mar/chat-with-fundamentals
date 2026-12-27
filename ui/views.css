@@ -247,8 +247,15 @@ dialog,
 }
 #viewList .view-open {
   min-width: 0;
-  padding-right: 2px;
+  padding-right: 0;
   gap: 8px;
+}
+#viewList .view-open .copy-id {
+  margin-left: -4px;
+  color: var(--muted);
+  font-size: 11px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 #viewList .view-open i {
   flex: none;

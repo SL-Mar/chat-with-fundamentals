@@ -211,12 +211,46 @@ def exercise(exe, folder, photos):
             assert pc.locator("#viewList .view-delete").count() == 0
             pc.locator("[data-act=idea]").nth(0).click()
             pc.locator(".stock-row").nth(4).wait_for()
+            pc.locator("[data-act=viewMenu]").click()
+            pc.locator("[data-act=cloneView]").click()
+            pc.locator("#viewList .view-entry").nth(1).wait_for()
+            pc.locator(".view-name").click()
+            pc.locator("#viewTitle").fill("Swing watch")
+            pc.locator("[data-act=nameView]").click()
+            badges = pc.locator("#viewList .copy-id")
+            badges.nth(1).wait_for()
+            check_icons(pc, False)
+            tags = badges.all_inner_texts()
+            assert len(set(tags)) == 2
+            active_tag = pc.locator("#viewList .current .copy-id").inner_text()
+            assert pc.locator(".view-name").inner_text() == "Swing watch " + active_tag
+            phone.reload()
+            phone.locator("#compose").wait_for()
+            phone.locator("#railShow").click()
+            phone.locator("#viewList .copy-id").nth(1).wait_for()
+            phone.wait_for_timeout(300)
+            check_icons(phone, True)
+            assert phone.locator("#viewList .copy-id").all_inner_texts() == tags
+            for page in [pc, phone]:
+                assert page.locator("#viewList .view-open span").evaluate_all(
+                    "a=>a.every(n=>n.scrollWidth<=n.clientWidth+1)"
+                )
+            if photos:
+                pc.screenshot(path=str(photos / "duplicates.png"))
+                phone.screenshot(path=str(photos / "duplicates-phone.png"))
+            remove(pc, "Swing watch " + next(t for t in tags if t != active_tag), True)
+            assert badges.count() == 0
+            assert pc.locator(".view-name").inner_text() == "Swing watch"
+            assert (
+                pc.locator(".view-head .view-delete").get_attribute("aria-label")
+                == "Delete View “Swing watch”"
+            )
             remove(pc, "Swing watch", True)
             pc.locator(".chat-welcome").wait_for()
             assert not errors, errors[:2]
             browser.close()
             print(
-                "PASS paired fixture, origin, session, icons, cancellation, inactive and active deletion, last View, shared persistence"
+                "PASS paired fixture, origin, session, icons, cancellation, inactive and active deletion, duplicate labels, last View, shared persistence"
             )
     finally:
         for p in (paired, desktop):
