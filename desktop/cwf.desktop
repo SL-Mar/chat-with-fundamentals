@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CWF · Chat with Fundamentals
+Comment=Briefing de marché et scénarios de swing trading
+Exec=cwf
+Icon=cwf
+Terminal=true
+Categories=Office;Finance;
+StartupNotify=false

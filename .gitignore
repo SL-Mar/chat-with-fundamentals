@@ -37,3 +37,10 @@ out/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local Rust workspace
+/target/
+*.cwf.json
+*.key
+.env.*
+/private/

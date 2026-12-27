@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0a1119" />
+    <title>CWF · Chat with Fundamentals</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="shell top">
+        <button class="brand" data-act="brief" aria-label="Chat with Fundamentals">
+          <svg
+            viewBox="0 0 42 42"
+            width="38"
+            height="38"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3"
+          >
+            <path d="M32 29A16 16 0 1 1 34 12" />
+            <path d="M14 26V17M21 28V12M28 24V16M35 32V21" /></svg
+          >CWF
+        </button>
+        <nav aria-label="Navigation">
+          <button data-nav="brief" data-act="brief">Briefing</button>
+          <button data-nav="company" data-act="company">Analyse</button>
+          <button data-nav="screen" data-act="screen">Screener</button>
+          <button data-nav="journal" data-act="journal">Journal</button>
+        </nav>
+        <div class="actions">
+          <button id="status" data-act="settings" class="ghost">Ollama</button
+          ><button class="primary" data-act="data">+ Données</button>
+        </div>
+      </div>
+    </header>
+    <main class="shell">
+      <div id="alert" role="alert" hidden></div>
+      <div id="main"><p>Lecture des marchés locaux…</p></div>
+      <noscript>Activez JavaScript dans votre navigateur.</noscript>
+    </main>
+    <footer class="shell">
+      <span>Chat with Fundamentals · Recherche personnelle · Aucun ordre transmis</span
+      ><button data-act="settings" class="link">Réglages et confidentialité</button>
+    </footer>
+    <dialog id="modal" aria-labelledby="modalHeading"></dialog>
+    <div id="notice" role="status" hidden></div>
+  </body>
+</html>

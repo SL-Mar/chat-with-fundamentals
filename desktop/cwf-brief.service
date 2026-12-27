@@ -1,0 +1,11 @@
+[Unit]
+Description=CWF private market briefing from local snapshots
+ConditionPathExists=%h/.local/share/cwf/markets.json
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/cwf --notify-brief
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=90

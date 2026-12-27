@@ -1,0 +1,12 @@
+[Unit]
+Description=CWF Paris and US briefings at 09:30 and 15:30 Europe/Paris
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:30:00 Europe/Paris
+OnCalendar=Mon..Fri *-*-* 15:30:00 Europe/Paris
+AccuracySec=1s
+Persistent=false
+Unit=cwf-brief.service
+
+[Install]
+WantedBy=timers.target
