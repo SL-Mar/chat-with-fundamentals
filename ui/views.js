@@ -788,6 +788,38 @@ window.cwfViews = function (env) {
     if (!studyData) studyData = await api("hourly", { mode: "saved" });
     popup("SPY · One-hour replay", studyHtml(studyData));
   }
+  function direction(returnValue) {
+    if (!Number.isFinite(returnValue)) return "unavailable";
+    return returnValue > 0 ? "up" : returnValue < 0 ? "down" : "flat";
+  }
+  function chartReading(el, data, ticker, interval) {
+    const closes = data.slice(-11).map((row) => row[1]);
+    const box = el.querySelector(".appraisal");
+    if (!box) return "";
+    const local = document.createElement("div");
+    local.className = "chart-reading";
+    box.prepend(local);
+    if (closes.length < 11 || closes.some((c) => !Number.isFinite(c) || c <= 0)) {
+      local.textContent = "Need eleven valid closes to compare two five-bar moves.";
+      return "";
+    }
+    const last = closes[10];
+    const recent = last / closes[5] - 1;
+    const previous = closes[5] / closes[0] - 1;
+    const before = closes.slice(0, 10);
+    const position = last > Math.max(...before) ? "above" : last < Math.min(...before) ? "below" : "inside";
+    local.textContent = `Calculated · Last 5 bars ${pct(recent)} · Previous 5 ${pct(previous)} · Latest close ${position} the prior 10-close range.`;
+    // The local model only needs the measured directions. Keep exact values and
+    // equal-length window comparisons on screen even when commentary is withheld.
+    return JSON.stringify({
+      ticker,
+      interval: intervals[interval],
+      recentMove: direction(recent),
+      precedingMove: direction(previous),
+      windows: "equal length",
+      latestClose: position + " the preceding range of closes",
+    });
+  }
   async function appraisal(el, b, data) {
     const node = el.querySelector(".appraisal p");
     if (!node || !valid(node)) return;
@@ -847,14 +879,13 @@ window.cwfViews = function (env) {
         input = JSON.stringify(
           names.map((t) => ({
             ticker: t,
-            return: r?.audit?.rows[t]?.momentum,
-            fiveSessionReturn: rows.get(t)?.prices?.tape?.week,
+            rankingDirection: direction(r?.audit?.rows[t]?.momentum),
+            fiveSessionDirection: direction(rows.get(t)?.prices?.tape?.week),
             priceCheck: rows.get(t)?.prices?.review?.problem
               ? "hold"
               : planFor(rows.get(t)?.prices?.review)?.side || "mixed",
             period: b.days,
-            price: rows.get(t)?.prices?.tape?.close,
-            facts: facts(t).values.slice(0, 2),
+            hasHeadline: Boolean(rows.get(t)?.news?.length),
           })),
         );
         break;
@@ -874,12 +905,12 @@ window.cwfViews = function (env) {
         if (!valid(node)) return;
         node.innerHTML = `<div class="ohlc"></div><div class="tv-slot"></div><div class="chart-meta"><small>${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : "Through last available close"}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
         plot(node.querySelector(".tv-slot"), data, t.endsWith(".FOREX"));
-        input = JSON.stringify({
-          ticker: t,
-          interval: b.interval,
-          columns: "time, close, volume, adjusted, open, high, low",
-          candles: data.slice(-12),
-        });
+        input = chartReading(el, data, t, b.interval);
+        if (!input) {
+          const note = el.querySelector(".appraisal p");
+          if (note) note.textContent = "Waiting for enough chart history.";
+          return;
+        }
         break;
       }
       case "fundamentals":

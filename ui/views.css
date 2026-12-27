@@ -632,6 +632,13 @@ body:is([data-view="view"], [data-view="brief"], [data-view="company"]) #main {
   background: #1f1c25;
   padding: 11px 16px;
 }
+.chart-reading {
+  font-size: 14px;
+  line-height: 1.55;
+  margin-bottom: 8px;
+  color: #e0eae5;
+  font-variant-numeric: tabular-nums;
+}
 .appraisal small {
   color: #c7aff7;
   font-weight: 620;

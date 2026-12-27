@@ -213,10 +213,14 @@ def browse(exe, out=None):
                     if w == 1440:
                         action("newView").first.click()
                         field = page.locator("#compose textarea")
+
                         def request_view(text):
                             field.fill(text)
                             field.press("Enter")
-                        request_view("Show the five strongest US momentum stocks with candles, financials and news.")
+
+                        request_view(
+                            "Show the five strongest US momentum stocks with candles, financials and news."
+                        )
                         page.locator(".rank-table").wait_for()
                         assert page.locator(".stock-row").count() == 5
                         assert field.input_value() == ""
@@ -224,14 +228,30 @@ def browse(exe, out=None):
                         page.locator(".tv-slot canvas").first.wait_for()
                         assert page.locator("[data-grain]").input_value() == "1W"
                         assert page.locator(".stock-row").count() == 5
+                        page.locator("[data-kind=candles] [data-act=attach]").click()
+                        reading = page.locator(".chart-reading")
+                        reading.wait_for()
+                        weekly = reading.inner_text()
+                        assert "Last 5 bars" in weekly and "Previous 5" in weekly
+                        assert "Ollama" in page.locator(".appraisal p").inner_text()
+                        page.locator("[data-grain]").select_option("1D")
+                        page.wait_for_function(
+                            "prior => { const r = document.querySelector('.chart-reading'); return r && r.innerText !== prior }",
+                            arg=weekly,
+                        )
+                        assert "prior 10-close range" in reading.inner_text()
                         action("newView").first.click()
                         request_view("Monitor EUR/USD, GBP/USD and macro yields.")
                         page.locator(".fx-item").first.wait_for()
                         assert page.locator(".fx-item").count() == 2
                         assert page.locator("[data-kind=macro]").count() == 1
                         action("newView").first.click()
-                        request_view("Show the five best swing stocks with a custom yield filter.")
-                        page.locator(".answer").get_by_text("Start Ollama", exact=False).wait_for()
+                        request_view(
+                            "Show the five best swing stocks with a custom yield filter."
+                        )
+                        page.locator(".answer").get_by_text(
+                            "Start Ollama", exact=False
+                        ).wait_for()
                         assert page.locator(".view-block").count() == 0
                     page.close()
                     print(
@@ -246,8 +266,10 @@ def browse(exe, out=None):
 
 if __name__ == "__main__":
     browse(
-        sys.argv[1]
-        if len(sys.argv) > 1
-        else root / "target/release/chat-with-fundamentals",
+        (
+            sys.argv[1]
+            if len(sys.argv) > 1
+            else root / "target/release/chat-with-fundamentals"
+        ),
         sys.argv[2] if len(sys.argv) > 2 else None,
     )
