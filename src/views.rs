@@ -68,7 +68,12 @@ impl Block {
                 self.interval.as_str(),
                 "1D" | "1W" | "1M" | "5m" | "15m" | "30m" | "1h"
             )
-            || self.symbols.len() > 10
+            || self.symbols.len()
+                > if matches!(self.kind.as_str(), "longs" | "shorts") {
+                    30
+                } else {
+                    10
+                }
             || self.symbols.iter().any(|s| !symbol(s))
             || self.note.chars().count() > 2500
             || (!self.note.is_empty() && self.kind != "note")
@@ -83,7 +88,17 @@ impl Block {
                     && self.symbols[0] != self.symbols[1]
                     && matches!(self.days, 20 | 60 | 120 | 252)
             }
-            "longs" | "shorts" => matches!(self.days, 5 | 21) && n == 0,
+            "longs" | "shorts" => {
+                let suffix = if self.area == "fr" { ".PA" } else { ".US" };
+                matches!(self.days, 5 | 21)
+                    && self.symbols.iter().all(|t| t.ends_with(suffix))
+                    && self
+                        .symbols
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == n
+            }
             "candles" => {
                 n <= 1 && (!self.interval.ends_with(['m', 'h']) || self.symbols == ["SPY.US"])
             }
@@ -221,7 +236,26 @@ pub fn store(source: &str, ticker: &str, body: &Value) -> Check<()> {
     if !matches!(source, "news" | "accounts" | "prices" | "ecb") {
         return Err(INVALID);
     }
-    sql(db()?.execute(
+    write_snapshot(&mut db()?, source, ticker, body)
+}
+
+fn write_snapshot(db: &mut Connection, source: &str, ticker: &str, body: &Value) -> Check<()> {
+    // Desktop and phone may finish their requests in a different order.
+    let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+    if source == "prices" {
+        let date = body["tape"]["date"]
+            .as_str()
+            .filter(|d| day(d))
+            .ok_or(INVALID)?;
+        if let Some(old) = cached(&tx, "prices", ticker)
+            && old["value"]["tape"]["date"]
+                .as_str()
+                .is_some_and(|prior| prior > date)
+        {
+            return Err("Newer prices are already saved. Reopen this View to refresh.");
+        }
+    }
+    sql(tx.execute(
         "INSERT OR REPLACE INTO cache VALUES(?,?,?,?)",
         params![
             source,
@@ -230,7 +264,7 @@ pub fn store(source: &str, ticker: &str, body: &Value) -> Check<()> {
             body.to_string()
         ],
     ))?;
-    Ok(())
+    sql(tx.commit())
 }
 pub fn cached(db: &Connection, source: &str, ticker: &str) -> Option<Value> {
     let (date, body): (String, String) = db
@@ -293,17 +327,36 @@ pub fn rank(input: Value) -> Check<Value> {
         days: b.days,
         ..Default::default()
     };
-    brief::selection(
-        &b.area,
-        chrono::Utc::now()
-            .with_timezone(&chrono_tz::Europe::Paris)
-            .date_naive(),
-        Some(rules),
-    )
+    let today = chrono::Utc::now()
+        .with_timezone(&chrono_tz::Europe::Paris)
+        .date_naive();
+    if b.symbols.is_empty() {
+        return brief::selection(&b.area, today, Some(rules));
+    }
+    let mut store = db()?;
+    let tx = sql(store.transaction())?;
+    let stocks = b
+        .symbols
+        .iter()
+        .map(|name| {
+            let bars = cached(&tx, "prices", name)
+                .and_then(|mut p| serde_json::from_value(p["value"]["bars"].take()).ok())
+                .unwrap_or_default();
+            let sector = cached(&tx, "accounts", name)
+                .map(|p| crate::accounts::string(&p["value"]["sector"]))
+                .unwrap_or_default();
+            crate::screen::Stock {
+                symbol: name.clone(),
+                sector,
+                bars,
+            }
+        })
+        .collect::<Vec<_>>();
+    brief::personal_selection(&b.area, today, rules, &stocks)
 }
 
 const EDITOR: &str = "You design saved financial Views in English. Answer the user in one brief sentence. If a concrete View or change is requested, set build=true. Write an exact, short implementation instruction preserving the user's constraints. No need to ask about defaults. The default swing View is five strongest 21-session momentum longs in the active market with integrated candles, fundamentals and news. Otherwise answer questions about features or ask for one missing detail, set build=false. Capabilities: longs, shorts, stock candles, fundamentals, news, risk sizing, daily Monte Carlo, pairs ratio and correlation, FX, yields, market briefing, heatmap, SPY study, watchlist, blank notes and an attached qualitative AI critique. No orders, forecasts or arbitrary code. No custom factors or price filters. If unsupported, say what is missing and set build=false. Return JSON.";
-const COMPILER: &str = "Compile the request to a COMPLETE JSON View program. No prose. Preserve unrelated existing blocks on edits. Keep the name short, English. Each block needs all fields. Defaults are area=active market (us or fr), interval=1D, count=5, days=21, symbols=[], width=full, appraisal=false. For a swing momentum list emit only one longs block (or shorts for weakest). It already shows candlesticks, fundamentals and news together. A long and short request needs both blocks. For momentum days=21 or 5. For pairs set two symbols and days=60. For forex include requested pairs such as EURUSD.FOREX, GBPUSD.FOREX, USDJPY.FOREX. For macro include a macro block. For US tickers use suffix .US, Paris .PA. For candles, news, risk, fundamentals or simulation use one explicit symbol or empty symbols to follow the selected row. Simulation uses 2 to 5 days. Intraday is supported only for SPY.US. Heatmap days=1,5,21. Watchlist requires symbols. All other symbols empty. Use half width for side by side blocks. For AI analysis set appraisal=true on the relevant block. Never invent individual tickers for rankings.";
+const COMPILER: &str = "Compile the request to a COMPLETE JSON View program. No prose. Preserve unrelated existing blocks on edits. Keep the name short, English. Each block needs all fields. Defaults are area=active market (us or fr), interval=1D, count=5, days=21, symbols=[], width=full, appraisal=false. For a swing momentum list emit only one longs block (or shorts for weakest). It already shows candlesticks, fundamentals and news together. A long and short request needs both blocks. For momentum days=21 or 5. For pairs set two symbols and days=60. For forex include requested pairs such as EURUSD.FOREX, GBPUSD.FOREX, USDJPY.FOREX. For macro include a macro block. For US tickers use suffix .US, Paris .PA. For candles, news, risk, fundamentals or simulation use one explicit symbol or empty symbols to follow the selected row. Simulation uses 2 to 5 days. Intraday is supported only for SPY.US. Heatmap days=1,5,21. Watchlist requires symbols. All other symbols empty. Use half width for side by side blocks. For AI analysis set appraisal=true on the relevant block. Never invent individual tickers for rankings. Preserve the symbols of existing personal lists exactly.";
 async fn structured(
     c: &Client,
     model: &str,
@@ -550,6 +603,19 @@ pub async fn design(c: &Client, input: Value) -> Check<Value> {
     if p.blocks.is_empty() {
         return Err(INVALID);
     }
+    // A generated edit must never turn a private list into a whole-market
+    // ranking, change its membership, or invent a new personal list.
+    let lists = |program: &Program| {
+        program
+            .blocks
+            .iter()
+            .filter(|b| matches!(b.kind.as_str(), "longs" | "shorts") && !b.symbols.is_empty())
+            .map(|b| b.symbols.clone())
+            .collect::<Vec<_>>()
+    };
+    if current.as_ref().map(lists).unwrap_or_default() != lists(&p) {
+        return Err("Personal lists can only be changed with Edit block. Your View is unchanged.");
+    }
     p.validate()?;
     Ok(json!({"message":text,"program":p}))
 }
@@ -635,6 +701,37 @@ mod tests {
         assert_eq!(p.blocks[1].kind, "macro");
     }
 
+    #[test]
+    fn late_import_cannot_replace_newer_prices() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE cache(source TEXT,symbol TEXT,asof TEXT,body TEXT,PRIMARY KEY(source,symbol))").unwrap();
+        let data = |date: &str| json!({"tape":{"date":date}});
+        write_snapshot(&mut db, "prices", "ABC.US", &data("2025-01-03")).unwrap();
+        assert!(write_snapshot(&mut db, "prices", "ABC.US", &data("2025-01-02")).is_err());
+        assert_eq!(
+            cached(&db, "prices", "ABC.US").unwrap()["value"],
+            data("2025-01-03")
+        );
+    }
+    #[test]
+    fn personal_lists_do_not_change_limits_of_other_blocks() {
+        let mut b: Block = serde_json::from_value(program()["blocks"][0].clone()).unwrap();
+        b.kind = "longs".into();
+        b.symbols = (1..=30).map(|i| format!("SYM{i}.US")).collect();
+        b.validate().unwrap();
+        b.symbols.push("SYM31.US".into());
+        assert!(b.validate().is_err());
+        b.symbols = vec!["SYM.US".into(), "SYM.US".into()];
+        assert!(b.validate().is_err());
+        b.symbols[1] = "SYM.PA".into();
+        assert!(b.validate().is_err());
+        b.area = "fr".into();
+        b.symbols[0] = "TWO.PA".into();
+        b.validate().unwrap();
+        b.kind = "watchlist".into();
+        b.symbols = (1..=11).map(|i| format!("SYM{i}.PA")).collect();
+        assert!(b.validate().is_err());
+    }
     #[test]
     fn rejects_script_or_bad_interval() {
         for (k, v) in [("kind", "script"), ("url", "file:///"), ("interval", "1s")] {

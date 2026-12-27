@@ -41,6 +41,17 @@ pub async fn asset(Path(name): Path<String>) -> Response {
                 include_str!("../desk/ui/connect.css")
             ),
         ),
+        "preview.css" => ("text/css", include_str!("../ui/preview.css")),
+        "preview.js" => (
+            "text/javascript",
+            concat!(
+                "(()=>{\n",
+                include_str!("../ui/preview-data.js"),
+                "\n",
+                include_str!("../ui/preview.js"),
+                "\n})();"
+            ),
+        ),
         "views.js" => ("text/javascript", include_str!("../ui/views.js")),
         "views.css" => ("text/css", include_str!("../ui/views.css")),
         "chart.js" => ("text/javascript", include_str!("../ui/chart.js")),

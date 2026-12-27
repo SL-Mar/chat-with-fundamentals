@@ -110,11 +110,18 @@ window.cwfViews = function (env) {
     appraisal: false,
     ...props,
   });
+  const momentum = (b) => ["longs", "shorts"].includes(b.kind);
+  const localMarket = (area) => !!env.info().brief.report?.[area]?.audit;
   const current = () => active?.program;
   const connected = () => env.info().connected;
   const valid = (n) => n.isConnected;
   const caption = (b) =>
-    labels[b.kind] + (["longs", "shorts", "heatmap"].includes(b.kind) ? " · " + market(b.area) : "");
+    labels[b.kind] +
+    (momentum(b) && b.symbols.length
+      ? " · My " + market(b.area) + " list"
+      : ["longs", "shorts", "heatmap"].includes(b.kind)
+        ? " · " + market(b.area)
+        : "");
   function sameName(v) {
     return v.id && items.some((item) => item.id !== v.id && item.program.name === v.program.name);
   }
@@ -176,6 +183,7 @@ window.cwfViews = function (env) {
         if (trash) trash.outerHTML = deleteIcon(active);
       }
     }
+    if (env.info().page === "home" && $("#resumeView")) render();
     say("Deleted “" + label + "”.");
   }
   async function init() {
@@ -276,6 +284,46 @@ window.cwfViews = function (env) {
     ],
     ["pairs", "Compare two stocks", "Compare AAPL.US and MSFT.US over 60 sessions."],
   ];
+  function recentList() {
+    const saved = items
+      .slice()
+      .reverse()
+      .find((item) => item.program.blocks.some((b) => momentum(b) && b.symbols.length));
+    if (!saved) return env.welcome();
+    const list = saved.program.blocks.find((b) => momentum(b) && b.symbols.length);
+    return `<section class="resume-list">
+      <button id="resumeView" data-act="view" data-id="${saved.id}" type="button">
+       <span class="resume-name"><strong>${esc(viewLabel(saved))}</strong><span>Open View ↗</span></span>
+       <small>${market(list.area)} · ${list.kind} · ${list.days} sessions · ${list.symbols.length} symbols</small>
+       <span class="resume-data" aria-live="polite">Reading saved prices…</span>
+      </button>
+      <div class="line">${btn("newList", "Rank a new list", list.area, "link")}${btn("guide", "Getting started", "", "link")}</div>
+    </section>`;
+  }
+  async function resume() {
+    const card = $("#resumeView");
+    if (!card) return;
+    const target = card.querySelector(".resume-data");
+    const list = items
+      .find((item) => item.id === Number(card.dataset.id))
+      ?.program.blocks.find((b) => momentum(b) && b.symbols.length);
+    if (!list) return;
+    try {
+      const r = await api("rank", list);
+      if (!valid(card)) return;
+      if (!r.coverage) {
+        target.textContent = r.missing?.length
+          ? "Ready to load daily prices"
+          : "Check prices and missing dates";
+        return;
+      }
+      const top = r.baskets.find((g) => g.side + "s" === list.kind).picks[0];
+      const change = movement(r, list);
+      target.innerHTML = `<span>${top ? `<b>${esc(top.symbol)}</b> ${gain(top.momentum)}` : "No matches"}${change ? " · " + esc(change.label) : ""}</span><small class="${r.date !== r.expected ? "warn" : ""}">${esc(r.date)}${r.date !== r.expected ? " · Stale" : ""}</small>`;
+    } catch {
+      target.textContent = "Open your list to check saved data.";
+    }
+  }
   function home() {
     const { brief, area } = env.info();
     const days = ["fr", "us"].map((k) => brief.report?.[k]).filter((x) => x?.date);
@@ -285,9 +333,9 @@ window.cwfViews = function (env) {
    <h1>What are you watching?</h1>
    <div class="answer" aria-live="polite">${esc(lastMessage)}</div>
    ${compose(true)}
-   <div class="suggestions">${ideas.map(([key, title], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[key]}</strong>${title}</button>`).join("")}</div>
-   ${days.length ? `<div class="home-brief">${summary()}<div class="home-markets">${days.map((x) => `<button data-act="marketOpen" data-id="${x.area}"><b>${esc(x.benchmark)}</b> ${gain(x.trend?.[0])}<small>${esc(x.date)}${x.expected !== x.date ? " · stale" : ""}</small></button>`).join("")}</div></div>` : env.welcome()}
-   ${stock ? `<div class="quick">Quick analysis ${btn("ticker", stock, stock, "link")} · ${btn("guide", "Getting started", "", "link")}</div>` : ""}</div></div>`;
+   ${days.length ? `<div class="suggestions">${ideas.map(([key, title], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[key]}</strong>${title}</button>`).join("")}</div>` : ""}
+   ${days.length ? `<div class="home-brief">${summary()}<div class="home-markets">${days.map((x) => `<button data-act="marketOpen" data-id="${x.area}"><b>${esc(x.benchmark)}</b> ${gain(x.trend?.[0])}<small>${esc(x.date)}${x.expected !== x.date ? " · stale" : ""}</small></button>`).join("")}</div></div>` : recentList()}
+   ${stock || days.length ? `<div class="quick">${stock ? btn("ticker", stock, stock, "link") + " · " : ""}${days.length ? btn("newList", "Rank my stocks", area, "link") + " · " + btn("guide", "Getting started", "", "link") : btn("demo", "Try public AAPL.US", "", "link")}</div>` : ""}</div></div>`;
   }
   function view() {
     const p = current(),
@@ -368,6 +416,27 @@ window.cwfViews = function (env) {
       p.blocks.push(block("candles", { interval: { daily: "1D", weekly: "1W", monthly: "1M" }[match[1]] }));
       return p;
     }
+    // Keep an explicit list separate from a broad-market request.
+    const request = q
+      .trim()
+      .match(
+        /^rank\s+([A-Z0-9_-]+\.(?:US|PA)(?:[,\s]+[A-Z0-9_-]+\.(?:US|PA))*)(?:\s+for\s+(longs|shorts))?(?:\s+over\s+(5|21)\s+sessions)?[.?]?$/i,
+      );
+    if (request) {
+      const symbols = [...new Set(request[1].toUpperCase().split(/[,\s]+/))];
+      const area = symbols[0].endsWith(".PA") ? "fr" : "us";
+      if (
+        symbols.length > 30 ||
+        symbols.some((s) => !symbolRe.test(s) || !s.endsWith(area === "us" ? ".US" : ".PA"))
+      )
+        throw Error("Rank up to 30 symbols from one market per list.");
+      return {
+        name: "My swing list",
+        blocks: [
+          block(request[2]?.toLowerCase() || "longs", { area, symbols, days: Number(request[3] || 21) }),
+        ],
+      };
+    }
     const words = text.split(" ");
     const allowed =
       "a an add build create find show me make the with and for of stocks stock names best strongest weakest top bottom momentum momentums long longs short shorts us american france paris french swing trade trades candidates candles candlesticks news latest headlines financials fundamentals view".split(
@@ -410,7 +479,7 @@ window.cwfViews = function (env) {
   async function send(q, i = -1) {
     if (designing || !q.trim()) return;
     if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
-      throw Error("Keep keys out of chat. Use the EODHD connection instead.");
+      throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
     const base = active;
     const names = extract(q);
     const stock = names[0] || selected;
@@ -454,12 +523,21 @@ window.cwfViews = function (env) {
           ),
       );
       if (!base && existing) return enter(existing);
+      if (i === 0 && !localMarket("us")) return configure(preset.blocks[0], -1, true);
       return save(preset);
     }
     const quick = quickView(q, base);
     if (quick) {
       prior = "";
       inputDraft = "";
+      const first = quick.blocks[0];
+      if (
+        !base?.program.blocks.length &&
+        momentum(first) &&
+        !first.symbols.length &&
+        !localMarket(first.area)
+      )
+        return configure(first, -1, true);
       answer("Saved locally · " + quick.blocks.map(caption).join(" + "));
       return save(quick, base);
     }
@@ -512,6 +590,17 @@ window.cwfViews = function (env) {
         "<p>This archive predates saved selection records. No reasons were reconstructed.</p>",
       );
     const r = a.rules;
+    const source = b.personal
+      ? "Personal list · " +
+        b.coverage +
+        " of " +
+        b.total +
+        " stocks have 22 matching sessions. Uses cached adjusted closes for returns and raw closes for price and turnover. Sector limits apply only where a sector is known. Missing sector for " +
+        b.unknownSector +
+        " of the matched symbols. No market benchmark is assumed."
+      : b.original
+        ? "The original paper portfolio supplied the shortlist and final order. The checks above apply within that list. Earlier exclusions by that portfolio are unavailable here."
+        : "The universe is the monthly membership in the local archive, up to 1,500 stocks. The benchmark is excluded.";
     const picks = b.baskets.flatMap((g) => g.picks.map((p) => p.symbol));
     const keys = [...new Set([...picks, ...Object.keys(a.rows)])];
     const options = keys.map((t) => `<option value="${esc(t)}">${esc(a.rows[t].reason)}</option>`).join("");
@@ -520,10 +609,10 @@ window.cwfViews = function (env) {
       `<div class="stack"><p>${esc(a.from)} to ${esc(a.last)} · ${keys.length} stocks · ${b.eligible} passed the data and liquidity checks</p>
    <div class="audit-picks">${picks.map((t) => btn("trace", t, t, "chip")).join("")}</div>
    <label>Inspect any included or excluded symbol<input id="auditTicker" list="auditList" autocomplete="off" placeholder="Type a symbol"></label><datalist id="auditList">${options}</datalist><div id="trace"></div>
-   <h3>How the sort works</h3><p>Longs rank by highest positive ${r.days}-session total return. Shorts rank by most negative return, putting stocks down over five sessions first. Ties use ticker order. Dividends are reinvested. At most ${r.sector} stocks from each named sector per side.</p>
-   <p>${b.original ? "The original paper portfolio supplied the shortlist and final order. The checks above apply within that list. Earlier exclusions by that portfolio are unavailable here." : "The universe is the monthly membership in the local archive, up to 1,500 stocks. The benchmark is excluded."}</p>
+   <h3>How the sort works</h3><p>Longs rank by highest positive ${r.days}-session return. Shorts rank by most negative return, putting stocks down over five sessions first. Ties use ticker order. ${b.personal ? "Returns use provider adjustments." : "Dividends are reinvested."} At most ${r.sector} stocks from each named sector per side.</p>
+   <p>${esc(source)}</p>
    <p>Paper size uses the smaller of ${r.weight}% per name and 15% divided by the number requested, on ${fmt(r.capital, 0)} in listing currency. Shares are capped at 0.1% of the smaller of last volume and mean 20-day volume. At least one share must fit.</p>
-   <p>A separate 50-session check can withhold levels for a daily move of 15% or more. News, financials and AI commentary have no vote in this ranking.</p>
+   <p>A separate 50-session check can withhold levels for a daily move of 15% or more. News, valuation ratios and AI commentary have no vote in this ranking. A sector tag can affect the diversification cap.</p>
    <details><summary>Market sentiment and warnings</summary><p>The signs of the benchmark over one and five sessions, the share advancing versus half, and the share above the 20-day average versus half each contribute +25, 0 or −25. At least 90% coverage is required. Bullish from +50, bearish from −50.</p>
    ${b.baskets.map((x) => `<p>${esc(x.side)} · ${esc(x.flags.join(" · "))}</p>`).join("")}</details></div>`,
     );
@@ -637,16 +726,80 @@ window.cwfViews = function (env) {
     const y = (v) => 3 + ((hi - v) * 51) / (hi - lo || 1);
     return `<svg class="candles" viewBox="0 0 ${data.length * 6} 58" preserveAspectRatio="none" role="img" aria-label="Daily candles through ${esc(data.at(-1)[0])}">${data.map(([d, c, , a, o, h, l], i) => `<g class="${c >= o ? "pos" : "neg"}"><title>${esc(d)} · O ${fmt(o)} · H ${fmt(h)} · L ${fmt(l)} · C ${fmt(c)}</title><path stroke="currentColor" d="M${6 * i + 3} ${y(h)}V${y(l)}"/><rect x="${6 * i + 1}" y="${Math.min(y(o), y(c))}" width="4" height="${Math.max(Math.abs(y(o) - y(c)), 1)}" fill="currentColor"/></g>`).join("")}</svg>`;
   }
+  function movement(report, b) {
+    const previous = report?.previous;
+    if (!previous) return;
+    const before = previous[b.kind],
+      now = report.baskets.find((g) => g.side + "s" === b.kind).picks.map((p) => p.symbol);
+    const joined = now.filter((t) => !before.includes(t)),
+      left = before.filter((t) => !now.includes(t));
+    const delta = (t) => (before.includes(t) ? before.indexOf(t) - now.indexOf(t) : null);
+    const changed = now.filter((t) => delta(t)).length;
+    return {
+      before,
+      now,
+      delta,
+      joined,
+      left,
+      label:
+        joined.length || left.length
+          ? joined.length + " in · " + left.length + " out"
+          : changed
+            ? changed + " moved"
+            : "Unchanged",
+    };
+  }
+  function showChanges(i) {
+    const r = reports.get(i),
+      b = current().blocks[i],
+      m = movement(r, b);
+    if (!m) return;
+    const rows = [...m.now, ...m.left].map((t) => {
+      const from = m.before.indexOf(t) + 1,
+        to = m.now.indexOf(t) + 1,
+        delta = from - to;
+      const explanation = !to
+        ? r.audit.rows[t]?.reason === "Selected"
+          ? "Changed side"
+          : r.audit.rows[t]?.reason || "Outside current universe"
+        : !from
+          ? "Entered"
+          : delta > 0
+            ? "Up " + delta
+            : delta < 0
+              ? "Down " + -delta
+              : "Held";
+      return `<tr><td>${btn("why", t, i + ":" + t, "link")}</td><td>${from || "·"}</td><td>${to || "·"}</td><td class="${!to ? "warn" : !from ? "pos" : sign(delta)}">${esc(explanation)}</td></tr>`;
+    });
+    popup(
+      "Since the previous close",
+      `<p>${esc(caption(b))} · ${b.days} sessions · ${esc(r.previous.date)} to ${esc(r.date)}</p>
+      ${rows.length ? env.table(["Symbol", "Then", "Now", "Change"], rows) : "<p>No selections at either close.</p>"}
+      <small>Recalculated with this View’s current rules and available history. Coverage went from ${r.previous.coverage}/${r.previous.total} to ${r.coverage}/${r.total}. ${r.personal ? "Both snapshots use the same list and current sector tags." : "Each date uses its own monthly universe."} Select a symbol to inspect the latest checks.</small>`,
+    );
+  }
+  function listTools(r, b, i) {
+    if (!r.personal) return "";
+    const n = r.missing?.length || b.symbols.length;
+    const units = n + " credit" + (n === 1 ? "" : "s");
+    return `<div class="list-tools"><span>${r.missing?.length === b.symbols.length ? "List saved · " + n + " symbols" : r.coverage + " of " + r.total + " histories aligned"} ${r.coverage && r.unknownSector ? `<small> · ${r.unknownSector} without sector</small>` : ""}</span><div class="line">${btn("configure", "Edit list", i, "link")}${btn("listPrices", r.missing?.length ? "Load " + n + " missing · " + units : "Update prices · " + units, i, "link")}</div></div>`;
+  }
   function rankRows(names, report, b, i) {
-    const cc = (t) => rows.get(t);
+    const cc = (t) => rows.get(t),
+      m = movement(report, b);
     const titles = report ? `${b.days}D return` : "5D return";
     const n = names.filter((t) => !cc(t)?.news?.length).length;
+    const financials = names.filter((t) => !facts(t).values.length).length;
+    const liquidity = report && financials === names.length,
+      setups = report && n === names.length;
+    const missingContext = report && !!(financials || n);
     const matches =
       report &&
       names.filter((t) => {
         const s = cc(t)?.prices;
         return (
           s?.tape?.date === report.date &&
+          s?.tape?.close === report.audit.rows[t]?.price &&
           !s?.review?.problem &&
           planFor(s?.review)?.side === report.audit.rows[t]?.side
         );
@@ -654,7 +807,7 @@ window.cwfViews = function (env) {
     const summary = report
       ? `${matches} of ${names.length} setups match the trend`
       : "Select a stock to inspect it";
-    return `<div class="rank-table"><div class="rank-grid grid-head"><span>Stock</span><span>28 sessions</span><span>${titles}</span><span>Close / Setup</span><span>Fundamentals</span><span>Latest headline</span></div>
+    return `${report ? listTools(report, b, i) : ""}<div class="rank-table${liquidity && setups ? " price-only" : ""}"><div class="rank-grid grid-head"><span>Stock</span><span>28 sessions</span><span>${titles}</span><span>Close / Setup</span><span>${liquidity ? "Median turnover" : "Fundamentals"}</span><span>${setups ? "Setup / Trigger" : "Latest headline"}</span></div>
    ${names
      .map((t, j) => {
        const r = cc(t),
@@ -668,18 +821,21 @@ window.cwfViews = function (env) {
          : plan
            ? `<small>${rec?.side && rec.side !== plan.side ? "Countertrend" : (plan.side === "long" ? "Long" : "Short") + " stop " + fmt(plan.stop)}</small>`
            : `<small>${v ? "Mixed" : "Missing close"}</small>`;
-       const same = !report || v?.date === report.date;
+       const same = !report || (v?.date === report.date && v?.close === rec?.price);
+       const technical = same && !test?.problem && test?.facts?.setup;
+       const trigger = technical && plan && plan.side === rec?.side ? plan.trigger : null;
        return `<div class="rank-grid stock-row ${t === selected ? "selected" : ""}" data-stock="${esc(t)}">
-      <div><div class="line">${report ? btn("why", String(j + 1), i + ":" + t, "rank-no") : ""}${btn("ticker", t, t, "ticker")}</div><small>${esc(rec?.sector || r?.company?.name || v?.date || "")}</small></div>
+      <div><div class="line">${report ? btn("why", String(j + 1), i + ":" + t, "rank-no") : ""}${btn("ticker", t, t, "ticker")}</div><small>${m && m.delta(t) !== 0 ? `<span class="rank-delta ${m.delta(t) === null ? "pos" : sign(m.delta(t))}">${m.delta(t) === null ? "New" : (m.delta(t) > 0 ? "↑" : "↓") + Math.abs(m.delta(t))}</span>` : ""}${rec?.sector || r?.company?.name ? esc(rec?.sector || r?.company?.name) : report ? `<span class="slot-number">#${j + 1} · </span>${b.days}D` : esc(v?.date)}</small></div>
       <button data-act="ticker" data-id="${esc(t)}" class="mini">${candles(s?.bars)}</button>
       <div><b>${gain(rec?.momentum ?? v?.week)}</b><small>${b.days === 21 && report ? "5D " + pct(rec?.week) : "1D " + pct(v?.day)}</small></div>
-      <div><b>${fmt(rec?.price ?? v?.close)}</b>${same ? status : '<small class="warn">Check dates</small>'}</div>
-      <div>${fundamentals(t, true)}</div><div>${newsLead(t)}</div></div>`;
+      <div><b>${fmt(rec?.price ?? v?.close)}</b>${same ? status : '<small class="warn">Check data</small>'}</div>
+      <div>${liquidity ? `<b>${short(rec.turnover)}</b><small>${short(rec.volume)} shares · 20D</small>` : report && !facts(t).values.length ? "<small>No ratios saved</small>" : fundamentals(t, true)}</div>
+      <div>${setups ? `<b>${esc(technical || (same ? "No setup" : "Check data"))}</b><small>${trigger ? "Trigger " + fmt(trigger) : "No aligned trigger"}</small>` : report && !r?.news?.length ? "<small>No saved headline</small>" : newsLead(t)}</div></div>`;
      })
      .join(
        "",
      )}</div><div class="rank-foot"><small>${report ? esc(report.date) + " · " + report.eligible + " eligible · " + (report.date === report.expected ? "Last close" : "Stale close") : "Local snapshots"} · ${summary}</small>
-   ${n ? btn("fillNews", "Load " + n + " missing · " + 5 * n + " credits", i, "link") : ""}</div>`;
+   <div class="line">${m ? btn("changes", "Changes · " + m.label, i, "link") : ""}${missingContext ? btn("context", "Add news or financials", i, "link") : n ? btn("fillNews", "News · " + 5 * n + " credits", i, "link") : ""}</div></div>`;
   }
   function aggregate(bars, interval) {
     if (interval === "1D") return bars;
@@ -808,7 +964,7 @@ window.cwfViews = function (env) {
         return `<div class="fx-item"><div class="spread"><b>${esc(t.slice(0, 3) + "/" + t.slice(3, 6))}</b>${data.length > 1 ? gain(last[1] / data.at(-2)[1] - 1) : ""}</div>
       <div class="spread"><strong>${fmt(last?.[1], t.includes("JPY") ? 3 : 5)}</strong>${spark(data.map((x) => x[1]))}</div>
       <small>${esc(last?.[0] || "No ECB fixing")}</small>
-      ${market ? candles(market) + `<small>EODHD · ${esc(market.at(-1)[0])}</small>` : btn("buy", "Add candles · 1 credit", "prices:" + t, "link")}</div>`;
+      ${market ? candles(market) + `<small>EODHD APIs · ${esc(market.at(-1)[0])}</small>` : btn("buy", "Add candles · 1 credit", "prices:" + t, "link")}</div>`;
       })
       .join("")}</div>
       <div class="spread"><small><a target="_blank" rel="noopener noreferrer" href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html">ECB reference rates ↗</a> · Daily change · Cross rates via EUR</small>${btn("ecb", "Update ECB", "", "link")}</div></div>`;
@@ -924,7 +1080,12 @@ window.cwfViews = function (env) {
         const r = reports.get(i),
           names = r ? r.baskets.find((x) => x.side + "s" === b.kind).picks.map((p) => p.symbol) : b.symbols;
         if (!names.length) {
-          node.innerHTML = '<p class="pad">No stocks passed all checks at this close.</p>';
+          const m = movement(r, b);
+          node.innerHTML = `${listTools(r, b, i)}<div class="rank-empty">${
+            r.personal && r.missing.length === b.symbols.length
+              ? `<strong>Ready to rank your stocks</strong><p>${esc(b.symbols.join("  ·  "))}</p><small>Load daily prices to run the ${b.days}-session screen. You’ll review the cost before connecting to EODHD APIs.</small>`
+              : `<p>No ${b.kind} passed all checks for ${esc(r.date)}. ${r.date !== r.expected ? "Prices are stale." : ""}</p><div class="line">${btn("why", "Inspect exclusions", i, "link")}${m ? btn("changes", "Changes · " + m.label, i, "link") : ""}</div>`
+          }</div>`;
           return;
         }
         el.dataset.names = names.join(",");
@@ -1016,6 +1177,7 @@ window.cwfViews = function (env) {
   async function mount() {
     sidebar();
     if (env.info().page !== "view") {
+      if (env.info().page === "home") void resume();
       outlook();
       return;
     }
@@ -1037,7 +1199,7 @@ window.cwfViews = function (env) {
       } catch (e) {
         if (n !== epoch) return;
         elements[i].querySelector(".block-content").innerHTML =
-          `<p class="pad">${esc(e.message)} ${btn("guide", "Connect market data", "", "link")}</p>`;
+          `<div class="rank-empty"><p>${esc(e.message)}</p><div class="line">${btn("personalize", b.symbols.length ? "Edit list" : "Use my own list", i, "primary")}${btn("guide", "Getting started", "", "link")}</div></div>`;
       }
     }
     await Promise.all(
@@ -1067,7 +1229,9 @@ window.cwfViews = function (env) {
         "<small>Drag the grip to move a block. Choose a fixed symbol or follow the selected stock.</small>",
     );
   }
-  function configure(b, i = -1) {
+  let freshList = false;
+  function configure(b, i = -1, personal = false) {
+    freshList = personal && i < 0;
     editor = b;
     editing = i;
     const k = b.kind,
@@ -1080,7 +1244,8 @@ window.cwfViews = function (env) {
       shorts: [5, 21],
       heatmap: [1, 5, 21],
     }[k];
-    const symbols = many ? b.symbols.join(", ") : b.symbols[0] || "";
+    const symbols = many || momentum(b) ? b.symbols.join(", ") : b.symbols[0] || "";
+    const local = momentum(b) && (personal || !!b.symbols.length || (i < 0 && !localMarket(b.area)));
     const links = current()?.blocks.some((x) => ["watchlist", "longs", "shorts"].includes(x.kind));
     const set = Array.from(
       new Set([
@@ -1090,11 +1255,20 @@ window.cwfViews = function (env) {
       ]),
     );
     popup(
-      labels[k],
+      local ? "Rank my stocks" : labels[k],
       `
+      ${
+        momentum(b)
+          ? `<div class="formgrid"><label>Universe<select id="bScope">${opt("list", "My list", local ? "list" : "archive")}${opt("archive", "Market archive", local ? "list" : "archive")}</select></label>
+      <label>Direction<select id="bKind">${opt("longs", "Longs", k)}${opt("shorts", "Shorts", k)}</select></label></div>
+      <div id="listEntry" class="stack" ${local ? "" : "hidden"}><label>Symbols · up to 30 in one market<textarea id="listNames" rows="2" autocomplete="off" maxlength="950" spellcheck="false">${esc(symbols)}</textarea></label>
+      <small id="listHint"></small></div><div class="formgrid">`
+          : ""
+      }
       ${["longs", "shorts", "heatmap"].includes(k) ? `<label>Market<select id="bMarket">${opt("us", "United States", b.area)}${opt("fr", "France", b.area)}</select></label>` : ""}
       ${["longs", "shorts"].includes(k) ? `<label>Number of stocks<input id="bCount" type="number" min="1" max="10" value="${b.count}"></label>` : ""}
       ${periods ? `<label>${k === "simulation" ? "Simulation horizon" : "Lookback"}<select id="bDays">${periods.map((d) => opt(d, d + " sessions", b.days)).join("")}</select></label>` : ""}
+      ${momentum(b) ? "</div>" : ""}
       ${
         many || fixed
           ? `<label>${many ? "Symbols, separated by commas" : "Symbol"}<input id="bSymbol" list="bNames" maxlength="280" value="${esc(symbols || (links || many ? "" : defaultStock()))}" placeholder="${many ? "AAPL.US, MSFT.US" : "Follow selected stock"}"></label>
@@ -1111,14 +1285,65 @@ window.cwfViews = function (env) {
       }
       ${k === "note" ? `<label>Private note<textarea id="bNote" rows="4" maxlength="2500">${esc(b.note)}</textarea></label>` : ""}
       <label>Width<select id="bWidth">${opt("full", "Full", b.width)}${opt("half", "Half", b.width)}</select></label>
+      ${momentum(b) ? '<small id="scopeNote"></small>' : ""}
       <div class="actions">${btn("commitBlock", i < 0 ? "Add block" : "Apply", "", "primary")}</div>`,
     );
+    if (momentum(b)) {
+      const field = $("#listNames");
+      function explain() {
+        const list = $("#bScope").value === "list";
+        const fr = $("#bMarket").value === "fr";
+        $("#listEntry").hidden = !list;
+        field.placeholder = fr ? "MC.PA, OR.PA, AIR.PA" : "AAPL.US, MSFT.US, NVDA.US";
+        $("#listHint").textContent =
+          "Separate symbols with commas or spaces. We add " + (fr ? ".PA" : ".US") + " if needed.";
+        $("#scopeNote").textContent = list
+          ? "Uses saved prices on this computer. Saving costs no credits. You can load missing prices separately for 1 credit per stock."
+          : "Requires a local monthly market archive. An API key alone does not provide it.";
+        if (i < 0)
+          $('[data-act="commitBlock"]').textContent =
+            list && (freshList || !current()?.blocks.length) ? "Save my View" : "Add block";
+      }
+      if (freshList) {
+        $("#bScope").closest("label").hidden = true;
+        $("#bWidth").closest("label").hidden = true;
+        $("#bKind").closest(".formgrid").prepend($("#bMarket").closest("label"));
+      }
+      $("#bScope").onchange = explain;
+      $("#bMarket").onchange = explain;
+      explain();
+      if (local) field.focus();
+    }
     if ($("#bSymbol")) $("#bSymbol").select();
   }
   async function commitBlock() {
     const b = { ...editor };
     if ($("#bMarket")) b.area = $("#bMarket").value;
-    if ($("#bCount")) b.count = Number($("#bCount").value);
+    if ($("#bCount")) {
+      b.count = Number($("#bCount").value);
+      if (!Number.isInteger(b.count) || b.count < 1 || b.count > 10)
+        throw Error("Choose 1 to 10 stocks per side.");
+      b.kind = $("#bKind").value;
+      b.symbols = [];
+      if ($("#bScope").value === "list") {
+        const suffix = b.area === "fr" ? ".PA" : ".US";
+        b.symbols = [
+          ...new Set(
+            $("#listNames")
+              .value.toUpperCase()
+              .split(/[\s,;]+/)
+              .filter(Boolean)
+              .map((t) => (t.includes(".") ? t : t + suffix)),
+          ),
+        ];
+        if (
+          !b.symbols.length ||
+          b.symbols.length > 30 ||
+          b.symbols.some((t) => !symbolRe.test(t) || !t.endsWith(suffix))
+        )
+          throw Error("Enter 1 to 30 distinct " + suffix + " symbols. Choose one market per list.");
+      }
+    }
     if ($("#bDays")) b.days = Number($("#bDays").value);
     if ($("#bNote")) b.note = $("#bNote").value;
     if ($("#bInterval")) b.interval = $("#bInterval").value;
@@ -1138,7 +1363,24 @@ window.cwfViews = function (env) {
     if (b.kind === "candles" && /[mh]$/.test(b.interval) && b.symbols[0] !== "SPY.US")
       throw Error("Intraday history is available for SPY.US only.");
     if (b.kind === "pairs" && b.symbols.length !== 2) throw Error("Choose two distinct symbols.");
-    if (!active || env.info().page === "home") active = { program: { name: labels[b.kind], blocks: [] } };
+    if (freshList) {
+      const out = await api("views", {
+        action: "save",
+        program: { name: "My swing list", blocks: [b] },
+        id: 0,
+        rev: 0,
+      });
+      items = out.items;
+      modal.close();
+      return enter(items.find((v) => v.id === out.saved));
+    }
+    if (!active || env.info().page !== "view")
+      active = {
+        program: {
+          name: momentum(b) && b.symbols.length ? "My swing list" : labels[b.kind],
+          blocks: [],
+        },
+      };
     await edit((p) => {
       if (!p.blocks.length && p.name === "Untitled View") p.name = caption(b);
       if (editing < 0) p.blocks.push(b);
@@ -1162,51 +1404,79 @@ window.cwfViews = function (env) {
   }
   const purchaseCosts = { news: 5, accounts: 10, prices: 1, spy_hour: 5 };
   let purchasing = false;
-  async function purchase(tasks) {
+  function purchase(tasks) {
     if (purchasing || !tasks.length) return;
-    const cost = tasks.reduce((n, [op]) => n + purchaseCosts[op], 0);
-    if (!connected()) {
-      env.dataForm(tasks.map((t) => t[1]).join(", "));
-      return;
-    }
-    if (
-      !confirm(
-        "Request " +
-          cost +
-          " EODHD credits and cache results on this computer?\n" +
-          tasks.map(([op, t]) => t + " · " + op).join("\n"),
-      )
-    )
-      return;
-    purchasing = true;
-    let done = 0;
-    try {
-      for (const [op, t] of tasks) {
-        const result = await api("data", {
-          action: op,
-          target: t,
-          units: purchaseCosts[op],
-          key: "",
-          confirmed: true,
-          cache: op !== "spy_hour",
-        });
-        if (op === "spy_hour") studyData = result;
-        else {
-          rows.delete(t);
-          await load([t]);
-          if (env.info().state.stocks[t]) {
-            if (op === "accounts") env.info().state.stocks[t].profile = result;
-            if (op === "prices") Object.assign(env.info().state.stocks[t], result, { source: "api" });
+    if (document.body.classList.contains("practice"))
+      throw Error("Practice is offline. Start your own workspace to load market data.");
+    const kind = tasks[0][0];
+    const label = {
+      news: "Headlines",
+      accounts: "Company financials",
+      prices: "Daily prices",
+      spy_hour: "SPY intraday prices",
+    }[kind];
+    if (!label || tasks.some(([op, t]) => op !== kind || !symbolRe.test(t)))
+      throw Error("Review your symbols.");
+    const cost = tasks.length * purchaseCosts[kind];
+    const units = cost + " credit" + (cost === 1 ? "" : "s");
+    popup(
+      "Review data request",
+      `<div class="order-summary"><strong>${label}</strong><span>${units}</span></div>
+      <p class="order-symbols">${tasks.map(([, t]) => esc(t)).join(" · ")}</p>
+      <small>${tasks.length} × ${purchaseCosts[kind]} estimated API credits. CWF sends these symbols to EODHD APIs and saves the results on this computer for your Views. No automatic purchases or refreshes.</small>
+      ${connected() ? '<small class="pos">Local EODHD APIs key ready</small>' : '<label>Personal EODHD APIs key<input type="password" id="listKey" autocomplete="off" maxlength="160" placeholder="This request only"></label>'}
+      <div id="listProgress" role="status"></div>
+      <div class="line"><button class="primary" type="button" id="runPurchase">Load now · ${units}</button>
+      <button id="stop" type="button" data-act="stop" hidden>Stop after this symbol</button></div>
+      ${connected() ? "" : env.affiliate()}`,
+    );
+    $("#runPurchase").onclick = () =>
+      safely(async () => {
+        if (purchasing) return;
+        const key = $("#listKey")?.value.trim() || "";
+        if (!connected() && !/^[a-zA-Z0-9._-]{3,160}$/.test(key))
+          throw Error("Enter a valid EODHD APIs key.");
+        if ($("#listKey")) $("#listKey").value = "";
+        purchasing = true;
+        env.batch(true);
+        let done = 0;
+        try {
+          for (const [op, t] of tasks) {
+            if (env.stopped()) break;
+            $("#listProgress").textContent = `Loading ${t} · ${done + 1} of ${tasks.length}`;
+            const result = await api("data", {
+              action: op,
+              target: t,
+              units: purchaseCosts[op],
+              key,
+              confirmed: true,
+              cache: op !== "spy_hour",
+            });
+            done++;
+            if (op === "spy_hour") studyData = result;
+            else {
+              rows.delete(t);
+              const held = env.info().state.stocks[t];
+              if (held && op === "accounts") held.profile = result;
+              if (held && op === "prices" && !(held.tape?.date > result.tape.date))
+                Object.assign(held, result, { source: "api" });
+              await load([t]);
+            }
           }
+          modal.close();
+          say(`Saved ${done} of ${tasks.length} requests.`);
+        } catch (error) {
+          $("#listProgress").textContent =
+            `Saved ${done} of ${tasks.length}. Close to review the saved data.`;
+          if (done) $("#runPurchase").hidden = true;
+          throw error;
+        } finally {
+          purchasing = false;
+          env.batch(false);
+          if (done && kind === "spy_hour") await study();
+          else if (done) render();
         }
-        done++;
-      }
-      say("Updated " + done + " data requests.");
-    } finally {
-      purchasing = false;
-      if (modal.open && tasks[0][0] === "spy_hour") await study();
-      else render();
-    }
+      });
   }
   function closeAnd(fn) {
     modal.close();
@@ -1224,6 +1494,13 @@ window.cwfViews = function (env) {
       case "home":
         enterHome();
         return;
+      case "openPreview": {
+        popup("Interactive demo", `<div id="preview" data-connected="${connected() ? "yes" : "no"}"></div>`);
+        window.cwfPreview($("#preview"), true);
+        return;
+      }
+      case "newList":
+        return configure(block("longs", { area: v === "fr" ? "fr" : "us" }), -1, true);
       case "newView":
         enter({ program: { name: "Untitled View", blocks: [] } });
         $("#compose textarea").focus();
@@ -1295,6 +1572,17 @@ window.cwfViews = function (env) {
         return closeAnd(() => edit((p) => p.blocks.splice(i, 0, structuredClone(p.blocks[i]))));
       case "removeBlock":
         return closeAnd(() => edit((p) => p.blocks.splice(i, 1)));
+      case "changes":
+        return showChanges(i);
+      case "personalize":
+        return configure(current().blocks[i], i, true);
+      case "listPrices": {
+        const r = reports.get(i);
+        if (!r?.personal) return;
+        return purchase(
+          (r.missing.length ? r.missing : current().blocks[i].symbols).map((t) => ["prices", t]),
+        );
+      }
       case "why": {
         const [key, t] = v.split(":");
         return method(reports.get(Number(key)), t);
@@ -1303,6 +1591,22 @@ window.cwfViews = function (env) {
         return env.showBrief(v, "picks");
       case "buy":
         return purchase([v.split(":")]);
+      case "context": {
+        const names = $('.view-block[data-index="' + i + '"]').dataset.names.split(",");
+        const news = names.filter((t) => !rows.get(t)?.news?.length).length;
+        const accounts = names.filter((t) => !facts(t).values.length).length;
+        return popup(
+          "Add context",
+          `<p>Choose just the records you need. You’ll see the estimated total before any request.</p><div class="context-grid">
+        ${names.map((t) => `<div><strong>${esc(t)}</strong>${rows.get(t)?.news?.length ? "<small>News saved</small>" : btn("buy", "News · 5", "news:" + t, "link")}${facts(t).values.length ? "<small>Ratios saved</small>" : btn("buy", "Financials · 10", "accounts:" + t, "link")}</div>`).join("")}</div>
+        <div class="actions">${news > 1 ? btn("fillNews", "All missing news · " + news * 5 + " credits", i) : ""}${accounts > 1 ? btn("fillFacts", "All missing financials · " + accounts * 10 + " credits", i) : ""}</div>
+        <small>Amounts are API credits. Availability depends on your plan. Loading sector tags can change the sector cap.</small>`,
+        );
+      }
+      case "fillFacts": {
+        const n = $('.view-block[data-index="' + i + '"]').dataset.names.split(",");
+        return purchase(n.filter((t) => !facts(t).values.length).map((t) => ["accounts", t]));
+      }
       case "fillNews": {
         const n = $('.view-block[data-index="' + i + '"]').dataset.names.split(",");
         return purchase(n.filter((t) => !rows.get(t)?.news?.length).map((t) => ["news", t]));
@@ -1449,6 +1753,7 @@ window.cwfViews = function (env) {
     facts,
     fundamentals,
     newsList,
+    invalidate: (names) => names.forEach((t) => rows.delete(t)),
     row: (t) => rows.get(t),
     active: () => active,
     back: () => jump("view"),

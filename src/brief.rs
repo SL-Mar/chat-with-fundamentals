@@ -1,3 +1,4 @@
+mod personal;
 use crate::{
     accounts::{Bar, Check, day, symbol},
     screen::{self, Pick, Rules, Stock},
@@ -5,6 +6,7 @@ use crate::{
 };
 use chrono::{DateTime, Datelike, Days, NaiveDate, Timelike, Utc, Weekday};
 use chrono_tz::{America::New_York, Europe::Paris};
+pub(crate) use personal::personal_selection;
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::{Value, json};
 use std::{
@@ -268,6 +270,8 @@ fn rows(
     Ok((dates, all, count))
 }
 type BTreeStock = std::collections::BTreeMap<String, Stock>;
+type Audit = std::collections::BTreeMap<String, Value>;
+type Shortlist = (Vec<String>, Vec<String>);
 pub fn sentiment(
     trend: Option<(f64, f64)>,
     up: usize,
@@ -375,33 +379,17 @@ fn rates(c: &Connection, area: &str, asof: &str) -> Vec<Value> {
         .collect()
 }
 
-pub fn market(area: &str, date: NaiveDate) -> Check<Value> {
-    selection(area, date, None)
-}
-pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> Check<Value> {
-    let (cutoff, mut notes) = calendar(area, date);
-    let c = db(area)?;
-    let mut audit = std::collections::BTreeMap::new();
-    let (days, mut all, total) = rows(&c, &cutoff, area, &mut audit).map_err(|_| NO_DATA)?;
-    let asof = days.last().ok_or(NO_DATA)?;
-    if asof != &cutoff {
-        notes.push(format!("Stale prices. Expected a close for {cutoff}"))
-    }
-    let (suffix, proxy) = venue(area);
-    let benchmark = format!("{proxy}.{suffix}");
-    let headlines = crate::news::local(&benchmark, asof).unwrap_or_else(|_| json!([]));
-    let trend = all.remove(&benchmark).map(|s| {
-        let b = s.bars;
-        (
-            b[21].mark() / b[20].mark() - 1.,
-            b[21].mark() / b[16].mark() - 1.,
-        )
-    });
+// Keep the rules and the audit identical for archive and personal selections.
+// Both sources supply 22 validated, aligned sessions per included stock.
+fn score(
+    all: &BTreeStock,
+    days: &[String],
+    rules: &Rules,
+    audit: &mut Audit,
+) -> (Vec<Pick>, usize, usize) {
     let mut up = 0;
     let mut above = 0;
     let mut candidates: Vec<Pick> = vec![];
-    let use_board = custom.is_none();
-    let rules = custom.unwrap_or_default();
     let dates: Vec<_> = days.iter().map(String::as_str).collect();
     for s in all.values() {
         let bars = &s.bars;
@@ -411,7 +399,7 @@ pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> C
         if bars[21].mark() > bars[2..].iter().map(Bar::mark).sum::<f64>() / 20. {
             above += 1
         }
-        let ranked = screen::ranked(s, &dates, &rules);
+        let ranked = screen::ranked(s, &dates, rules);
         let last = &bars[21];
         let recent = &bars[2..];
         let volume = screen::median(recent.iter().map(|b| b.2).collect());
@@ -423,15 +411,16 @@ pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> C
             candidates.push(p)
         }
     }
-    let (tone, score) = sentiment(trend, up, above, all.len(), total);
-    if score.is_none() {
-        notes.push("Insufficient coverage or missing benchmark".into())
-    }
-    let original = if use_board {
-        original(area, asof)
-    } else {
-        None
-    };
+    (candidates, up, above)
+}
+fn pick_baskets(
+    candidates: &[Pick],
+    rules: &Rules,
+    trend: Option<(f64, f64)>,
+    original: Option<&Shortlist>,
+    audit: &mut Audit,
+    notes: &[String],
+) -> Vec<screen::Basket> {
     let mut baskets = vec![];
     for long in [true, false] {
         let source = original.as_ref().map(|(l, s)| if long { l } else { s });
@@ -442,10 +431,10 @@ pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> C
                 .cloned()
                 .collect::<Vec<_>>()
         } else {
-            candidates.clone()
+            candidates.to_vec()
         };
         let mut basket =
-            screen::traced_basket(&picks, &rules, trend, long, |pick, position, reason| {
+            screen::traced_basket(&picks, rules, trend, long, |pick, position, reason| {
                 if let Some(record) = audit.get_mut(&pick.symbol) {
                     record["reason"] = json!(reason);
                     record["order"] = json!(position);
@@ -473,9 +462,90 @@ pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> C
                 row["paperShares"] = json!(p.shares);
             }
         }
-        basket.flags.extend(notes.clone());
+        basket.flags.extend_from_slice(notes);
         baskets.push(basket)
     }
+    baskets
+}
+fn prior_ranks(
+    days: &[String],
+    all: &BTreeStock,
+    rules: &Rules,
+    expected: &str,
+    total: usize,
+) -> Option<Value> {
+    if days.len() != 22 || days[21] != expected || all.is_empty() {
+        return None;
+    }
+    let dates: Vec<_> = days.iter().map(String::as_str).collect();
+    let pool: Vec<_> = all
+        .values()
+        .filter_map(|s| screen::ranked(s, &dates, rules).ok())
+        .collect();
+    let names = |long| {
+        screen::basket(&pool, rules, None, long)
+            .picks
+            .into_iter()
+            .map(|p| p.symbol)
+            .collect::<Vec<_>>()
+    };
+    Some(
+        json!({"date":expected,"longs":names(true),"shorts":names(false),"coverage":all.len(),"total":total}),
+    )
+}
+
+pub fn market(area: &str, date: NaiveDate) -> Check<Value> {
+    selection(area, date, None)
+}
+pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> Check<Value> {
+    let (cutoff, mut notes) = calendar(area, date);
+    let c = db(area)?;
+    let mut audit = std::collections::BTreeMap::new();
+    let (days, mut all, total) = rows(&c, &cutoff, area, &mut audit).map_err(|_| NO_DATA)?;
+    let asof = days.last().ok_or(NO_DATA)?;
+    if asof != &cutoff {
+        notes.push(format!("Stale prices. Expected a close for {cutoff}"))
+    }
+    let (suffix, proxy) = venue(area);
+    let benchmark = format!("{proxy}.{suffix}");
+    let headlines = crate::news::local(&benchmark, asof).unwrap_or_else(|_| json!([]));
+    let trend = all.remove(&benchmark).map(|s| {
+        let b = s.bars;
+        (
+            b[21].mark() / b[20].mark() - 1.,
+            b[21].mark() / b[16].mark() - 1.,
+        )
+    });
+    let use_board = custom.is_none();
+    let rules = custom.unwrap_or_default();
+    let (candidates, up, above) = score(&all, &days, &rules, &mut audit);
+    let (tone, score) = sentiment(trend, up, above, all.len(), total);
+    if score.is_none() {
+        notes.push("Insufficient coverage or missing benchmark".into())
+    }
+    let original = if use_board {
+        original(area, asof)
+    } else {
+        None
+    };
+    let baskets = pick_baskets(
+        &candidates,
+        &rules,
+        trend,
+        original.as_ref(),
+        &mut audit,
+        &notes,
+    );
+    let previous = if use_board {
+        None
+    } else {
+        // Re-run the same View as of the preceding session in this database snapshot.
+        let (prior_days, mut prior, count) = rows(&c, &days[20], area, &mut Audit::new())
+            .ok()
+            .unwrap_or_default();
+        prior.remove(&benchmark);
+        prior_ranks(&prior_days, &prior, &rules, &days[20], count)
+    };
     let paths: std::collections::BTreeMap<_, _> = baskets
         .iter()
         .flat_map(|b| b.picks.iter())
@@ -488,12 +558,14 @@ pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> C
             })
         })
         .collect();
-    Ok(
-        json!({"area":area,"date":asof,"expected":cutoff,"benchmark":benchmark,"trend":trend,"tone":tone,"score":score,"paths":paths,
+    let mut report = json!({"area":area,"date":asof,"expected":cutoff,"benchmark":benchmark,"trend":trend,"tone":tone,"score":score,"paths":paths,
         "up":up,"above":above,"coverage":all.len(),"total":total,"eligible":candidates.len(),"original":original.is_some(),"heatmap":heatmap(&all),"rates":rates(&c,area,asof),
         "headlines":headlines,"audit":{"version":"3.0","from":days[0],"last":asof,"rules":rules,"minVolume":screen::MIN_VOLUME,"minChange":screen::MIN_CHANGE,"maxMove":screen::MAX_MOVE,"rows":audit},
-        "open":trading(area,date),"notes":notes,"baskets":baskets}),
-    )
+        "open":trading(area,date),"notes":notes,"baskets":baskets});
+    if !use_board {
+        report["previous"] = json!(previous);
+    }
+    Ok(report)
 }
 pub fn build(now: DateTime<Utc>) -> Value {
     let t = Instant::now();

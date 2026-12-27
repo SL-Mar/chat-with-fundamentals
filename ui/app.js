@@ -328,7 +328,7 @@
       fr = m === "fr",
       label = fr ? "France" : "United States";
     if (!b || b.error)
-      return `<div class="market"><strong>${label}</strong><p>Local archive unavailable. Add EODHD data in the screener.</p></div>`;
+      return `<div class="market"><strong>${label}</strong><p>Local archive unavailable. Add EODHD APIs data in the screener.</p></div>`;
     const d = b.trend || [],
       score = b.score;
     return `<button data-act="area" data-id="${m}" class="market ${area === m ? "active" : ""}">
@@ -882,19 +882,23 @@
       <div class="analysis-side">${reviewCard(focus)}${discussion()}</div></div>`;
   }
   function affiliate() {
-    return `<p class="terms"><b>Ad</b> · <a href="https://eodhd.com/pricing?via=slmar" target="_blank" rel="noopener noreferrer sponsored">Compare EODHD plans ↗</a><br>Affiliate link. I may earn a commission on eligible subscriptions.</p>`;
+    return `<p class="terms"><b>Ad</b> · <a href="https://eodhd.com/pricing?via=slmar" target="_blank" rel="noopener noreferrer sponsored">Compare EODHD APIs plans ↗</a><br>Affiliate link. I may earn a commission on eligible subscriptions.</p>`;
   }
   function welcome() {
-    return `<section class="onboarding"><h2>Start with one company</h2><p>Try public Apple data or add your own symbols to a View.</p><div class="line">${btn("demo", "Try AAPL.US", "", "primary")}${btn("data", connected ? "Use local EODHD" : "Connect EODHD")}${btn("guide", "Getting started", "", "link")}</div></section>`;
+    return `<section class="onboarding">
+      <div class="line"><strong>Explore a swing screen</strong><small>Fictional data · No key needed</small></div>
+      <div class="line">${btn("openPreview", "Try the interactive demo", "", "primary")}${btn("newList", "Rank my stocks", "us")}${btn("guide", "Getting started", "", "link")}</div>
+    </section>`;
   }
   function guide() {
     popup(
       "Your first View",
-      `<h3>1 · Choose a source</h3><p>${connected ? "EODHD is connected through the private key on this computer." : "Try the public Apple demo or put your personal token in ~/.config/cwf/eodhd.key on Linux with permissions 600. Restart CWF after setup."} Requests show their estimated cost before you approve them.</p>
-    <h3>2 · Describe what you want</h3><p>Choose + New View. Try “Compare AAPL.US with MSFT.US over 60 sessions.” Chat uses local Ollama. With the model offline, select + Block or right-click the canvas.</p>
-    <h3>3 · Make it yours</h3><p>Drag a grip to reorder. Choose half width to pair two blocks. Leave a ticker blank to follow the selected stock. Attach AI for an optional second opinion. Views save on this computer.</p>
-    <p>Full-market momentum, breadth and yields use configured local market archives. A personal key alone does not populate that history. You can build a watchlist from individual imports.</p>
-    <div class="actions">${btn("demo", "Try AAPL.US")}${btn("data", "Data", "", "primary")}</div>${affiliate()}`,
+      `<h3>1 · Try a screen</h3><p>Switch between longs and shorts, open a chart and inspect the rules behind a rank. The example uses fictional prices. It never writes to your library.</p>
+    <div>${btn("openPreview", "Interactive demo")}</div>
+    <h3>2 · Rank your own stocks</h3><p>Choose US or France and enter up to 30 symbols. Saving the View is free. Load daily prices when ready. Each symbol uses one API credit. You can add financials and headlines separately.</p>
+    <p>${connected ? "CWF found a local key. Review the cost before each import." : "Use your own EODHD APIs key when you load prices, or store it in `/.config/cwf/eodhd.key with permissions 600 and restart CWF."}</p>
+    <div class="actions">${btn("newList", "Rank my stocks", "us", "primary")}${btn("demo", "Try public AAPL.US")}</div>
+    <h3>3 · Make it yours</h3><p>Add a weekly chart with + Block. Leave the symbol blank to follow the selected row. Drag a grip to reorder. Custom chat requests use local Ollama. Full-market screens require a separate market archive.</p>${affiliate()}`,
     );
   }
   function requestArtifact(q) {
@@ -939,7 +943,7 @@
     const q = $("#question").value.trim();
     if (!q) throw Error("Enter a question.");
     if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
-      throw Error("Keep keys out of chat. Use the EODHD connection instead.");
+      throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
     if (sending) return;
     const action = requestArtifact(q);
     if (action) {
@@ -1015,15 +1019,16 @@
     cancel = false;
     const list = symbols || state.watch.join(", ");
     popup(
-      "EODHD market data",
+      "EODHD APIs market data",
       `<div class="tabs">${["List", "ETF", "US sector"].map((l, i) => btn("source", l, i, i === 0 ? "active" : "")).join("")}</div>
  <div id="findArea" class="stack" hidden></div>
  <label>Symbols · up to 50<textarea id="codes" placeholder="AAPL.US, MSFT.US, SPY.US">${esc(list)}</textarea></label>
  <label>Data to load<select id="kind">${opt("prices", "Daily prices · 1 credit per stock", kind)}${opt("accounts", "Financials and valuation · 10 credits per stock", kind)}${opt("both", "Prices and financials · 11 credits per stock", kind)}</select></label>
- ${connected ? '<span class="pos">● EODHD connected · Local key</span>' : '<label>Personal EODHD key<input type="password" id="key" autocomplete="off" maxlength="160" placeholder="This dialog only"></label>'}
- <div id="cost" class="help"></div><small>After confirmation, CWF sends your key and requested symbols to EODHD. Paid data never refreshes automatically. Include SPY.US or CAC.PA for screening.</small>
+ ${connected ? '<span class="pos">● EODHD APIs connected · Local key</span>' : '<label>Personal EODHD APIs key<input type="password" id="key" autocomplete="off" maxlength="160" placeholder="This dialog only"></label>'}
+ <label class="save-cache"><input type="checkbox" id="viewCache"> Keep a copy in the shared View library on this computer</label>
+ <div id="cost" class="help"></div><small>Confirm before sending symbols and your key to EODHD APIs. Include SPY.US or CAC.PA for the separate Screener.</small>
  <div id="progress" role="status"></div><div class="actions">${btn("load", "Review and load", "", "primary")}${btn("demo", "Public AAPL.US demo")}<button id="stop" data-act="stop" hidden>Stop after this stock</button></div>
- <p class="terms"><b>Ad</b> · <a href="https://eodhd.com/pricing?via=slmar" target="_blank" rel="noopener noreferrer sponsored">Compare EODHD plans ↗</a><br>Affiliate link. I may earn a commission on eligible subscriptions.</p>`,
+ ${affiliate()}`,
     );
     $("#codes").oninput = estimate;
     $("#kind").onchange = estimate;
@@ -1057,15 +1062,16 @@
   function keyValue() {
     if (connected) return "";
     const k = $("#key")?.value.trim() || "";
-    if (k.length < 3) throw Error("Enter your EODHD key.");
+    if (k.length < 3) throw Error("Enter your EODHD APIs key.");
     return k;
   }
-  const quote = (action, target, key) =>
+  const quote = (action, target, key, cache = false) =>
     api("data", {
       action,
       target,
       key,
       units: action === "prices" ? 1 : action === "sector" ? 5 : 10,
+      cache,
       confirmed: true,
     });
   function loading(on) {
@@ -1078,7 +1084,7 @@
   async function discover(action) {
     const k = keyValue(),
       v = $("#target").value.trim();
-    if (!confirm(`Look up ${v} on EODHD for about ${action === "etf" ? 10 : 5} credits?`)) return;
+    if (!confirm(`Look up ${v} on EODHD APIs for about ${action === "etf" ? 10 : 5} credits?`)) return;
     loading(true);
     try {
       discovery = await quote(action, v, k);
@@ -1098,7 +1104,8 @@
     if (!$("#codes")) dataForm("AAPL.US", "both");
     const names = demo ? ["AAPL.US"] : codes(),
       k = demo ? "demo" : keyValue(),
-      kind = demo ? "both" : $("#kind").value;
+      kind = demo ? "both" : $("#kind").value,
+      cache = !demo && !!$("#viewCache")?.checked;
     if (
       !names.length ||
       names.length > 50 ||
@@ -1110,8 +1117,8 @@
     if (
       !confirm(
         demo
-          ? "Load sample prices and financials for AAPL.US using EODHD’s public demo token?"
-          : `${$("#cost").textContent}\n${names.join(", ")}\nSend these EODHD requests?`,
+          ? "Load sample prices and financials for AAPL.US using the EODHD APIs public demo token?"
+          : `${$("#cost").textContent}\n${names.join(", ")}${cache ? "\nKeep a copy in the local View library." : ""}\nSend these EODHD APIs requests?`,
       )
     )
       return;
@@ -1127,7 +1134,7 @@
         if (cancel) break;
         $("#progress").textContent = `${loaded + 1} / ${names.length} · ${name}`;
         for (const op of actions) {
-          const x = await quote(op, name, k);
+          const x = await quote(op, name, k, cache);
           const prev = state.stocks[name] || {};
           if (op === "prices" && prev.bars?.at(-1)?.[0] > x.tape.date)
             throw Error("Newer prices are already available.");
@@ -1154,6 +1161,7 @@
       page = names.length === 1 ? "company" : "screen";
       await persist();
       if (page === "screen") await recalc();
+      if (cache) views.invalidate(names);
       render();
     }
     if (failure) throw Error(`${loaded} stocks complete. Import stopped. ${failure}`);
@@ -1442,6 +1450,13 @@
     planFor,
     modal,
     welcome,
+    affiliate,
+    batch(on) {
+      cancel = false;
+      importing = on;
+      loading(on);
+    },
+    stopped: () => cancel,
     simulate,
     macro,
     riskForm,
@@ -1773,50 +1788,58 @@
       if (b.dataset.nav && !modal.open) window.scrollTo(0, 0);
     });
   });
-  document.addEventListener("change", (e) =>
-    safely(async () => {
-      const t = e.target;
-      if (t.id === "regime") {
-        regime = t.value;
-        return loadReview(reviewDays);
-      }
-      if (t.id === "archive") return refresh(t.value);
-      if (t.id === "market") {
-        market = t.value;
-        screenDay = "";
-        await recalc();
-        render();
-      }
-      if (t.id === "focus") return openStock(t.value);
-      if (t.id === "chooseModel") {
-        model = t.value;
-        thread = [];
-        await persist();
-        render();
-      }
-      if (t.id === "asof") {
-        screenDay = t.value;
-        await recalc();
-        render();
-      }
-      if (t.classList.contains("discovery")) {
-        const ids = new Set(codes());
-        if (t.checked) ids.add(t.value);
-        else ids.delete(t.value);
-        $("#codes").value = [...ids].join(", ");
-        estimate();
-      }
-      if (t.classList.contains("peer")) {
-        const peers = $$(".peer:checked");
-        if (peers.length > 2) {
-          t.checked = false;
-          throw Error("Select up to three stocks.");
+  // Clear a validation error while typing. A blur-triggered change event
+  // would otherwise move the dialog button between pointerdown and click.
+  modal.addEventListener("input", () => {
+    if (!busy && modal.open) warn("");
+  });
+  document.addEventListener(
+    "change",
+    (e) =>
+      e.target.matches("#regime,#archive,#market,#focus,#chooseModel,#asof,.discovery,.peer") &&
+      safely(async () => {
+        const t = e.target;
+        if (t.id === "regime") {
+          regime = t.value;
+          return loadReview(reviewDays);
         }
-        compare = peers.map((p) => p.value);
-        thread = [];
-        render();
-      }
-    }),
+        if (t.id === "archive") return refresh(t.value);
+        if (t.id === "market") {
+          market = t.value;
+          screenDay = "";
+          await recalc();
+          render();
+        }
+        if (t.id === "focus") return openStock(t.value);
+        if (t.id === "chooseModel") {
+          model = t.value;
+          thread = [];
+          await persist();
+          render();
+        }
+        if (t.id === "asof") {
+          screenDay = t.value;
+          await recalc();
+          render();
+        }
+        if (t.classList.contains("discovery")) {
+          const ids = new Set(codes());
+          if (t.checked) ids.add(t.value);
+          else ids.delete(t.value);
+          $("#codes").value = [...ids].join(", ");
+          estimate();
+        }
+        if (t.classList.contains("peer")) {
+          const peers = $$(".peer:checked");
+          if (peers.length > 2) {
+            t.checked = false;
+            throw Error("Select up to three stocks.");
+          }
+          compare = peers.map((p) => p.value);
+          thread = [];
+          render();
+        }
+      }),
   );
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") $("#extras").open = false;
@@ -1871,7 +1894,7 @@
       document.title = "CWF · Fictional practice session";
     }
     connected = !!defaults.eodhd;
-    $("#connection").textContent = connected ? "●  EODHD connected" : "+ Connect EODHD";
+    $("#connection").textContent = connected ? "●  EODHD APIs connected" : "+ Connect EODHD APIs";
     $("#connection").classList.toggle("online", connected);
     state.rules = defaults.rules;
     await storage();

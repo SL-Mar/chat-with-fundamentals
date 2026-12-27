@@ -1,21 +1,51 @@
 # Chat with Fundamentals 3.0
 
-**Describe your trading desk once. Reopen it every morning.**
+**Which stocks made the list, what changed since yesterday, and why?**
 
-CWF is a local Rust workspace for discretionary swing research over two to five sessions. Ask for a View, inspect how each stock qualified, then decide which setups deserve a closer look. Prices, rankings, triggers, invalidation levels and sizing come from explicit calculations. A local language model can design the layout and comment on the evidence.
+Chat with Fundamentals is an open-source Rust app for swing traders. Describe a View in plain English, inspect the rules behind every rank and reopen it at the next close. Calculations run locally. Ollama can help with layouts and commentary.
 
-![Swing watch with five fictional companies, daily candles, return, price, financial ratios and dated headlines](docs/swing-watch.png)
+**[Try the interactive demo](docs/try-cwf.html)** · Use **Download raw file** on GitHub and open `try-cwf.html` in your browser. The demo works offline with 16 fictional companies. No installation, account or API key needed.
 
-*All screenshots show generated examples. Bring your own data for research.*
+[![Interactive swing screen with five ranked companies, a chart for the selected stock, volume and the change in rank since the preceding close](docs/preview.png)](docs/try-cwf.html)
+
+Switch from **21 sessions** to **5 sessions**. See which names entered the list. Open **Why this rank?** and select `LIRIO.US` to see why a large move failed the liquidity checks.
 
 ## Try it in five minutes
 
-Build with stable Rust supporting edition 2024 and a C compiler for the bundled SQLite. Linux is the tested platform. Python 3.11 or later runs the optional practice workspace. The optional research tools use `/usr/bin/python3` on Linux.
+For the full local app, build with stable Rust supporting edition 2024 and a C compiler for the bundled SQLite. Linux is the tested platform.
 
 ```sh
 git clone https://github.com/SL-Mar/chat-with-fundamentals.git
 cd chat-with-fundamentals
 cargo build --release --locked
+./target/release/chat-with-fundamentals --desktop
+```
+
+Keep this process running. The app opens a private session on this computer. The default address is `127.0.0.1:8766`. With `--desktop`, CWF chooses another local port if needed. Use the complete link printed by the program and keep it private. Ctrl+C stops the process.
+
+### Rank your stocks
+
+Choose **Rank my stocks** or type this into Chat.
+
+> Rank AAPL.US, MSFT.US, NVDA.US, AMZN.US, META.US, GOOGL.US for longs over 21 sessions
+
+1. Save a list of up to 30 symbols from one market. Use `.US` for US stocks or `.PA` for Paris. The command above works without a model and saves the View directly. You can also ask for shorts or use five sessions.
+2. Select **Load missing** to review daily prices. Six missing symbols cost an estimated six API credits. CWF asks before requesting data from EODHD APIs. Your personal key can be read locally or supplied for that request.
+3. Open **Why these?** to see a stock’s actual values alongside the cutoffs. **Changes** compares the current selection with the preceding close. The View opens from saved data. You choose when to update it.
+
+**Ad · [Compare EODHD APIs plans](https://eodhd.com/pricing?via=slmar)**
+
+I may earn a commission on eligible subscriptions. The offline demo and practice workspace are free. Check plan coverage before subscribing.
+
+To try a single symbol online, open **More tools → Getting started → Try public AAPL.US** for the [EODHD APIs public demo](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis). To reuse imports from the separate **Data** dialog in your Views, select **Keep a copy in the shared View library** before confirming.
+
+### Explore the full workspace with fictional data
+
+![Swing watch with daily candles, return, price, financial ratios and dated headlines](docs/swing-watch.png)
+
+*All screenshots show generated examples.* After building CWF, run the following command using Python 3.11 or later. This launches a separate practice workspace with two market archives.
+
+```sh
 python3 examples/try_cwf.py
 ```
 
@@ -26,19 +56,6 @@ python3 examples/try_cwf.py
 5. Open a stock, switch to **Simulation** and try three sessions. Choose **What would invalidate this trend over the next five sessions?** for a rules-based answer with its source.
 
 The practice folder is temporary. Its records disappear when you stop the process. It uses fictional companies, a separate local database and no personal EODHD key. The template and manual editor work without Ollama.
-
-## Start your own workspace
-
-```sh
-./target/release/chat-with-fundamentals
-```
-
-Keep this process running. The app binds to `127.0.0.1:8766` and opens a private session in your browser. Use the complete link printed by the program if needed. Keep that session link private. `--no-browser` prints the link, `--port 0` chooses a free port, and `--desktop` uses an available port when the default is occupied. Ctrl+C stops the process.
-
-**Start with one symbol.** Choose **Try AAPL.US** on a fresh install for [EODHD's public demo](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis). It requires internet access. With a personal subscription, select the EODHD connection in the sidebar, enter symbols like `AAPL.US`, `MSFT.US` and `SPY.US`, then review the quota before loading prices or statements. **Getting started** is also available under **More tools**.
-
-**Ad · [Compare EODHD plans](https://eodhd.com/pricing?via=slmar)**
-This is an affiliate link. I may earn a commission on eligible subscriptions. CWF does not require a purchase to try the practice workspace.
 
 ### Configure the local key once
 
@@ -55,7 +72,7 @@ install -d -m 700 "$HOME/.config/cwf"
 )
 ```
 
-Restart CWF. **EODHD connected** means it found a usable local file. It does not check your subscription until you request data. The local token stays out of the browser and the model. For an isolated workspace with `CWF_HOME` set, CWF looks for `eodhd.key` in that folder. When the file is absent, the import dialog can take a temporary key.
+Restart CWF. **EODHD APIs connected** means it found a usable local file. It does not check your subscription until you request data. The local token stays out of the browser and the model. For an isolated workspace with `CWF_HOME` set, CWF looks for `eodhd.key` in that folder. When the file is absent, the import dialog can take a temporary key.
 
 | Explicit request | Estimated API credits |
 | --- | ---: |
@@ -86,7 +103,7 @@ Use the trash icon next to a saved View to remove it. When names match, the side
 
 | Block | What you can do |
 | --- | --- |
-| Long momentum, Short momentum | Choose France or the US, 1 to 10 names, and a 5 or 21 session lookback. Audit every inclusion and exclusion. |
+| Long momentum, Short momentum | Choose your own list or a market archive, France or the US, 1 to 10 results, and a 5 or 21 session lookback. Audit every inclusion and exclusion. |
 | Watchlist | Compare a fixed list with the same candles, ratios and news. |
 | Candlestick | Pan and zoom daily, weekly or monthly charts. Saved SPY data also supports 5, 15, 30 and 60 minute bars in UTC. The final calendar period may be incomplete. |
 | Fundamentals, News | Inspect ratios and dated sources. Load statements or update headlines when needed. |
@@ -103,7 +120,13 @@ The chart uses [TradingView Lightweight Charts™](https://www.tradingview.com/l
 
 ## Where the rankings come from
 
-The daily briefing shows five longs and five shorts per market when enough stocks qualify. A custom momentum View always uses its saved market and lookback with the monthly universe. An optional same-date paper shortlist can supply membership and display order for the scheduled briefing. CWF labels that source and shows its rank separately. Earlier portfolio exclusions are not inferred.
+The daily briefing shows five longs and five shorts per market when enough stocks qualify. A momentum View saves its market, universe and lookback. An optional same-date paper shortlist can supply membership and display order for the scheduled briefing. CWF labels that source and shows its rank separately. Earlier portfolio exclusions are not inferred.
+
+**Personal lists** use only the symbols you selected and the daily prices saved in your View library. No monthly archive or benchmark is required. CWF matches 22 sessions to the latest available completed trading date in the list. A stale or incomplete member stays out with a reason. Returns use adjusted closes, turnover uses raw closes, and sector limits apply only to known sectors. Importing financials can supply missing sector tags. Check the coverage and date before using the results.
+
+**Changes** reruns the same rules as of the preceding close using the history available now. It compares ranks, entries and exits. A personal list requires 23 matching sessions for every name and uses today's list and sector tags for both dates. A market View uses each date's monthly membership. This comparison can differ from a saved historical bulletin after data revisions.
+
+**Market archives** use the following rules. Personal lists share the liquidity, direction and sizing rules below.
 
 1. Read up to 1,500 members of the current monthly universe, excluding the benchmark. Require 22 matching sessions, positive closes and volumes, and no flagged rows or splits. Reinvest cash dividends for ranking.
 2. Require a close of at least 5 in listing currency, median 20-day volume of at least 50,000 shares, median 20-day turnover of at least 5 million and latest turnover of at least 1 million. Reject moves above 40% in the ranking window and absolute momentum of 0.005% or less.
@@ -186,8 +209,12 @@ cargo test --workspace --locked
 cargo build --release --locked
 python3 -B desk/tests/swing.py target/release/chat-with-fundamentals
 python3 -B desk/tests/paired_views.py target/release/chat-with-fundamentals
+python3 -B examples/build_preview.py --check
+python3 -B desk/tests/first_visit.py target/release/chat-with-fundamentals
 ```
 
-The browser check uses Playwright and Chromium. It generates fictional prices, ratios and headlines in a temporary workspace. It checks linked blocks, drag and drop, persistence, the audit, layout, charts, simulation and journal on desktop and phone-sized screens.
+The offline preview is built from generated prices using the same Rust engine. Regenerate it with `python3 -B examples/build_preview.py` after changing the preview or ranking logic. `--check` verifies the committed files without replacing them.
+
+The browser checks use Playwright and Chromium. It generates fictional prices, ratios and headlines in a temporary workspace. It checks linked blocks, drag and drop, persistence, the audit, layout, charts, simulation and journal on desktop and phone-sized screens.
 
 The application is licensed under [Apache 2.0](LICENSE.md). See [NOTICE](NOTICE) for bundled components. The old web stack in [legacy/v2](legacy/v2/) is retained for reference and is outside the Rust build.
