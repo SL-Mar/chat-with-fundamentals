@@ -1,0 +1,16 @@
+[Unit]
+Description=CWF private access for the paired Android phone
+After=network.target
+ConditionPathExists=%h/.config/cwf/phone.json
+
+[Service]
+Type=simple
+UMask=0077
+PrivateTmp=yes
+ExecStart=/usr/bin/python3 -I -B %h/.local/lib/cwf/phone_service.py
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

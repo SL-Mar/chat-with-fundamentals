@@ -14,7 +14,7 @@ BASE = Path(
 )
 HOME = BASE / "research"
 DESKS = HOME / "desks"
-MARK = "# SLMar Quant local agent boards"
+MARK = "# CWF local agent boards"
 
 
 def due(now):
@@ -65,8 +65,8 @@ def install():
     if entry in old.splitlines():
         print("Schedule already installed.")
         return
-    if MARK.encode() in old:
-        raise ValueError("A different SLMar Quant schedule exists.")
+    if MARK.encode() in old or b"# SLMar Quant local agent boards" in old:
+        raise ValueError("A local board schedule already exists. Replace that entry first.")
     if read() != old:
         raise RuntimeError("Schedule changed.")
     new = old + (b"\n" if old and not old.endswith(b"\n") else b"") + entry + b"\n"

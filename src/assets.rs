@@ -2,6 +2,12 @@ use axum::extract::Path;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 
+pub async fn manifest() -> Response {
+    asset(Path("manifest.webmanifest".into())).await
+}
+pub fn png(bytes: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
+}
 pub async fn asset(Path(name): Path<String>) -> Response {
     let (kind, body) = match name.as_str() {
         "desk.html" => ("text/html", include_str!("../desk/ui/chat.html")),

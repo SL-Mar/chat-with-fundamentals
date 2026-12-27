@@ -82,6 +82,8 @@ Simple momentum requests, linked daily, weekly or monthly charts and named FX pa
 
 ## Build a View
 
+Use the trash icon next to a saved View to remove it. Confirm the name before deleting. This removes its layout and notes from the shared library on desktop and phone. The journal and data stay in place. The editor supports 15 block types, up to 12 blocks per model-generated layout and 24 per saved View. New data sources and calculations require an implementation in the app.
+
 | Block | What you can do |
 | --- | --- |
 | Long momentum, Short momentum | Choose France or the US, 1 to 10 names, and a 5 or 21 session lookback. Audit every inclusion and exclusion. |
@@ -144,6 +146,22 @@ systemctl --user enable --now cwf-brief.timer
 systemctl --user list-timers cwf-brief.timer
 ```
 
+### Paired Android access
+
+The optional paired-phone service uses an existing private Tailscale Serve route on HTTPS port 8450 forwarding to loopback port 8787. It requires the same owner and the pinned Android device. The regular desktop address is local to the PC. Never expose the backend directly.
+
+On a machine with that route already configured, install the binary as above. Install the helper and user unit with the following commands. For a new pairing, replace the example name with the Android device name. If this machine already has a verified phone pairing at `~/.config/cwf/phone.json`, skip the pairing command.
+
+```sh
+install -Dm700 desk/tools/phone_service.py ~/.local/lib/cwf/phone_service.py
+install -Dm644 desktop/cwf-phone.service ~/.config/systemd/user/cwf-phone.service
+/usr/bin/python3 -I -B ~/.local/lib/cwf/phone_service.py --pair ANDROID_DEVICE_NAME
+systemctl --user daemon-reload
+systemctl --user enable --now cwf-phone.service
+```
+
+Open the private HTTPS address on the paired phone. Reopen or refresh an existing shortcut after upgrading. The phone uses the PC's saved Views and configured journal. The paired device can edit shared records and request data using the PC's connection.
+
 ## What improves over time
 
 **Journal → Briefing review** compares the first two names with the whole equal-weight side at two to five later closes. Filter by initial market sentiment. It uses saved snapshots, excludes incomplete paths and shows the sample size. Rules only change through explicit edits.
@@ -167,6 +185,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --release --locked
 python3 -B desk/tests/swing.py target/release/chat-with-fundamentals
+python3 -B desk/tests/paired_views.py target/release/chat-with-fundamentals
 ```
 
 The browser check uses Playwright and Chromium. It generates fictional prices, ratios and headlines in a temporary workspace. It checks linked blocks, drag and drop, persistence, the audit, layout, charts, simulation and journal on desktop and phone-sized screens.

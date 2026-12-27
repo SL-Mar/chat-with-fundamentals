@@ -7,8 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[1]
-CONFIG = Path.home() / ".config/slmar-quant/phone.json"
+CONFIG = Path.home() / ".config/cwf/phone.json"
 PORT = 8450
 
 

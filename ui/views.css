@@ -235,8 +235,76 @@ dialog,
   scrollbar-width: thin;
   min-height: 0;
 }
-#viewList button {
+#viewList .view-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px;
+  align-items: center;
+  border-radius: 7px;
+  margin-bottom: 2px;
+}
+#viewList .view-entry.current {
+  background: #2b2b2b;
+}
+#viewList .view-open {
+  min-width: 0;
+  padding-right: 2px;
+  gap: 8px;
+}
+#viewList .view-open i {
+  flex: none;
+}
+#viewList .view-delete,
+.view-head .line button.view-delete {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  min-height: 36px;
+  border-radius: 6px;
+  color: #a0a09e;
+}
+.view-delete::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 16px;
+  background: currentColor;
+  mask: url("/assets/trash.svg") center/contain no-repeat;
+}
+#viewList .view-delete:hover,
+.view-head .line button.view-delete:hover,
+#viewList .view-delete:focus-visible,
+.view-head .line button.view-delete:focus-visible {
+  background: #492525;
+  color: #ff9898;
+}
+#viewList .sideNew {
   width: 100%;
+}
+@media (min-width: 951px) {
+  body:not(.collapsed) .view-head .line button.view-delete {
+    display: none;
+  }
+}
+@media (max-width: 950px) {
+  #viewList .view-entry {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  #viewList .view-entry button {
+    min-height: 44px;
+  }
+  #viewList .view-entry .view-delete {
+    min-height: 44px;
+  }
+  .view-delete::before {
+    width: 16px;
+    height: 18px;
+  }
+  .view-head .line button.view-delete {
+    display: none;
+  }
 }
 #viewList span {
   overflow: hidden;
@@ -1510,7 +1578,18 @@ body[data-view="company"] .workspace .price-head {
   flex: none;
 }
 #rail .brand {
-  white-space: normal;
+  white-space: nowrap;
+}
+@media (min-width: 951px) and (max-width: 1350px) {
+  #rail .brand {
+    font-size: 13px;
+    gap: 6px;
+    padding-inline: 1px;
+  }
+  #rail .brand svg {
+    width: 32px;
+    height: 32px;
+  }
 }
 #rail .rail-logo .ghost {
   flex: none;

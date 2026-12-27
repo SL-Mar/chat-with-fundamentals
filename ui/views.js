@@ -115,14 +115,52 @@ window.cwfViews = function (env) {
   const valid = (n) => n.isConnected;
   const caption = (b) =>
     labels[b.kind] + (["longs", "shorts", "heatmap"].includes(b.kind) ? " · " + market(b.area) : "");
+  function deleteIcon(v) {
+    const label = esc("Delete View “" + v.program.name + "”");
+    return `<button type="button" class="view-delete" data-act="deleteView" data-id="${v.id}" title="${label}" aria-label="${label}"></button>`;
+  }
   function sidebar() {
     $("#viewList").innerHTML =
       items
-        .map(
-          (v) =>
-            `<button class="${active?.id === v.id && env.info().page === "view" ? "active" : ""}" data-act="view" data-id="${v.id}" title="${esc(v.program.name)}"><i>${icons[v.program.blocks[0]?.kind] || "◇"}</i><span>${esc(v.program.name)}</span></button>`,
-        )
+        .map((v) => {
+          const isCurrent = active?.id === v.id && env.info().page === "view";
+          return `<div class="view-entry${isCurrent ? " current" : ""}">
+          <button type="button" class="view-open${isCurrent ? " active" : ""}" data-act="view" data-id="${v.id}" title="${esc(v.program.name)}"${isCurrent ? ' aria-current="page"' : ""}><i aria-hidden="true">${icons[v.program.blocks[0]?.kind] || "◇"}</i><span>${esc(v.program.name)}</span></button>
+          ${deleteIcon(v)}
+        </div>`;
+        })
         .join("") + btn("newView", "＋ New View", "", "sideNew");
+  }
+  async function deleteSavedView(id) {
+    const target = id ? items.find((item) => item.id === id) : active;
+    if (!target?.id) return;
+    if (
+      !confirm(
+        `Delete “${target.program.name}” and its notes? This removes the View on all paired devices. Your journal and market data will stay.`,
+      )
+    )
+      return;
+    try {
+      const out = await api("views", { action: "delete", id: target.id, rev: target.rev, confirmed: true });
+      items = out.items;
+    } catch (error) {
+      await init();
+      throw error;
+    }
+    if (modal.open) modal.close();
+    if (active?.id === target.id) {
+      previousProgram = null;
+      if (env.info().page === "view") {
+        document.body.classList.remove("rail-open");
+        enterHome();
+      } else {
+        active = null;
+        selected = "";
+        sidebar();
+        if (env.info().page === "company") render();
+      }
+    } else sidebar();
+    say("Deleted “" + target.program.name + "”.");
   }
   async function init() {
     items = (await api("views", { action: "list" })).items;
@@ -239,7 +277,7 @@ window.cwfViews = function (env) {
     const p = current(),
       empty = !p.blocks.length;
     return `<div class="view-head"><div class="line"><button class="view-name" data-act="rename" title="Rename View">${esc(p.name)}</button><small>${active.id ? "Saved locally" : "Draft"}</small></div>
-   <div class="line">${previousProgram ? btn("undo", "Undo", "", "ghost") : ""}${!empty ? btn("refreshView", "↻", "", "ghost") : ""}${btn("blockPicker", "＋ Block", "", "primary")}${btn("viewMenu", "•••", "", "ghost")}</div></div>
+   <div class="line">${previousProgram ? btn("undo", "Undo", "", "ghost") : ""}${!empty ? btn("refreshView", "↻", "", "ghost") : ""}${btn("blockPicker", "＋ Block", "", "primary")}${active?.id ? deleteIcon(active) : ""}${btn("viewMenu", "•••", "", "ghost")}</div></div>
    <div id="canvas" class="${empty ? "blank" : ""}">${
      empty
        ? `<div class="blank-hint"><h2>Start with a question or a block</h2><p>Right-click anywhere here to add a chart, table or note.</p>
@@ -1215,14 +1253,8 @@ window.cwfViews = function (env) {
         modal.close();
         return save(copy);
       }
-      case "deleteView": {
-        if (!confirm("Delete this saved View and its notes?")) return;
-        items = (await api("views", { action: "delete", id: active.id, rev: active.rev, confirmed: true }))
-          .items;
-        modal.close();
-        enterHome();
-        return;
-      }
+      case "deleteView":
+        return deleteSavedView(i);
       case "blockPicker":
         return picker();
       case "pickBlock":
@@ -1308,7 +1340,7 @@ window.cwfViews = function (env) {
   });
   document.addEventListener("click", (e) => {
     $("#blockMenu").hidden = true;
-    if (e.target.closest("#rail [data-act]:not([data-act=rail])"))
+    if (e.target.closest("#rail [data-act]:not([data-act=rail],[data-act=deleteView])"))
       document.body.classList.remove("rail-open");
     const row = e.target.closest("[data-stock]");
     if (row && !e.target.closest("button,a")) {

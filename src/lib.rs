@@ -88,7 +88,7 @@ async fn boundary(State(state): State<App>, req: Request, next: Next) -> Respons
         // Permit only the bundled chart attribution stylesheet.
         (
             "content-security-policy",
-            "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-3pRED1tOXas1FXFoPb9TGCjmYe9XQsmO9OV23khV2nY='; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-3pRED1tOXas1FXFoPb9TGCjmYe9XQsmO9OV23khV2nY='; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
         ),
     ] {
         res.headers_mut().insert(name, HeaderValue::from_static(v));
@@ -338,6 +338,20 @@ pub fn router(
                     include_str!("../ui/style.css"),
                 )
             }),
+        )
+        // Preserve the installed phone shortcut's root, manifest and icon URLs.
+        .route("/manifest.webmanifest", get(assets::manifest))
+        .route(
+            "/icon-180.png",
+            get(|| async { assets::png(include_bytes!("../desktop/icon-180.png")) }),
+        )
+        .route(
+            "/icon-192.png",
+            get(|| async { assets::png(include_bytes!("../desktop/icon-192.png")) }),
+        )
+        .route(
+            "/icon-512.png",
+            get(|| async { assets::png(include_bytes!("../desktop/icon-512.png")) }),
         )
         .route("/assets/{name}", get(assets::asset))
         .route("/api/{op}", post(api))
