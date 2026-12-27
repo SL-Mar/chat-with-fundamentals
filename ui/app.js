@@ -11,26 +11,26 @@
       .replaceAll("'", "&#39;");
   const fmt = (x, n = 2) =>
     Number.isFinite(x)
-      ? x.toLocaleString("fr-FR", { minimumFractionDigits: n, maximumFractionDigits: n })
-      : "ND";
+      ? x.toLocaleString("en-US", { minimumFractionDigits: n, maximumFractionDigits: n })
+      : "N/A";
   const short = (x) =>
     !Number.isFinite(x)
-      ? "ND"
+      ? "N/A"
       : Math.abs(x) >= 1e9
-        ? fmt(x / 1e9, 2) + " Md"
+        ? fmt(x / 1e9, 2) + " B"
         : Math.abs(x) >= 1e6
           ? fmt(x / 1e6, 1) + " M"
           : Math.abs(x) >= 1e3
             ? fmt(x / 1000, 1) + " k"
             : fmt(x);
   const sign = (x) => (x > 0 ? "pos" : x < 0 ? "neg" : "muted"),
-    pct = (x) => (Number.isFinite(x) ? (x > 0 ? "+" : "") + fmt(x * 100) + " %" : "ND"),
+    pct = (x) => (Number.isFinite(x) ? (x > 0 ? "+" : "") + fmt(x * 100) + " %" : "N/A"),
     gain = (x) => `<span class="${sign(x)}">${pct(x)}</span>`;
   const btn = (a, t, v = "", cl = "") =>
     `<button type="button" class="${cl}" data-act="${a}" data-id="${esc(v)}">${esc(t)}</button>`;
   const opt = (k, l, v) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(l)}</option>`;
   const ticker = (t) => btn("ticker", t, t, "ticker"),
-    currency = (t) => (t?.endsWith(".PA") ? "EUR" : t?.endsWith(".US") ? "USD" : "devise locale");
+    currency = (t) => (t?.endsWith(".PA") ? "EUR" : t?.endsWith(".US") ? "USD" : "local currency");
   const metric = (k, v) => `<div><small>${esc(k)}</small><b>${v}</b></div>`;
   const panel = (title, body, action = "") =>
     `<section class="panel"><div class="spread paneltop"><h2>${esc(title)}</h2>${action}</div>${body}</section>`;
@@ -58,7 +58,7 @@
     version = 0,
     models = [],
     model = "",
-    page = "brief",
+    page = "home",
     brief = {},
     area = "fr",
     archive = "",
@@ -75,6 +75,134 @@
     market = "US",
     timer;
   let state = { watch: [], plans: [], stocks: {}, books: [], rules: null };
+  // IndexedDB holds optional imported datasets. The explicitly configured private
+  // workspace owns the journal and watchlist across the owner's PC and phone.
+  let connected = false,
+    artifact = "chart",
+    journalTab = "plans",
+    regime = "all";
+  let shared = false,
+    shipping = false,
+    archiveError = false,
+    ledger = {},
+    browserPlans = [],
+    browserWatch = [];
+  const host = $("#research");
+  let deskPromise,
+    navigation = 0;
+  async function syncJournal(change = {}) {
+    if (!shared) return;
+    ledger = await api("journal", change);
+    state.plans = ledger.plans;
+    state.watch = [...new Set([...ledger.watch, ...browserWatch.filter((t) => !/\.(US|PA)$/.test(t))])];
+  }
+  async function recover() {
+    const ids = new Set(ledger.plans.map((p) => p.id));
+    const plans = browserPlans
+      .filter((p) => !ids.has(p.id))
+      .map(({ id, ticker, date, values, note, status }) => ({ id, ticker, date, values, note, status }));
+    if (plans.length) await syncJournal({ action: "import", plans });
+    for (const ticker of browserWatch) {
+      if (/\.(US|PA)$/.test(ticker) && !state.watch.includes(ticker))
+        await syncJournal({ action: "watch", ticker, on: true });
+    }
+    browserPlans = [];
+    browserWatch = browserWatch.filter((t) => !/\.(US|PA)$/.test(t));
+    await persist();
+    say("Import complete. Prices and financials stay in this browser.");
+  }
+  function navigationState(dest) {
+    document.body.dataset.view = dest;
+    const isDesk = ["trends", "desk", "shipping"].includes(dest);
+    host.hidden = !isDesk;
+    $("body").classList.toggle("research-open", isDesk);
+    $("main.shell").hidden = isDesk;
+    $("footer.shell").hidden = isDesk;
+    for (const n of $$("nav button")) {
+      n.classList.toggle("active", n.dataset.nav === dest);
+      if (n.dataset.nav === dest) n.setAttribute("aria-current", "page");
+      else n.removeAttribute("aria-current");
+    }
+  }
+  async function mount() {
+    const [module, template] = await Promise.all([
+      import("/assets/desk.js"),
+      fetch("/assets/desk.html", { credentials: "omit", cache: "no-store" }).then((r) => {
+        if (!r.ok) throw Error("Research view unavailable.");
+        return r.text();
+      }),
+    ]);
+    const scope = host.shadowRoot || host.attachShadow({ mode: "open" });
+    scope.innerHTML = template;
+    scope.querySelector('[data-page="shipping"]').hidden = !shipping;
+    return module.mountDesk(host, scope, {
+      api,
+      sync: () => syncJournal().catch((err) => say(err.message)),
+      selected: (m, trend) => {
+        if (host.hidden) return;
+        if (m !== "shipping") area = m;
+        page = m === "shipping" ? "shipping" : trend ? "trends" : "desk";
+        navigationState(page);
+      },
+      stock: (t) => safely(() => openStock(t)),
+      plan: (t, levels) => riskForm(t, levels),
+    });
+  }
+  async function showDesk(dest, t = "") {
+    if (!shared || (dest === "shipping" && !shipping)) throw Error("Module unavailable.");
+    if (dest === "trends" && !t && page === "company") t = focus;
+    if (t && !/\.(PA|US)$/.test(t)) throw Error("Trend tracking covers Paris and US stocks.");
+    const m = dest === "shipping" ? "shipping" : t ? (t.endsWith(".PA") ? "fr" : "us") : area;
+    views.cleanup();
+    const run = ++navigation;
+    deskPromise ||= mount().catch((err) => {
+      deskPromise = null;
+      throw err;
+    });
+    const show = await deskPromise;
+    if (run !== navigation) return;
+    page = dest;
+    navigationState(dest);
+    await show(m, t || null, dest === "trends");
+  }
+  function researchJournal() {
+    if (!shared) return "";
+    const book = ledger.portfolio || {},
+      positions = book.trades || [],
+      tracked = ledger.tracking || [];
+    return (
+      (browserPlans.length || browserWatch.some((t) => /\.(US|PA)$/.test(t))
+        ? '<div class="help">Earlier browser data found. ' +
+          btn("recover", "Import my setups and watchlist into the shared journal") +
+          "</div>"
+        : "") +
+      (tracked.length
+        ? panel(
+            "Tracked trends",
+            table(
+              ["Ticker", "Side", "Reference", "Due", "Trigger", "Initial stop", ""],
+              tracked.map(
+                (p) =>
+                  `<tr><td>${ticker(p.ticker)}</td><td>${esc(p.side)}</td><td>${esc(p.date)}</td><td>${esc(p.end)}</td><td>${fmt(p.trigger, 4)}</td><td>${fmt(p.stop, 4)}</td><td>${btn("trends", "Review", p.ticker, "link")}</td></tr>`,
+              ),
+            ),
+          )
+        : "") +
+      panel(
+        "Manual portfolio",
+        positions.length
+          ? table(
+              ["Ticker", "Status", "Shares", "Entry", "Stop", "Target"],
+              positions.map(
+                (p) =>
+                  `<tr><td>${ticker(p.symbol)}</td><td>${esc(p.status)}</td><td>${fmt(p.qty, 0)}</td><td>${fmt(p.entry)}</td><td>${fmt(p.stop)}</td><td>${fmt(p.target)}</td></tr>`,
+              ),
+            )
+          : '<p class="pad">No positions recorded. Plans and paper baskets are separate from manual positions.</p>',
+        btn("desk", "Decisions", "", "link"),
+      )
+    );
+  }
   function say(message) {
     $("#notice").textContent = message;
     $("#notice").hidden = false;
@@ -82,13 +210,14 @@
     timer = setTimeout(() => ($("#notice").hidden = true), 4500);
   }
   function warn(message) {
+    if (!host.hidden && !modal.open && message) return say(message);
     const el = modal.open ? $("#problem") : $("#alert");
     el.textContent = message;
     el.hidden = !message;
     if (message && modal.open) el.scrollIntoView({ block: "nearest" });
   }
   function popup(name, html) {
-    modal.innerHTML = `<div class="spread"><h2 id="modalHeading">${esc(name)}</h2>${btn("close", "Fermer", "", "ghost")}</div><div class="stack"><div id="problem" class="error" hidden></div>${html}</div>`;
+    modal.innerHTML = `<div class="spread"><h2 id="modalHeading">${esc(name)}</h2>${btn("close", "Close", "", "ghost")}</div><div class="stack"><div id="problem" class="error" hidden></div>${html}</div>`;
     if (!modal.open) modal.showModal();
     modal.scrollTop = 0;
   }
@@ -108,7 +237,7 @@
       redirect: "error",
     });
     const data = await res.json();
-    if (!res.ok) throw Error(data.error || "Requête interrompue.");
+    if (!res.ok) throw Error(data.error || "Request interrupted.");
     return data;
   }
   async function storage() {
@@ -132,12 +261,16 @@
       }
     } catch {
       db = null;
-      warn("Stockage indisponible. Session temporaire.");
+      warn("Storage unavailable. This session is temporary.");
     }
   }
   async function persist(clear = false) {
     if (!db || (!keep && !clear)) return;
     const rec = { state: structuredClone(state), version: version + 1, model };
+    if (shared) {
+      rec.state.plans = browserPlans;
+      rec.state.watch = browserWatch;
+    }
     await new Promise((ok, no) => {
       const tx = db.transaction("v3", "readwrite"),
         st = tx.objectStore("v3"),
@@ -156,7 +289,7 @@
       };
       tx.onabort = () => {
         keep = false;
-        no(Error("Sauvegarde bloquée. Un autre onglet a changé ou l’espace manque."));
+        no(Error("Unable to save. Check for changes in another tab or low storage."));
       };
     });
   }
@@ -167,20 +300,20 @@
       models = [];
     }
     if (!models.includes(model)) model = models[0] || "";
-    $("#status").textContent = model ? "● Ollama local" : "○ Ollama";
+    $("#status").textContent = model ? "⚙  Settings · Local AI" : "⚙  Settings";
     $("#status").classList.toggle("online", !!model);
   }
   function settings() {
     popup(
-      "Réglages et confidentialité",
+      "Settings and privacy",
       `
- <label>Modèle installé sur cet ordinateur<select id="model">${models.length ? models.map((m) => opt(m, m, model)).join("") : opt("", "Ollama indisponible", "")}</select></label>
- <div class="actions">${btn("models", "Actualiser les modèles")}<span class="muted">127.0.0.1 · port 11434</span></div>
- <p>Aucun modèle distant. Seuls les comptes et indicateurs affichés dans le contexte, votre question et les deux derniers échanges vont à Ollama local. Les scénarios privés restent hors du dialogue.</p>
- <label class="check"><input id="keep" type="checkbox" ${keep ? "checked" : ""} ${db ? "" : "disabled"}>Retenir mes données dans ce profil de navigateur</label>
- <p>Cette option conserve cours, comptes, liste, plans et notes dans IndexedDB, sans chiffrement. Clés et conversations sont exclues. Désactivée, elle laisse la session en mémoire uniquement. Un changement de port ouvre un espace distinct.</p>
- <p>Les briefings automatiques restent dans le dossier privé CWF. Ils sont indépendants du navigateur. Les deux heures sont celles de Paris. Une clôture ne représente jamais une cotation d’ouverture.</p>
- <div class="actions">${btn("applySettings", "Enregistrer", "", "primary")}</div>
+ <label>Model on this computer<select id="model">${models.length ? models.map((m) => opt(m, m, model)).join("") : opt("", "Ollama unavailable", "")}</select></label>
+ <div class="actions">${btn("models", "Refresh models")}<span class="muted">127.0.0.1 · port 11434</span></div>
+ <p>Local Ollama receives the selected financial figures and indicators, your question and the last two exchanges. Market briefings use aggregate signals. View generation uses your request and the current layout. Attached appraisals use the source block. Journal notes, private note blocks and keys are excluded.</p>
+ <label class="check"><input id="keep" type="checkbox" ${keep ? "checked" : ""} ${db ? "" : "disabled"}>Remember my data in this browser</label>
+ <p>Imported data is stored unencrypted in this browser profile. Keys and conversations are excluded. ${shared ? "Paris and US plans, tracked trends and watchlists are stored separately on the PC. A paired phone can access them when configured. Clearing this checkbox keeps these records." : "This option also stores plans in this browser. Each port has its own storage."}</p>
+ <p>Saved Views and data explicitly cached by their blocks stay on this computer, separate from browser storage.</p><p>Scheduled briefings stay in CWF’s private folder, independently of this browser. Both times follow Paris time. Prices come from the latest close.</p>
+ <div class="actions">${btn("applySettings", "Save", "", "primary")}</div>
  `,
     );
   }
@@ -193,16 +326,16 @@
   function marketCard(m) {
     const b = brief.report?.[m],
       fr = m === "fr",
-      label = fr ? "France" : "États-Unis";
+      label = fr ? "France" : "United States";
     if (!b || b.error)
-      return `<div class="market"><strong>${label}</strong><p>Archive locale indisponible. Ajoutez vos données EODHD dans le screener.</p></div>`;
+      return `<div class="market"><strong>${label}</strong><p>Local archive unavailable. Add EODHD data in the screener.</p></div>`;
     const d = b.trend || [],
       score = b.score;
     return `<button data-act="area" data-id="${m}" class="market ${area === m ? "active" : ""}">
  <div class="spread"><strong>${label} <span class="muted">· ${esc(b.benchmark)}</span></strong><span class="pill ${sign(score)}">${esc(b.tone)} ${score == null ? "" : (score > 0 ? "+" : "") + score}</span></div>
- <div class="metricrow">${metric("Indice 1 j", gain(d[0]))}${metric("Indice 5 j", gain(d[1]))}${metric("En hausse", b.coverage ? fmt((100 * b.up) / b.coverage, 0) + " %" : "ND")}${metric("Sur MM20", b.coverage ? fmt((100 * b.above) / b.coverage, 0) + " %" : "ND")}</div>
+ <div class="metricrow">${metric("Index 1D", gain(d[0]))}${metric("Index 5D", gain(d[1]))}${metric("Advancing", b.coverage ? fmt((100 * b.up) / b.coverage, 0) + " %" : "N/A")}${metric("Above SMA 20", b.coverage ? fmt((100 * b.above) / b.coverage, 0) + " %" : "N/A")}</div>
  <div class="scale">${Array.from({ length: 20 }, (_, i) => `<i class="${i < Math.round((b.up / Math.max(1, b.coverage)) * 20) ? "pos" : ""}"></i>`).join("")}</div>
- <div class="spread"><small>Clôture du ${esc(b.date)} · ${b.coverage}/${b.total} titres</small><small class="${!b.open || b.expected !== b.date ? "warn" : ""}">${!b.open ? "Marché fermé" : b.expected !== b.date ? "Cours anciens" : fr ? "09 h 30 Paris" : "15 h 30 Paris"}</small></div></button>`;
+ <div class="spread"><small>Close on ${esc(b.date)} · ${b.coverage}/${b.total} stocks</small><small class="${!b.open || b.expected !== b.date ? "warn" : ""}">${!b.open ? "Market closed" : b.expected !== b.date ? "Stale prices" : fr ? "09:30 Paris" : "15:30 Paris"}</small></div></button>`;
   }
   function baskets(b, paper = false) {
     return `<div class="grid baskets">${b.baskets
@@ -211,13 +344,13 @@
           dir = long ? "Longs" : "Shorts",
           color = long ? "pos" : "neg";
         const body = s.picks.length
-          ? `<div class="scroll"><table><thead><tr><th>Titre</th><th class="minichart">Cours</th><th>Clôture</th><th>5 j</th><th>${paper ? state.rules.days : 21} j</th></tr></thead><tbody>
+          ? `<div class="scroll"><table><thead><tr><th>Ticker</th><th class="minichart">Price</th><th>Close</th><th>5D</th><th>${paper ? state.rules.days : 21}D</th></tr></thead><tbody>
  ${s.picks
    .map(
      (
        p,
        i,
-     ) => `<tr><td><div class="line"><span class="muted">${i + 1}</span>${ticker(p.symbol)}${watchButton(p.symbol)}</div><small>${esc(p.sector || "Secteur inconnu")}</small></td>
+     ) => `<tr><td><div class="line">${paper ? i + 1 : btn("audit", String(i + 1), p.symbol, "rank-no")}${ticker(p.symbol)}${watchButton(p.symbol)}</div><div class="stock-info"><small>${esc(p.sector || "Unknown sector")}</small>${paper ? "" : signal(p.symbol, s.side, b.date)}</div></td>
  <td class="minichart">${spark(
    b.paths?.[p.symbol] ||
      state.stocks[p.symbol]?.bars
@@ -228,84 +361,158 @@
  <td>${fmt(p.price)}</td><td>${gain(p.week)}</td><td><b>${gain(p.momentum)}</b></td></tr>`,
    )
    .join("")}</tbody></table></div>`
-          : '<p class="pad">Aucun titre ne remplit tous les critères.</p>';
+          : '<p class="pad">No stocks meet every criterion.</p>';
         return panel(
           (long ? "↗ " : "↘ ") + dir + " · " + s.picks.length,
           body +
-            `<div class="panelbottom"><details><summary>${esc(s.flags[0] || "Examiner les contrôles")}</summary><ul>${s.flags
-              .slice(1)
-              .map((f) => `<li>${esc(f)}</li>`)
-              .join(
-                "",
-              )}</ul><p>Les cours sont ceux de la clôture. Aucun contrôle de l’ouverture en direct.</p></details>
- ${s.sized && paper ? btn("follow", "Suivre sur papier", s.side, "link") : ""}</div>`,
-          `<span class="pill warn">À examiner</span>`,
+            (paper
+              ? `<div class="panelbottom"><details><summary>${esc(s.flags[0] || "Review checks")}</summary><ul>${s.flags
+                  .slice(1)
+                  .map((f) => `<li>${esc(f)}</li>`)
+                  .join(
+                    "",
+                  )}</ul><p>Prices reflect the last close. Check opening conditions separately.</p></details>
+ ${s.sized && paper ? btn("follow", "Track on paper", s.side, "link") : ""}</div>`
+              : ""),
+          paper
+            ? `<span class="pill warn">Review</span>`
+            : btn("audit", b.original ? "Paper list" : "Rules", s.picks[0]?.symbol || "", "link"),
         );
       })
       .join("")}</div>`;
   }
-  function dashboard() {
-    let b = brief.report?.[area],
-      live = brief.report || {};
-    return (
-      title(
-        "Briefing de marché",
-        `09 h 30 · France     /     15 h 30 · États-Unis     /     Heure de Paris`,
-        `<select id="archive" aria-label="Briefing">${opt("", "Dernière lecture", archive)}${(brief.saved || []).map((s) => opt(s, s.slice(0, 10) + " · " + s.slice(11, 13) + " h 30", archive)).join("")}</select>${btn("refresh", "Actualiser")}`,
-      ) +
-      `<div class="grid">${marketCard("fr")}${marketCard("us")}</div>` +
-      (b && !b.error
-        ? `<div class="spread toolbar"><div><h2>${area === "fr" ? "Paris · EUR" : "États-Unis · USD"}</h2><p>${b.original ? "Sélection SLMar Quant vérifiée sur les cours locaux" : "Classement CWF indépendant"} · ${b.eligible} titres liquides</p></div>
- <div class="tabs">${btn("area", "France", "fr", area === "fr" ? "active" : "")}${btn("area", "États-Unis", "us", area === "us" ? "active" : "")}</div></div>
- ${b.notes.length ? `<p class="help warn">${esc(b.notes.join(" · "))} · Aperçu sur la dernière clôture disponible</p><br>` : ""}
- ${baskets(b)}
- <div class="box toolbar"><details><summary>Comprendre la sélection et le sentiment</summary>
- <p class="details">Le score va de −100 à +100. Chaque signal vaut +25 ou −25, zéro en cas d’égalité. On observe la référence sur une et cinq séances, la majorité des titres en hausse et la majorité au-dessus de leur moyenne à 20 séances. La barre représente la part des hausses. Sous 90 % de couverture, le score est indisponible. Il ne mesure ni les dépêches ni les cours en direct.</p>
- <p>Momentum 21 séances, confirmation à 5 séances pour les shorts, plafond de deux titres par secteur connu. Deux hypothèses indépendantes à vérifier. Les horaires indiquent la production du bulletin. La clôture est datée séparément. Paris ${esc(live.paris)} · New York ${esc(live.ny)} · Lecture ${live.elapsed_ms} ms.</p></details></div>`
-        : `<section class="box empty"><span class="pill">EODHD APIs</span><h2>Construisez votre liste de swing trading</h2><p>Explorez les cours et les comptes de démonstration ou sélectionnez vos propres actions. Aucun appel de données au démarrage.</p><div class="actions">${btn("data", "Ajouter des titres", "", "primary")}${btn("demo", "Essayer AAPL.US")}</div></section>`) +
-      watchStrip()
+  let briefingView = "picks",
+    lookback = 1,
+    selectedSector = "";
+  function heatmap(b) {
+    if (!b.heatmap?.length) return '<div class="box">No sector snapshot in this briefing.</div>';
+    const groups = b.heatmap.slice().sort((a, b) => b.mean[lookback] - a.mean[lookback]);
+    const days = [1, 5, 21][lookback];
+    const current = groups.find((g) => g.sector === selectedSector);
+    const names = (current?.members || []).slice().sort((a, b) => b.returns[lookback] - a.returns[lookback]);
+    const style = (v) => {
+      const strength = Math.abs(v) / Math.sqrt(days);
+      return strength < 0.001
+        ? "neutral"
+        : (v > 0 ? "bull" : "bear") + (strength < 0.005 ? "1" : strength < 0.012 ? "2" : "3");
+    };
+    return panel(
+      "Sector heatmap",
+      `<div class="pad stack">
+      <div class="spread"><p>Equal-weight returns · ${esc(b.date)} · Select a sector to see its stocks.</p>
+      ${btn("sector", "All sectors", "", current ? "link" : "active")}</div>
+      <div class="tiles">${groups
+        .map(
+          (
+            g,
+          ) => `<button data-act="sector" data-id="${esc(g.sector)}" aria-pressed="${g === current}" class="tile ${style(g.mean[lookback])}">
+        <span>${esc(g.sector)}</span><b>${pct(g.mean[lookback])}</b><small>${g.members.filter((m) => m.returns[lookback] > 0).length} / ${g.members.length} up</small></button>`,
+        )
+        .join("")}</div>
+      ${
+        current
+          ? `<div class="spread"><h2>${esc(current.sector)} · ${names.length} stocks</h2><small>Ranked by ${days}D return</small></div>
+        <div class="tiles stocks">${names.map((m) => `<button data-act="ticker" data-id="${esc(m.symbol)}" class="tile ${style(m.returns[lookback])}"><span>${esc(m.symbol)}</span><b>${pct(m.returns[lookback])}</b></button>`).join("")}</div>`
+          : ""
+      }
+      <small>Includes all stocks with complete 22-session histories in this universe. Darker cells indicate smaller moves. Open a stock to see the latest available chart.</small></div>`,
+      `<div class="tabs">${[1, 5, 21].map((n, i) => btn("lookback", n + "D", i, i === lookback ? "active" : "")).join("")}</div>`,
     );
   }
+  function macro(b) {
+    const cards = ["us", "fr"]
+      .map((k) => brief.report[k])
+      .flatMap((m) => (m?.rates || []).map((r) => ({ ...r, stale: r.date !== m.expected })));
+    const [long, short] = ["US 10Y", "US 3M"].map((name) => cards.find((c) => c.name === name));
+    const spread = long && short && long.date === short.date ? (long.value - short.value) * 100 : null;
+    const bp = (x) => (Number.isFinite(x) ? (x > 0 ? "+" : "") + fmt(x, 1) + " bp" : "N/A");
+    const events = [
+      ...new Set(
+        ["us", "fr"]
+          .flatMap((m) => brief.report[m]?.notes || [])
+          .filter((n) => /^(ECB|Fed|Check the central bank)/.test(n)),
+      ),
+    ];
+    return panel(
+      "Macro",
+      `<div class="pad stack">
+      <div class="rate-cards">${cards
+        .map(
+          (
+            r,
+          ) => `<article class="box stack"><div class="spread"><b>${esc(r.name)}</b><small class="${r.stale ? "warn" : ""}">${esc(r.date)}${r.stale ? " · Check date" : ""}</small></div><div class="spread"><strong>${fmt(r.value, 3)}%</strong>${spark(r.history)}</div>
+       <small>${bp(r.delta)} over five observations</small></article>`,
+        )
+        .join("")}
+      <article class="box stack"><b>US 10Y minus 3M</b><strong>${bp(spread)}</strong><small>${spread === null ? "Matching observations unavailable" : esc(long.date) + " · " + (spread < 0 ? "Inverted" : spread > 0 ? "Upward sloping" : "Flat")}</small></article></div>
+      ${cards.length ? "" : "<p>No local bond yield data in this briefing.</p>"}
+      <h2>Next five sessions</h2><p>${events.length ? events.map(esc).join(" · ") : "No Fed or ECB decisions flagged in the stored calendar."}</p>
+      <small>Local yields through each market’s last close. One basis point equals 0.01 percentage points. Check the calendar before trading. This view does not change the ranking.</small></div>`,
+      `<span class="pill">Local snapshot</span>`,
+    );
+  }
+
+  function dashboard() {
+    const b = brief.report?.[area];
+    const viewsMenu = [
+      ["picks", "Picks"],
+      ["heatmap", "Heatmap"],
+      ["macro", "Macro"],
+      ["news", "News"],
+    ];
+    const headlines = ["us", "fr"]
+      .flatMap((m) => brief.report?.[m]?.headlines || [])
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const news = headlines[0];
+    return `<div class="brief-header">${views.summary() || "<h1>Market briefing</h1>"}
+    <div class="actions"><select id="archive" aria-label="Briefing">${opt("", "Latest close", archive)}${(brief.saved || []).map((s) => opt(s, s.slice(0, 10) + " · " + s.slice(11, 13) + ":30", archive)).join("")}</select>${btn("refresh", "↻", "", "ghost")}</div></div>
+    ${nextSteps()}
+    <div class="grid markets">${marketCard("fr")}${marketCard("us")}</div>
+    <div class="spread brief-tabs"><div class="tabs">${viewsMenu.map(([key, label]) => btn("briefView", label, key, briefingView === key ? "active" : "")).join("")}</div>
+    ${news ? `<button class="news-flash" data-act="briefView" data-id="news" title="${esc(news.title)}">${esc(news.host)} · ${esc(news.title)}</button>` : ""}
+    ${b?.baskets ? btn("audit", "Why these picks?", "", "link") : ""}</div>
+    ${briefingView === "news" ? views.briefingNews() : briefingView === "macro" ? macro(b) : !b?.baskets ? welcome() : briefingView === "heatmap" ? heatmap(b) : baskets(b)}`;
+  }
   function watchStrip() {
-    return `<div class="spread toolbar"><div class="line"><b>Surveillance</b>${state.watch.length ? state.watch.map(ticker).join("") : "<small>Marquez un titre avec ☆ pour le retrouver ici.</small>"}</div>${btn("journal", state.plans.length + " scénarios", "", "link")}</div>`;
+    return `<div class="spread toolbar"><div class="line"><b>Watchlist</b>${state.watch.length ? state.watch.map(ticker).join("") : "<small>Use ☆ to add a stock to your watchlist.</small>"}</div>${btn("journal", state.plans.length + " plans", "", "link")}</div>`;
   }
 
   const fields = {
-    totalRevenue: "Chiffre d’affaires",
-    revenueYoY: "Croissance du CA",
-    grossProfit: "Marge brute en valeur",
-    grossMargin: "Marge brute",
-    operatingIncome: "Résultat opérationnel",
-    operatingMargin: "Marge opérationnelle",
-    netIncome: "Résultat net",
-    netMargin: "Marge nette",
-    incomeYoY: "Croissance du résultat",
-    totalCashFromOperatingActivities: "Flux d’exploitation",
-    capitalExpenditures: "Investissements",
-    freeCashFlow: "Flux de trésorerie libre",
-    fcfMargin: "Marge de trésorerie",
-    totalAssets: "Actif total",
-    totalLiab: "Passif exigible",
-    totalStockholderEquity: "Capitaux propres",
-    cash: "Trésorerie",
-    shortLongTermDebtTotal: "Dette financière",
-    longTermDebt: "Dette longue",
-    currentRatio: "Liquidité générale",
-    debtEquity: "Dette sur fonds propres",
-    assetTurnover: "Rotation des actifs",
-    fScore: "Score F · proxy sur 9",
-    commonStockSharesOutstanding: "Actions en circulation",
-    PERatio: "PER",
-    ForwardPE: "PER anticipé",
-    PriceSalesTTM: "Prix sur ventes",
-    PriceBookMRQ: "Prix sur actif net",
-    EnterpriseValueEbitda: "VE / EBITDA",
-    ReturnOnEquityTTM: "Rentabilité des capitaux",
-    DividendYield: "Rendement du dividende",
+    totalRevenue: "Revenue",
+    revenueYoY: "Revenue growth",
+    grossProfit: "Gross profit",
+    grossMargin: "Gross margin",
+    operatingIncome: "Operating income",
+    operatingMargin: "Operating margin",
+    netIncome: "Net income",
+    netMargin: "Net margin",
+    incomeYoY: "Earnings growth",
+    totalCashFromOperatingActivities: "Operating cash flow",
+    capitalExpenditures: "Capital expenditure",
+    freeCashFlow: "Free cash flow",
+    fcfMargin: "Free cash flow margin",
+    totalAssets: "Total assets",
+    totalLiab: "Liabilities",
+    totalStockholderEquity: "Equity",
+    cash: "Cash",
+    shortLongTermDebtTotal: "Total debt",
+    longTermDebt: "Long-term debt",
+    currentRatio: "Current ratio",
+    debtEquity: "Debt to equity",
+    assetTurnover: "Asset turnover",
+    fScore: "Estimated F-score out of 9",
+    commonStockSharesOutstanding: "Shares outstanding",
+    PERatio: "P/E",
+    ForwardPE: "Forward P/E",
+    PriceSalesTTM: "Price to sales",
+    PriceBookMRQ: "Price to book",
+    EnterpriseValueEbitda: "EV / EBITDA",
+    ReturnOnEquityTTM: "Return on equity",
+    DividendYield: "Dividend yield",
   };
   const value = (k, v) =>
     !Number.isFinite(v)
-      ? "ND"
+      ? "N/A"
       : /Margin|YoY|ReturnOn|Yield/.test(k)
         ? fmt(v * 100, 1) + " %"
         : k === "fScore"
@@ -313,12 +520,12 @@
           : short(v);
   function finance(profile) {
     if (!profile)
-      return `<div class="box stack"><h2>Comptes et valorisation</h2><p>Ajoutez les comptes annuels et trimestriels pour confronter la tendance au bilan et aux flux de trésorerie.</p><div>${btn("fundamentals", "Charger les fondamentaux · 10 unités", "", "primary")}</div></div>`;
+      return `<div class="box stack"><h2>Financials and valuation</h2><p>Add annual and quarterly financials to compare the trend with the balance sheet and cash flow.</p><div>${btn("fundamentals", "Load fundamentals · 10 credits", "", "primary")}</div></div>`;
     const periods = profile[period],
       rows = periods.slice(0, 5),
       snap = profile.snapshot;
     const body = table(
-      ["Comptes · " + profile.currency, ...rows.map((r) => r.date)],
+      ["Financials · " + profile.currency, ...rows.map((r) => r.date)],
       Object.keys(fields)
         .filter((k) => rows.some((r) => r.fields[k] != null))
         .map(
@@ -332,131 +539,414 @@
       .join("");
     return (
       panel(
-        "Comptes",
+        "Financials",
         rows.length
           ? body +
-              `<div class="panelbottom"><small>Dernière publication connue · ${esc(rows[0].filed || "ND")} · EODHD APIs</small></div>`
-          : '<p class="pad">Période indisponible.</p>',
-        `<div class="tabs">${btn("freq", "Annuel", "yearly", period === "yearly" ? "active" : "")}${btn("freq", "Trimestriel", "quarterly", period === "quarterly" ? "active" : "")}</div>`,
+              `<div class="panelbottom"><small>Latest known filing · ${esc(rows[0].filed || "N/A")} · EODHD APIs</small></div>`
+          : '<p class="pad">Period unavailable.</p>',
+        `<div class="tabs">${btn("freq", "Annual", "yearly", period === "yearly" ? "active" : "")}${btn("freq", "Quarterly", "quarterly", period === "quarterly" ? "active" : "")}</div>`,
       ) +
       (overview
         ? panel(
-            "Valorisation et ratios actuels",
+            "Current valuation and ratios",
             `<div class="grid3 pad">${overview}</div>`,
             `<small>${esc(profile.updated)}</small>`,
           )
         : "")
     );
   }
+  let removeChart = null;
+  let reviews = {};
+  const setups = {
+    Breakout: "Breakout",
+    Breakdown: "Breakdown",
+    Pullback: "Pullback",
+    Retest: "SMA 20 retest",
+    Continuation: "Continuation",
+    Mixed: "Mixed trend",
+  };
+  const phases = {
+    Watching: "Watching",
+    Confirmed: "Confirmed",
+    Invalidated: "Invalidated",
+    "Review due": "Review due",
+    Expired: "Expired",
+    "Check data": "Check prices",
+    "Check price history": "Check history",
+  };
+  async function reviewBatch(m, symbols) {
+    if (!shared || !symbols.length) return {};
+    try {
+      const result = await api("dialog", {
+        op: "trend_batch",
+        area: m,
+        symbols: [...new Set(symbols)].slice(0, 48),
+      });
+      if (!result.rows) throw Error();
+      return Object.fromEntries(result.rows.map((row) => [row.symbol, row]));
+    } catch {
+      say("Trend checks unavailable. Check your local data.");
+      return {};
+    }
+  }
+  async function reviewBrief(data) {
+    const checks = {};
+    for (const m of ["fr", "us"]) {
+      const picks = data.report?.[m]?.baskets?.flatMap((b) => b.picks.map((p) => p.symbol)) || [];
+      const current = (ledger.tracking || [])
+        .filter((p) => p.ticker.endsWith(m === "fr" ? ".PA" : ".US"))
+        .map((p) => p.ticker);
+      Object.assign(checks, await reviewBatch(m, [...picks, ...current]));
+    }
+    return checks;
+  }
+  function reviewFor(t) {
+    const s = state.stocks[t];
+    if (!s?.tape) return null;
+    const r = shared && s.source === "lake" ? reviews[t] : s.review;
+    if (!r) return null;
+    if (!r.problem && (r.date !== s.tape.date || Math.abs(r.price - s.tape.close) > s.tape.close * 1e-6))
+      return { problem: "Latest closes differ. Refresh this stock." };
+    return r;
+  }
+  function planFor(r) {
+    if (!r || r.problem) return null;
+    if (r.plan) {
+      if (!["Watching", "Confirmed"].includes(r.review?.state)) return null;
+      return { side: r.plan.side, trigger: r.plan.trigger, stop: r.review.level };
+    }
+    const side = r.facts?.side;
+    return (side === "long" || side === "short") && r.levels?.[side] ? { side, ...r.levels[side] } : null;
+  }
+  function signal(t, side, stamp) {
+    const r = reviews[t];
+    if (!r || archive) return "";
+    const problem = r.problem || r.date !== stamp;
+    const label = problem
+      ? r.anomaly
+        ? "Gap " + pct(r.anomaly.change)
+        : "Check"
+      : r.review
+        ? phases[r.review.state]
+        : r.facts.side !== side
+          ? r.facts.side
+            ? "Countertrend"
+            : "Mixed"
+          : setups[r.facts.setup];
+    const color = problem ? "warn" : r.facts.side === side ? "pos" : "muted";
+    return `<button data-act="ticker" data-id="${esc(t)}" class="signal ${color}">${esc(label)}</button>`;
+  }
+  function nextSteps() {
+    if (archive || !ledger.tracking?.length) return "";
+    return `<div class="next-steps"><b>Tracked trends</b>${ledger.tracking
+      .map((p) => {
+        const r = reviews[p.ticker],
+          status = phases[r?.review?.state] || "Review";
+        return btn("trends", p.ticker + " · " + status, p.ticker, "chip");
+      })
+      .join("")}</div>`;
+  }
+  function reviewCard(t) {
+    const s = state.stocks[t];
+    if (!s?.tape) return "";
+    const d = s.tape,
+      r = reviewFor(t),
+      plan = planFor(r);
+    const m = t.endsWith(".PA") ? "fr" : "us";
+    const ranked =
+      !archive &&
+      brief.report?.[m]?.date === d.date &&
+      brief.report?.[m]?.baskets?.find((b) => b.picks.some((p) => p.symbol === t));
+    const pick = ranked?.picks?.find((p) => p.symbol === t);
+    const reason = pick
+      ? `<p class="selection"><b>${ranked.side === "long" ? "Long" : "Short"} · rank ${ranked.picks.indexOf(pick) + 1}</b> over 21 sessions · ${gain(pick.momentum)}<br>20-day median turnover · ${short(pick.turnover)} ${esc(currency(t))}</p>`
+      : "";
+    const issue = r?.anomaly
+      ? `Move of ${pct(r.anomaly.change)} on ${esc(r.anomaly.date)}. Check prices and corporate actions. Levels are on hold for moves of 15% or more in one session.`
+      : esc(r?.problem || "There is too little reliable data to verify these levels.");
+    const fact = r?.facts;
+    const kind = r?.problem || !r ? "Check prices" : r.plan ? phases[r.review.state] : setups[fact.setup];
+    const status = !plan ? "warn" : plan.side === "long" ? "pos" : "neg";
+    const detail =
+      r?.problem || !r
+        ? issue
+        : !plan
+          ? r.plan
+            ? "Tracking ended or price history changed. Check the review."
+            : "The averages and slope do not confirm a common direction."
+          : `${plan.side === "long" ? "Bullish" : "Bearish"} · ${r.plan ? "Tracking through " + esc(r.plan.dates.at(-1)) : "Setup for 2 to 5 sessions"}`;
+    const n = d.close < 1 ? 4 : 2;
+    const levels = plan
+      ? `<div class="plan-grid">
+       <div><small>Trigger</small><strong class="pos">${plan.side === "long" ? "&gt;" : "&lt;"} ${fmt(plan.trigger, n)}</strong></div>
+       <div><small>Invalidation</small><strong class="neg">${plan.side === "long" ? "≤" : "≥"} ${fmt(plan.stop, n)}</strong></div>
+       </div>
+       <p>Closing prices only. ${r.plan ? "Using the saved tracking level." : "Latest high or low and the opposite three-session extreme."}</p>`
+      : "";
+    const veto = r?.veto ? `<p class="veto">${esc(r.veto)} · See Decisions.</p>` : "";
+    return `<section class="panel setup-card"><div class="spread"><h2>Technical setup</h2><span class="pill ${status}">${esc(kind)}</span></div>
+       <p class="${r?.problem ? "warn" : ""}">${detail}</p>${levels}${reason}${veto}
+       ${Math.abs(fact?.stretch) >= 2 ? '<p class="warn">At least 2 ATR from the 20-day average.</p>' : ""}
+       ${plan ? `<div class="actions">${btn("prepare", "Size position", t, "primary")}${shared && s.source === "lake" ? btn("trends", "Track", t) : ""}</div>` : ""}
+       </section>`;
+  }
   function graph(s) {
     if (!s?.tape)
-      return `<div class="box stack"><h3>Cours quotidiens</h3><div>${btn("prices", "Ajouter les cours · 1 unité")}</div></div>`;
-    const t = s.tape;
-    const all = s.bars,
-      rows = all.slice(-range),
-      off = all.length - rows.length;
-    const avg = (i, n) =>
-      off + i + 1 < n ? null : all.slice(off + i + 1 - n, off + i + 1).reduce((a, r) => a + r[1], 0) / n;
-    const W = 820,
-      H = 320,
-      step = 746 / rows.length,
-      x = (i) => 8 + (i + 0.5) * step;
-    const low = Math.min(...rows.map((r) => r[6] || r[1])),
-      high = Math.max(...rows.map((r) => r[5] || r[1]));
-    const y = (v) => 234 - ((v - low) * 213) / (high - low || 1),
-      vol = Math.max(...rows.map((r) => r[2]), 1);
-    const grid = Array.from(
-      { length: 5 },
-      (_, i) =>
-        `<path stroke="#283b4c" d="M7 ${22 + 53 * i}h749"/><text x="761" y="${26 + i * 53}" fill="#9aafc4" font-size="12">${fmt(high - (i * (high - low)) / 4)}</text>`,
-    ).join("");
-    const bars = rows
-      .map((r, i) => {
-        const o = r[4] || r[1],
-          clr = r[1] >= o ? "#62dfbe" : "#ff868b",
-          v = (r[2] / vol) * 42;
-        return `<g stroke="${clr}"><path d="M${x(i)} ${y(r[5] || r[1])}V${y(r[6] || r[1])}"/><path stroke-width="${Math.max(0.9, step * 0.66)}" d="M${x(i)} ${y(o)}V${y(r[1]) + 0.35}"/><path stroke-width="${Math.max(1, step * 0.67)}" opacity=".47" d="M${x(i)} 291v-${v}"/></g>`;
-      })
-      .join("");
-    const ma = (n, color) =>
-      `<polyline fill="none" stroke="${color}" stroke-width="1.7" points="${rows
-        .map((_, i) => {
-          const a = avg(i, n);
-          return a == null ? "" : x(i) + "," + y(a);
-        })
-        .join(" ")}" />`;
-    return `<article class="panel"><div class="pad spread"><div><span class="quote">${fmt(t.close)}</span> ${esc(currency(focus))} · ${gain(t.day)}<small>${esc(t.date)} · ${s.source === "lake" ? "Archive locale · cours bruts" : "EODHD APIs · clôtures"}</small></div><div class="tabs">${[22, 63, 120, 252].map((n, i) => btn("range", ["1 M", "3 M", "6 M", "1 A"][i], n, range === n ? "active" : "")).join("")}</div></div>
- <div class="pad"><svg class="chart" id="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cours quotidiens et volumes">
- <defs><clipPath id="frame"><rect x="6" y="0" width="750" height="245"/></clipPath></defs>
- ${grid}${bars}<g clip-path="url(#frame)">${ma(20, "#f1bf75")}${ma(50, "#84baff")}</g><text fill="#9aafc4" x="7" y="315" font-size="13">${esc(rows[0][0])}</text><text x="753" text-anchor="end" fill="#9aafc4" y="315" font-size="13">${esc(rows.at(-1)[0])}</text><line id="cross" y1="8" y2="291" stroke="#90a5bb" stroke-dasharray="4 4" opacity="0"/></svg>
- <small id="reading">Survolez une séance pour lire les cours et le volume.</small>
- <div class="metricrow toolbar">${metric("MM20", `<span class="warn">${fmt(t.sma20)}</span>`)}${metric("MM50", `<span class="muted">${fmt(t.sma50)}</span>`)}${metric("ATR 14", fmt(t.atr14))}${metric("Volume / 20 j", fmt(t.volume_ratio20) + "×")}</div>
- <div class="spread"><p>Fourchette des 20 séances précédentes · ${fmt(t.prior_low20)} à ${fmt(t.prior_high20)}</p><p>21 j · ${gain(t.month)}</p></div>
- ${t.price_gap ? '<p class="warn">Discontinuité possible. Vérifiez les opérations sur titre avant d’interpréter les indicateurs.</p>' : ""}</div></article>`;
+      return `<div class="box stack"><h3>Daily prices</h3><div>${btn("prices", "Load prices · 1 credit")}</div></div>`;
+    const t = s.tape,
+      r = reviewFor(focus),
+      levels = planFor(r);
+    const n = t.close < 1 ? 4 : 2;
+    const study = (k, label) => `<button data-study="${k}" aria-pressed="true">${label}</button>`;
+    return `<article class="panel price-panel">
+      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(focus))}</span>${gain(t.day)}</div>
+      <div class="periods">${[22, 63, 120, 252].map((v, i) => `<button data-period="${v}">${["1M", "3M", "6M", "1Y"][i]}</button>`).join("")}
+      <button data-expand title="Expand chart" aria-label="Expand chart" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="16" height="16" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
+      <div class="studies">
+        <b>1D</b>${study(20, "SMA 20 " + fmt(t.sma20, n))}${study(50, "SMA 50 " + fmt(t.sma50, n))}${study("vol", "Vol.")}${levels ? study("levels", "Levels") : ""}
+      </div>
+      <div id="reading" class="candle-info"></div>
+      <div id="chart" role="img" aria-label="Daily prices, volume and moving averages for ${esc(focus)}"></div>
+      <div class="chart-meta"><span>${esc(t.date)} · ${s.source === "lake" ? "Local close" : "EODHD APIs"} · ${esc(focus)}</span><a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ ↗</a></div>
+      <div class="tape-grid">
+        ${metric("5 sessions", gain(t.week))}${metric("21 sessions", gain(t.month))}${metric("ATR 14", fmt(t.atr14, n))}${metric("Volume / 20D", fmt(t.volume_ratio20) + "×")}
+      </div>
+      ${t.price_gap ? '<p class="warn pad">Possible price discontinuity. Check corporate actions.</p>' : ""}</article>`;
   }
   function drawCursor() {
-    const c = $("#chart");
-    if (!c) return;
-    const rows = state.stocks[focus].bars.slice(-range);
-    c.onpointermove = (e) => {
-      const box = c.getBoundingClientRect(),
-        v = ((e.clientX - box.left) * 820) / box.width;
-      const i = Math.max(0, Math.min(rows.length - 1, Math.floor(((v - 8) * rows.length) / 746))),
-        r = rows[i];
-      for (let a of ["x1", "x2"]) $("#cross").setAttribute(a, 8 + (746 * (i + 0.5)) / rows.length);
-      $("#cross").setAttribute("opacity", "1");
-      $("#reading").textContent =
-        `${r[0]} · O ${fmt(r[4])}  H ${fmt(r[5])}  B ${fmt(r[6])}  C ${fmt(r[1])} · Volume ${fmt(r[2], 0)}`;
-    };
-    c.onpointerleave = () => $("#cross").setAttribute("opacity", "0");
+    const node = $("#chart");
+    if (node)
+      removeChart = window.cwfChart(node, state.stocks[focus], planFor(reviewFor(focus)), range, (n) => {
+        range = n;
+      });
+  }
+  let simulationDays = 5;
+  function scenarios(s) {
+    if (!s?.tape) return "";
+    return `<section class="panel simulation">
+        <div class="spread paneltop"><h2>Monte Carlo</h2><div class="tabs" aria-label="Simulation horizon">
+          ${[2, 3, 4, 5].map((d) => btn("mc", d + "D", d, d === simulationDays ? "active" : "")).join("")}
+        </div></div>
+        <div id="fan" aria-live="polite" class="pad"><p>Simulating paths…</p></div>
+      </section>`;
+  }
+  async function simulate(n, attached = null) {
+    const node = attached?.node || $("#fan"),
+      s = attached?.stock || state.stocks[focus],
+      t = attached?.t || focus;
+    if (!node || !s?.bars) return;
+    if (!attached) simulationDays = n;
+    for (const button of $$("[data-act=mc]")) {
+      button.classList.toggle("active", Number(button.dataset.id) === n);
+      button.setAttribute("aria-pressed", String(Number(button.dataset.id) === n));
+    }
+    const key = t + ":" + n;
+    node.dataset.run = key;
+    if (s.bars.length < 64) {
+      node.textContent = "At least 64 closes are required to simulate paths.";
+      return;
+    }
+    try {
+      const review = attached ? s.review : reviewFor(t),
+        risk = planFor(review);
+      // A saved plan has its own live deadline and trailing rule. Do not
+      // present fixed barriers as a simulation of that plan.
+      const levels = review?.plan ? null : risk;
+      const data = await api("simulation", { symbol: t, bars: s.bars.slice(-253), days: n, levels });
+      if (!node.isConnected || node.dataset.run !== key || (!attached && t !== focus)) return;
+      const { band, spot, loss, above } = data,
+        tail = band.at(-1),
+        d = spot < 1 ? 4 : 2;
+      const points = [[spot, spot, spot, spot, spot], ...band];
+      const min = Math.min(...points.map((p) => p[0])),
+        max = Math.max(...points.map((p) => p[4]));
+      const small = node.clientWidth < 540,
+        W = small ? 354 : 680,
+        H = small ? 199 : 207,
+        edge = W - 78;
+      const x = (i) => 14 + ((edge - 14) * i) / n;
+      const y = (v) => (max === min ? H / 2 : 17 + ((max - v) * (H - 54)) / (max - min));
+      const path = (k) => points.map((p, i) => x(i) + "," + y(p[k]));
+      const bandShape = (lo, hi, fill) =>
+        `<polygon points="${[...path(lo), ...path(hi).reverse()].join(" ")}" fill="${fill}"/>`;
+      const grid = points
+        .map(
+          (p, i) =>
+            `<path d="M${x(i)} 10V${H - 28}" stroke="#283b4c" stroke-dasharray="3 4"/><text x="${x(i)}" y="${H - 7}" text-anchor="middle" fill="#98b1c6">${i ? "D+" + i : "D"}</text>`,
+        )
+        .join("");
+      const labelY = [y(tail[4]), y(tail[2]), y(tail[0])];
+      labelY[1] = Math.max(33, Math.min(H - 54, labelY[1]));
+      labelY[0] = Math.min(labelY[0], labelY[1] - 18);
+      labelY[2] = Math.max(labelY[2], labelY[1] + 18);
+      const lines = [4, 2, 0]
+        .map((k, i) => {
+          const c = i === 1 ? "#67e8c1" : "#95b8ef";
+          return `<polyline points="${path(k).join(" ")}" stroke="${c}" stroke-width="${i === 1 ? 2.3 : 1.1}" fill="none"/><circle cx="${edge}" cy="${y(tail[k])}" r="2.8" fill="${c}"/><text x="${W - 2}" y="${labelY[i] + 4}" text-anchor="end" fill="${c}" font-weight="650">${fmt(tail[k], d)}</text>`;
+        })
+        .join("");
+      const dist = tail.map((v) => v / spot - 1);
+      const first = data.firstEvent;
+      const events = first
+        ? `<div class="mc-event">
+        <small>First level reached at the close · D+1 to D+${n}</small>
+        <div class="mc-counts">${[
+          ["trigger", "Confirmation", "pos"],
+          ["stop", "Invalidation", "neg"],
+          ["pending", "Neither", "muted"],
+        ]
+          .map(
+            ([key, title, cls]) =>
+              `<div><small>${title}</small><b class="${cls}">${fmt((100 * first[key]) / data.paths, 1)} %</b></div>`,
+          )
+          .join("")}</div>
+        </div>`
+        : "";
+      const short = risk?.side === "short";
+      const comment = short ? "Above last close" : "Below last close";
+      node.innerHTML = `
+        <div class="mc-lead"><div><small>Median at D+${n}</small><strong>${fmt(tail[2], d)} ${esc(currency(t))}</strong> ${gain(dist[2])}</div>
+        <div><small>${comment}</small><b>${fmt(short ? above : loss, 1)} %</b></div></div>
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Simulated closing prices. The 5th to 95th percentiles range from ${fmt(tail[0], d)} to ${fmt(tail[4], d)}." class="mc-fan">
+        ${grid}${bandShape(0, 4, "#183550")}${bandShape(1, 3, "#27557b")}
+        <path d="M14 ${y(spot)}H${edge}" stroke="#9aafbd" stroke-dasharray="3 4"/>
+        ${lines}<circle cx="14" cy="${y(spot)}" r="3" fill="#d0dfeb"/>
+        </svg>
+        <div class="mc-key"><span>5th to 95th</span><span>25th to 75th</span><span>Median</span></div>
+        <div class="mc-stats"><span>D+${n} · 5th percentile ${gain(dist[0])}</span><span>95th percentile ${gain(dist[4])}</span></div>
+        ${events}
+        ${data.shock ? '<p class="warn">A daily move of at least 15% appears in this sample. Check corporate actions.</p>' : ""}
+        <p class="muted">These frequencies describe simulated paths. They cannot establish the probability of a profitable trade.</p>
+        <details><summary>10,000 paths · ${data.periods} historical returns</summary>
+          <p>From ${esc(data.first)} to ${esc(data.date)}. Three-session circular blocks sampled with replacement. Prices are ${data.adjusted ? "adjusted and rebased to the last close" : "unadjusted"}. Fixed seed ${data.seed}. Bands show percentiles at each close. ${first ? "Only the first event counts. Confirmation requires a strict break. A close exactly on the invalidation level counts as invalidation. Levels stay fixed. " : ""}Excludes fees, fills and order execution.</p></details>
+        `;
+    } catch (error) {
+      if (node.dataset.run === key) node.textContent = error.message;
+    }
   }
   function discussion() {
     const names = Object.keys(state.stocks).filter((t) => t !== focus && state.stocks[t].profile);
-    return panel(
-      "Interroger les chiffres",
-      `<div class="pad stack">
- <label>Modèle local<select id="chooseModel">${models.length ? models.map((m) => opt(m, m, model)).join("") : opt("", "Ollama indisponible", "")}</select></label>
- ${names.length ? `<details><summary>Comparer avec ${compare.length ? esc(compare.join(", ")) : "deux autres sociétés"}</summary>${names.map((n) => `<label class="check"><input type="checkbox" class="peer" value="${esc(n)}" ${compare.includes(n) ? "checked" : ""}>${esc(n)}</label>`).join("")}</details>` : ""}
- <div class="conversation" id="thread">${thread
-   .map(
-     (
-       t,
-     ) => `<article><div class="question">${esc(t.question)}</div><div class="prompt">${esc(t.answer)}</div>${!t.cited.length ? '<small class="warn">Réponse sans renvoi explicite. Vérifiez les comptes.</small>' : ""}
- <details><summary>Sources chiffrées · ${t.evidence.length}</summary><pre>${esc(JSON.stringify(t.evidence, null, 2))}</pre></details></article>`,
-   )
-   .join("")}</div>
- ${!thread.length ? `<div>${["Quel scénario pourrait invalider cette tendance à cinq séances ?", "Les flux de trésorerie confirment-ils le résultat net ?", "Compare les marges et le risque de bilan. Signale les données absentes."].map((t) => btn("askIdea", t, t, "chip")).join("")}</div>` : ""}
- <label>Question<textarea id="question" maxlength="850" rows="3" placeholder="Qu’est-ce qui contredit mon hypothèse ?"></textarea></label>
- <div class="spread">${btn("resetChat", "Effacer", "", "link")}${btn("ask", sending ? "Analyse en cours…" : "Interroger Ollama ↗", "", "primary")}</div>
- <small>Seuls les indicateurs, ratios, trois périodes et deux échanges récents sont transmis au modèle local. Une réponse peut être erronée. Vérifiez les chiffres.</small>
- </div>`,
-      `<span class="pill pos">Local</span>`,
-    );
+    const ideas = [
+      ...(state.stocks[focus]?.tape
+        ? ["What would invalidate this trend over the next five sessions?", "Simulate 5 sessions"]
+        : []),
+      ...(state.stocks[focus]?.profile ? ["Does cash flow support net income?"] : []),
+    ];
+    return `<section class="panel chat-panel"><div class="spread"><h2>Ask about ${esc(focus)}</h2>${thread.length ? btn("resetChat", "Clear", "", "link") : btn("settings", model || "Local tools", "", "link")}</div>
+    ${names.length ? `<details><summary>Compare ${esc(compare.join(", "))}</summary>${names.map((n) => `<label class="check"><input type="checkbox" class="peer" value="${esc(n)}" ${compare.includes(n) ? "checked" : ""}>${esc(n)}</label>`).join("")}</details>` : ""}
+    <div class="conversation" id="thread">${thread
+      .map(
+        (
+          t,
+        ) => `<article><div class="question">${esc(t.question)}</div><div class="prompt">${esc(t.answer)}</div>
+    <small>${t.engine === "rules" ? "Closing price rules · No model" : t.engine === "artifact" ? "Local calculation" : "Local Ollama"}</small>
+    ${t.evidence.length ? `<details><summary>Cited sources · ${t.evidence.length}</summary><pre>${esc(JSON.stringify(t.evidence, null, 2))}</pre></details>` : ""}</article>`,
+      )
+      .join("")}</div>
+    ${!thread.length ? `<div class="ideas">${ideas.map((q) => btn("askIdea", q, q, "chip")).join("")}</div>` : ""}
+    <div class="askbar"><textarea id="question" maxlength="850" rows="2" aria-label="Question" placeholder="Ask a question or request a chart…"></textarea>${btn("ask", sending ? "…" : "Ask", "", "primary")}</div></section>`;
   }
   function company() {
     const s = state.stocks[focus];
-    if (!s)
-      return title("Analyse d’un titre", "Entrez par le briefing ou chargez des comptes.") + welcome();
-    return (
-      title(
-        focus + (s.profile ? " · " + s.profile.name : ""),
-        s.profile
-          ? [s.profile.sector, s.profile.country, s.profile.quote].filter(Boolean).join(" · ")
-          : "Cours quotidiens · " + currency(focus),
-        `<select id="focus">${Object.keys(state.stocks)
-          .map((t) => opt(t, t, focus))
-          .join("")}</select>${watchButton(focus)}${btn("plan", "Créer un scénario", focus, "primary")}`,
-      ) +
-      `<div class="workspace"><div class="stack">${graph(s)}${finance(s.profile)}</div><div class="stack">${discussion()}</div></div>`
-    );
+    if (!s) return welcome();
+    const available = new Set([
+      focus,
+      ...Object.keys(state.stocks),
+      ...["fr", "us"].flatMap(
+        (m) => brief.report?.[m]?.baskets?.flatMap((g) => g.picks.map((p) => p.symbol)) || [],
+      ),
+    ]);
+    const r = views.row(focus);
+    return `<div class="spread stock-tabs"><div class="line">${views.active() ? btn("backView", "← View", "", "ghost") : btn("brief", "← Briefing", "", "ghost")}
+    <select aria-label="Stock" id="focus">${[...available].map((t) => opt(t, t, focus)).join("")}</select>${watchButton(focus)}
+    <div class="tabs">${[
+      ["chart", "Chart"],
+      ["finance", "Financials"],
+      ["news", "News"],
+      ["sim", "Simulation"],
+    ]
+      .map(([key, title]) => btn("artifact", title, key, artifact === key ? "active" : ""))
+      .join("")}</div></div>
+    <div class="line">${shared && !planFor(reviewFor(focus)) && /\.(US|PA)$/.test(focus) ? btn("trends", "Track", focus) : ""}${btn("plan", "Create plan", focus)}</div></div>
+    <div class="workspace"><div class="artifacts">${
+      artifact === "chart"
+        ? graph(s)
+        : artifact === "finance"
+          ? (r?.company
+              ? panel(r.company.name || focus, `<div class="pad">${views.fundamentals(focus)}</div>`)
+              : "") + finance(s.profile)
+          : artifact === "news"
+            ? panel("Headlines", views.newsList(r?.news, focus))
+            : scenarios(s) || graph(s)
+    }</div>
+      <div class="analysis-side">${reviewCard(focus)}${discussion()}</div></div>`;
+  }
+  function affiliate() {
+    return `<p class="terms"><b>Ad</b> · <a href="https://eodhd.com/pricing?via=slmar" target="_blank" rel="noopener noreferrer sponsored">Compare EODHD plans ↗</a><br>Affiliate link. I may earn a commission on eligible subscriptions.</p>`;
   }
   function welcome() {
-    return `<section class="empty panel"><span class="pill">EODHD APIs</span><h2>Commencez par une société</h2><p>La démonstration récupère les données publiques de l’exemple AAPL.US directement auprès d’EODHD. La clé de démonstration ne consomme aucun crédit personnel.</p><div class="actions">${btn("demo", "Charger l’exemple AAPL.US", "", "primary")}${btn("data", "Mes propres titres")}</div></section>`;
+    return `<section class="onboarding"><h2>Start with one company</h2><p>Try public Apple data or add your own symbols to a View.</p><div class="line">${btn("demo", "Try AAPL.US", "", "primary")}${btn("data", connected ? "Use local EODHD" : "Connect EODHD")}${btn("guide", "Getting started", "", "link")}</div></section>`;
+  }
+  function guide() {
+    popup(
+      "Your first View",
+      `<h3>1 · Choose a source</h3><p>${connected ? "EODHD is connected through the private key on this computer." : "Try the public Apple demo or put your personal token in ~/.config/cwf/eodhd.key on Linux with permissions 600. Restart CWF after setup."} Requests show their estimated cost before you approve them.</p>
+    <h3>2 · Describe what you want</h3><p>Choose + New View. Try “Compare AAPL.US with MSFT.US over 60 sessions.” Chat uses local Ollama. With the model offline, select + Block or right-click the canvas.</p>
+    <h3>3 · Make it yours</h3><p>Drag a grip to reorder. Choose half width to pair two blocks. Leave a ticker blank to follow the selected stock. Attach AI for an optional second opinion. Views save on this computer.</p>
+    <p>Full-market momentum, breadth and yields use configured local market archives. A personal key alone does not populate that history. You can build a watchlist from individual imports.</p>
+    <div class="actions">${btn("demo", "Try AAPL.US")}${btn("data", "Data", "", "primary")}</div>${affiliate()}`,
+    );
+  }
+  function requestArtifact(q) {
+    const mc = /monte carlo|simulat|scenarios? for|^now \d+ (?:day|session)/i.test(q);
+    const d = q.match(/\b([2-5])\s*(?:d|session)/i);
+    if (mc) {
+      if (!state.stocks[focus].tape) throw Error("Load prices to run a simulation.");
+      artifact = "sim";
+      simulationDays = d ? Number(d[1]) : 5;
+      return (
+        "Simulating " +
+        simulationDays +
+        " sessions for " +
+        focus +
+        ". The shaded area shows the range of historical scenarios."
+      );
+    }
+    if (/\b(news|headlines?)\b/i.test(q)) {
+      artifact = "news";
+      return views.row(focus)?.news?.length
+        ? "The latest available headlines are in the News panel."
+        : "No recent local headlines for " + focus + ". You can update the feed in News.";
+    }
+    if (/\b(chart|candles?|plot|graph|candlestick)\b/i.test(q) && !/revenue|debt|profit|earnings/i.test(q)) {
+      const m = q.match(/\b([136])\s*(?:months?|m)\b/i);
+      range = /year|1y/i.test(q) ? 252 : m ? { 1: 22, 3: 63, 6: 120 }[m[1]] : 120;
+      artifact = "chart";
+      return "Showing " + focus + " with up to " + range + " daily candles.";
+    }
+    if (
+      /\b(financials?|fundamentals?|margin|earnings|income|balance sheet|revenue|cash flow|valuation|profit|roe|debt)\b/i.test(
+        q,
+      )
+    ) {
+      artifact = "finance";
+      if (!state.stocks[focus]?.profile || /^(?:show|display|open|list|plot)\b/i.test(q))
+        return "The Financials panel shows available figures. Annual and quarterly comparisons require filed statements.";
+    }
+    return "";
   }
   async function ask() {
     const q = $("#question").value.trim();
-    if (!q || !model) throw Error("Saisissez une question et sélectionnez un modèle Ollama local.");
+    if (!q) throw Error("Enter a question.");
+    if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
+      throw Error("Keep keys out of chat. Use the EODHD connection instead.");
     if (sending) return;
+    const action = requestArtifact(q);
+    if (action) {
+      thread.push({ question: q, answer: action, evidence: [], engine: "artifact" });
+      render();
+      return;
+    }
     const refs = [focus, ...compare],
       profiles = refs.map(
         (t) =>
@@ -480,22 +970,28 @@
       request = {
         model,
         question: q,
+        bars: state.stocks[focus]?.bars?.slice(-50) || [],
+        local_chart: state.stocks[focus]?.source === "lake",
         frequency: period,
         profiles,
         tapes,
         confirmed: true,
-        history: thread.slice(-2).map((t) => ({ question: t.question, answer: t.answer.slice(0, 1200) })),
+        history: thread
+          .filter((t) => t.engine === "ollama")
+          .slice(-2)
+          .map((t) => ({ question: t.question, answer: t.answer.slice(0, 1200) })),
       };
     sending = true;
     const trigger = $("[data-act=ask]");
     trigger.disabled = true;
-    trigger.textContent = "Analyse en cours…";
+    trigger.textContent = "Analyzing…";
     try {
       const result = await api("chat", request);
       if (target === thread) {
         thread.push({
           question: q,
-          answer: result.text + (result.truncated ? "\nRéponse interrompue." : ""),
+          answer: result.text + (result.truncated ? "\nResponse interrupted." : ""),
+          engine: result.engine,
           cited: result.cited,
           evidence: result.evidence,
         });
@@ -506,7 +1002,7 @@
       const el = $("[data-act=ask]");
       if (el) {
         el.disabled = false;
-        el.textContent = "Interroger Ollama ↗";
+        el.textContent = "Ask";
       }
     }
   }
@@ -519,15 +1015,15 @@
     cancel = false;
     const list = symbols || state.watch.join(", ");
     popup(
-      "Données EODHD APIs",
-      `<div class="tabs">${["Liste", "ETF", "Secteur US"].map((l, i) => btn("source", l, i, i === 0 ? "active" : "")).join("")}</div>
+      "EODHD market data",
+      `<div class="tabs">${["List", "ETF", "US sector"].map((l, i) => btn("source", l, i, i === 0 ? "active" : "")).join("")}</div>
  <div id="findArea" class="stack" hidden></div>
- <label>Symboles · 50 maximum<textarea id="codes" placeholder="AAPL.US, MSFT.US, SPY.US">${esc(list)}</textarea></label>
- <label>Je souhaite charger<select id="kind">${opt("prices", "Cours quotidiens · 1 unité par titre", kind)}${opt("accounts", "Comptes et valorisation · 10 unités par titre", kind)}${opt("both", "Cours et comptes · 11 unités par titre", kind)}</select></label>
- <label>Clé EODHD personnelle<input type="password" id="key" autocomplete="off" maxlength="160" placeholder="Pour cette fenêtre uniquement"></label>
- <div id="cost" class="help"></div><small>La clé et les symboles demandés sont envoyés à EODHD APIs après confirmation. Aucune actualisation payante automatique. Incluez SPY.US ou CAC.PA pour le screener.</small>
- <div id="progress" role="status"></div><div class="actions">${btn("load", "Vérifier et charger", "", "primary")}${btn("demo", "Exemple public AAPL.US")}<button id="stop" data-act="stop" hidden>Arrêter après ce titre</button></div>
- <p class="terms"><b>Publicité</b> · <a href="https://eodhd.com/pricing?via=slmar" target="_blank" rel="noopener noreferrer sponsored">Comparer les offres EODHD APIs ↗</a><br>Lien affilié. Je peux recevoir une commission sur un abonnement éligible.</p>`,
+ <label>Symbols · up to 50<textarea id="codes" placeholder="AAPL.US, MSFT.US, SPY.US">${esc(list)}</textarea></label>
+ <label>Data to load<select id="kind">${opt("prices", "Daily prices · 1 credit per stock", kind)}${opt("accounts", "Financials and valuation · 10 credits per stock", kind)}${opt("both", "Prices and financials · 11 credits per stock", kind)}</select></label>
+ ${connected ? '<span class="pos">● EODHD connected · Local key</span>' : '<label>Personal EODHD key<input type="password" id="key" autocomplete="off" maxlength="160" placeholder="This dialog only"></label>'}
+ <div id="cost" class="help"></div><small>After confirmation, CWF sends your key and requested symbols to EODHD. Paid data never refreshes automatically. Include SPY.US or CAC.PA for screening.</small>
+ <div id="progress" role="status"></div><div class="actions">${btn("load", "Review and load", "", "primary")}${btn("demo", "Public AAPL.US demo")}<button id="stop" data-act="stop" hidden>Stop after this stock</button></div>
+ <p class="terms"><b>Ad</b> · <a href="https://eodhd.com/pricing?via=slmar" target="_blank" rel="noopener noreferrer sponsored">Compare EODHD plans ↗</a><br>Affiliate link. I may earn a commission on eligible subscriptions.</p>`,
     );
     $("#codes").oninput = estimate;
     $("#kind").onchange = estimate;
@@ -548,19 +1044,20 @@
     const n = codes().length,
       kind = $("#kind").value;
     $("#cost").textContent =
-      `${n} titres · ${n * (kind === "both" ? 11 : kind === "accounts" ? 10 : 1)} unités estimées · Couverture selon votre abonnement`;
+      `${n} stocks · ${n * (kind === "both" ? 11 : kind === "accounts" ? 10 : 1)} estimated credits · Coverage depends on your plan`;
   }
   function source(i) {
     $$("[data-act=source]").forEach((el, j) => el.classList.toggle("active", i === j));
     $("#findArea").hidden = i === 0;
     $("#findArea").innerHTML = !i
       ? ""
-      : `${i === 1 ? '<label>ETF<input id="target" value="SPY.US"></label>' : `<label>Secteur<select id="target">${["Technology", "Healthcare", "Financial Services", "Industrials", "Energy", "Utilities", "Consumer Cyclical", "Consumer Defensive", "Communication Services", "Basic Materials", "Real Estate"].map((k) => opt(k, k, "Technology")).join("")}</select></label>`}
- <div>${btn("discover", i === 1 ? "Trouver les composantes · 10 unités" : "Lister les sociétés · 5 unités", i === 1 ? "etf" : "sector")}</div><div id="choices"></div>`;
+      : `${i === 1 ? '<label>ETF<input id="target" value="SPY.US"></label>' : `<label>Sector<select id="target">${["Technology", "Healthcare", "Financial Services", "Industrials", "Energy", "Utilities", "Consumer Cyclical", "Consumer Defensive", "Communication Services", "Basic Materials", "Real Estate"].map((k) => opt(k, k, "Technology")).join("")}</select></label>`}
+ <div>${btn("discover", i === 1 ? "Find holdings · 10 credits" : "List companies · 5 credits", i === 1 ? "etf" : "sector")}</div><div id="choices"></div>`;
   }
   function keyValue() {
-    const k = $("#key").value.trim();
-    if (k.length < 3) throw Error("Indiquez votre clé EODHD.");
+    if (connected) return "";
+    const k = $("#key")?.value.trim() || "";
+    if (k.length < 3) throw Error("Enter your EODHD key.");
     return k;
   }
   const quote = (action, target, key) =>
@@ -581,13 +1078,12 @@
   async function discover(action) {
     const k = keyValue(),
       v = $("#target").value.trim();
-    if (!confirm(`Rechercher ${v} chez EODHD APIs pour environ ${action === "etf" ? 10 : 5} unités ?`))
-      return;
+    if (!confirm(`Look up ${v} on EODHD for about ${action === "etf" ? 10 : 5} credits?`)) return;
     loading(true);
     try {
       discovery = await quote(action, v, k);
       $("#choices").innerHTML =
-        `<small>Cochez les titres à ajouter à votre liste.</small>` +
+        `<small>Select stocks to add to your list.</small>` +
         discovery
           .map(
             ([sym, name]) =>
@@ -599,7 +1095,7 @@
     }
   }
   async function loadData(demo = false) {
-    if (!modal.open) dataForm("AAPL.US", "both");
+    if (!$("#codes")) dataForm("AAPL.US", "both");
     const names = demo ? ["AAPL.US"] : codes(),
       k = demo ? "demo" : keyValue(),
       kind = demo ? "both" : $("#kind").value;
@@ -608,21 +1104,21 @@
       names.length > 50 ||
       names.some((n) => !/^[A-Z0-9][A-Z0-9_-]{0,23}\.[A-Z0-9]{1,8}$/.test(n))
     )
-      throw Error("Vérifiez les symboles et la taille de la liste.");
+      throw Error("Check the symbols and list size.");
     if (new Set([...Object.keys(state.stocks), ...names]).size > 120)
-      throw Error("Limite locale de 120 titres. Retirez des titres du screener.");
+      throw Error("Local limit of 120 stocks. Remove stocks from the screener.");
     if (
       !confirm(
         demo
-          ? "Charger depuis EODHD les comptes et les cours de démonstration AAPL.US avec le jeton public ?"
-          : `${$("#cost").textContent}\n${names.join(", ")}\nLancer ces requêtes EODHD ?`,
+          ? "Load sample prices and financials for AAPL.US using EODHD’s public demo token?"
+          : `${$("#cost").textContent}\n${names.join(", ")}\nSend these EODHD requests?`,
       )
     )
       return;
     cancel = false;
     importing = true;
     loading(true);
-    $("#key").value = "";
+    if ($("#key")) $("#key").value = "";
     const actions = kind === "both" ? ["prices", "accounts"] : [kind];
     let loaded = 0;
     let failure = "";
@@ -634,7 +1130,7 @@
           const x = await quote(op, name, k);
           const prev = state.stocks[name] || {};
           if (op === "prices" && prev.bars?.at(-1)?.[0] > x.tape.date)
-            throw Error("Des cours plus récents sont déjà disponibles.");
+            throw Error("Newer prices are already available.");
           state.stocks[name] = op === "prices" ? { ...prev, ...x, source: "api" } : { ...prev, profile: x };
         }
         loaded++;
@@ -648,6 +1144,7 @@
       $("#stop").hidden = true;
     }
     if (state.stocks[names[0]]) {
+      artifact = kind === "accounts" ? "finance" : "chart";
       focus = names[0];
       market = focus.endsWith(".PA") ? "PA" : "US";
       thread = [];
@@ -659,26 +1156,26 @@
       if (page === "screen") await recalc();
       render();
     }
-    if (failure) throw Error(`${loaded} titres complets. Import arrêté. ${failure}`);
+    if (failure) throw Error(`${loaded} stocks complete. Import stopped. ${failure}`);
     modal.close();
-    say(`${loaded} titres chargés. Aucun renouvellement automatique.`);
+    say(`${loaded} stocks loaded. Automatic refresh is off.`);
   }
   const knobs = {
     longs: ["Longs", 0, 5],
     shorts: ["Shorts", 0, 5],
-    days: ["Momentum · séances", 5, 126],
-    horizon: ["Test · séances", 1, 60],
-    price: ["Cours minimum", 0, 10000000],
-    liquidity: ["Valeur médiane échangée", 0, 1e12],
-    capital: ["Capital fictif", 1, 1e9],
-    weight: ["Plafond par titre · %", 0.1, 10],
-    sector: ["Titres par secteur", 1, 5],
-    limit: ["Univers mensuel", 1, 50],
+    days: ["Momentum · sessions", 5, 126],
+    horizon: ["Test · sessions", 1, 60],
+    price: ["Minimum price", 0, 10000000],
+    liquidity: ["Median turnover", 0, 1e12],
+    capital: ["Paper capital", 1, 1e9],
+    weight: ["Exposure per stock · %", 0.1, 10],
+    sector: ["Stocks per sector", 1, 5],
+    limit: ["Monthly universe", 1, 50],
   };
   function strategy() {
     popup(
-      "Stratégie de sélection",
-      `<p>Le screener personnel utilise vos propres séries. Le briefing quotidien conserve ses critères cinq par cinq.</p><div class="formgrid">${Object.entries(
+      "Screening rules",
+      `<p>These rules apply to imported data. Daily briefings keep their five long and five short slots.</p><div class="formgrid">${Object.entries(
         knobs,
       )
         .map(
@@ -686,8 +1183,8 @@
             `<label>${label}<input type="number" min="${min}" max="${max}" step="${["price", "weight"].includes(k) ? "any" : "1"}" id="rule-${k}" required value="${state.rules[k]}"></label>`,
         )
         .join("")}</div>
- <p>Un zéro désactive un sens. Le classement mensuel utilise 126 séances antérieures. Le volume médian doit atteindre 50 000 titres sur 20 séances. Plafond de 15 % du capital par panier.</p>
- <div class="actions">${btn("saveRules", "Appliquer", "", "primary")}${btn("defaults", "Réinitialiser")}</div>`,
+ <p>Zero disables a side. Monthly ranking uses 126 prior sessions. The 20-day median volume must reach 50,000 shares. Exposure is capped at 15% of capital per basket.</p>
+ <div class="actions">${btn("saveRules", "Apply", "", "primary")}${btn("defaults", "Reset")}</div>`,
     );
   }
   function stocksFor(m) {
@@ -699,7 +1196,7 @@
     const stocks = stocksFor(market);
     screenResult = null;
     if (!stocks.length) return;
-    if (stocks.length > 51) throw Error("Limitez le screener à 51 séries par marché.");
+    if (stocks.length > 51) throw Error("Limit the screener to 51 series per market.");
     const journal = state.books.filter((b) => b.market === market);
     screenResult = await api("screen", {
       stocks,
@@ -714,55 +1211,61 @@
     const names = Object.keys(state.stocks).filter((t) => t.endsWith("." + market));
     return (
       title(
-        "Screener personnel",
-        "Univers et règles indépendants du briefing quotidien.",
-        `<select id="market">${opt("US", "États-Unis", market)}${opt("PA", "Paris", market)}</select>${btn("strategy", "Stratégie")}${btn("data", "Ajouter", "", "primary")}`,
+        "Custom screener",
+        "Your universe and rules are independent of daily briefings.",
+        `<select id="market">${opt("US", "United States", market)}${opt("PA", "Paris", market)}</select>${btn("strategy", "Strategy")}${btn("data", "Add", "", "primary")}`,
       ) +
       `<div class="stack">` +
       (r
         ? `<section class="box spread">
- <div><h2>${r.members.length} membres · décision du ${r.cutoff || "ND"}</h2><p>${state.rules.days} séances de momentum · évolution sur ${state.rules.horizon} séances · ${fmt(r.micros / 1000, 1)} ms</p></div>
- <div class="actions"><input id="asof" type="date" aria-label="Clôture" value="${r.at}" min="${r.dates[0]}" max="${r.dates.at(-1)}">${btn("last", "Dernière")}</div></section>
- <div class="help">Indice sur cinq séances · ${gain(r.trend?.[1])} · Les prix, les classifications disponibles et l’historique importé délimitent ce test. Les événements et les conditions de vente à découvert restent à contrôler.</div>
+ <div><h2>${r.members.length} members · decision on ${r.cutoff || "N/A"}</h2><p>${state.rules.days} sessions of momentum · testing over ${state.rules.horizon} sessions · ${fmt(r.micros / 1000, 1)} ms</p></div>
+ <div class="actions"><input id="asof" type="date" aria-label="Close" value="${r.at}" min="${r.dates[0]}" max="${r.dates.at(-1)}">${btn("last", "Latest")}</div></section>
+ <div class="help">Five-session benchmark · ${gain(r.trend?.[1])} · The test uses imported prices, classifications and history. Check events and short-selling conditions separately.</div>
  ${baskets(r, true)}`
         : welcome()) +
       (names.length
         ? panel(
-            "Mon univers",
+            "My universe",
             table(
-              ["Action", "Dernière séance", "5 j", "PER", "Sélection", ""],
+              ["Stock", "Last session", "5D", "P/E", "Selection", ""],
               names.map((t) => {
                 const s = state.stocks[t];
-                return `<tr><td>${ticker(t)} ${watchButton(t)}</td><td>${esc(s.tape?.date || "ND")}</td><td>${gain(s.tape?.week)}</td><td>${fmt(s.profile?.snapshot?.PERatio)}</td><td>${esc(r?.reasons?.[t] || (r?.members.includes(t) ? "Membre" : s.tape ? "Référence" : "Cours absents"))}</td><td>${btn("remove", "Retirer", t, "link")}</td></tr>`;
+                return `<tr><td>${ticker(t)} ${watchButton(t)}</td><td>${esc(s.tape?.date || "N/A")}</td><td>${gain(s.tape?.week)}</td><td>${fmt(s.profile?.snapshot?.PERatio)}</td><td>${esc(r?.reasons?.[t] || (r?.members.includes(t) ? "Member" : s.tape ? "Reference" : "No prices"))}</td><td>${btn("remove", "Remove", t, "link")}</td></tr>`;
               }),
             ),
-            btn("reload", "Actualiser les cours", names.join(", "), "link"),
+            btn("reload", "Refresh prices", names.join(", "), "link"),
           )
         : "") +
       "</div>"
     );
   }
-  function riskForm(t) {
+  function riskForm(t, levels = null) {
     const s = state.stocks[t];
     popup(
-      "Scénario · " + t,
-      `<p>Montants en ${esc(currency(t))}. Dernière clôture ${fmt(s.tape?.close)}. Vous fixez les niveaux et les limites.</p>
- <div class="formgrid"><label>Sens<select id="side"><option value="long">Long</option><option value="short">Short</option></select></label>
+      "Plan · " + t,
+      `<p>Amounts in ${esc(currency(t))}. Last close ${fmt(s?.tape?.close)}. You choose the levels and limits.</p>
+ <div class="formgrid"><label>Side<select id="side"><option value="long">Long</option><option value="short">Short</option></select></label>
  ${[
-   ["entry", "Déclencheur"],
+   ["entry", "Trigger"],
    ["stop", "Invalidation"],
-   ["target", "Objectif"],
-   ["budget", "Risque accepté"],
-   ["ceiling", "Exposition maximale"],
+   ["target", "Target"],
+   ["budget", "Risk budget"],
+   ["ceiling", "Maximum exposure"],
  ]
    .map(([k, l]) => `<label>${l}<input id="${k}" type="number" min=".0001" step="any"></label>`)
    .join("")}</div>
- <label>Thèse et condition d’abandon<textarea maxlength="1200" id="note"></textarea></label>
- <div class="help" id="size">Taille en actions entières. Une ouverture en écart peut dépasser le risque calculé.</div>
- <div class="actions">${btn("size", "Calculer", t)}${btn("savePlan", "Inscrire au journal", t, "primary")}</div>`,
+ <label>Thesis and exit condition<textarea maxlength="1200" id="note"></textarea></label>
+ <div class="help" id="size">Whole shares only. An opening gap can push losses beyond your risk budget.</div>
+ <div class="actions">${btn("size", "Calculate", t)}${btn("savePlan", "Save to journal", t, "primary")}</div>`,
     );
+    if (levels) {
+      $("#side").value = levels.side;
+      $("#entry").value = levels.trigger;
+      $("#stop").value = levels.stop;
+      $("#note").value = levels.note || "";
+    }
     modal.oninput = () => {
-      if ($("#size")) $("#size").textContent = "Recalculez après modification.";
+      if ($("#size")) $("#size").textContent = "Recalculate after editing.";
     };
   }
   async function sizing(t, save) {
@@ -772,34 +1275,114 @@
     values.side = $("#side").value;
     const size = await api("plan", values);
     $("#size").textContent =
-      `${size.shares} actions · exposition ${fmt(size.notional)} · risque théorique ${fmt(size.risk)} · gain potentiel ${fmt(size.gain)} · ${fmt(size.multiple)} R. Hors écart et frais.`;
+      `${size.shares} shares · exposure ${fmt(size.notional)} · estimated risk ${fmt(size.risk)} · potential gain ${fmt(size.gain)} · ${fmt(size.multiple)} R. Excludes gaps and costs.`;
     if (save) {
-      state.plans.unshift({
+      if (archiveError) throw Error("Journal unavailable. Saving is paused.");
+      const draft = {
         id: crypto.randomUUID(),
         date: new Date().toISOString().slice(0, 10),
         ticker: t,
         values,
-        size,
         note: $("#note").value.trim(),
-        status: "À suivre",
-      });
-      await persist();
+        status: "Watching",
+      };
+      if (shared) await syncJournal({ action: "save", plans: [draft] });
+      else {
+        state.plans.unshift({ ...draft, size });
+        await persist();
+      }
       modal.close();
       page = "journal";
+      journalTab = "plans";
       render();
+    }
+  }
+  let reviewDays = 5;
+  function learning() {
+    return panel(
+      "Briefing review",
+      `<div id="review" aria-live="polite" class="pad stack"><p>Reading saved picks…</p></div>`,
+      `<div class="tabs" aria-label="Test horizon"><select id="regime" aria-label="Market sentiment">${[
+        ["all", "All markets"],
+        ["bull", "Bullish"],
+        ["mixed", "Mixed"],
+        ["bear", "Bearish"],
+      ]
+        .map(([k, v]) => opt(k, v, regime))
+        .join(
+          "",
+        )}</select>${[2, 3, 4, 5].map((d) => btn("review", d + "D", d, d === reviewDays ? "active" : "")).join("")}</div>`,
+    );
+  }
+  async function loadReview(days) {
+    const node = $("#review");
+    if (!node) return;
+    reviewDays = days;
+    for (const button of $$("[data-act=review]")) {
+      button.classList.toggle("active", Number(button.dataset.id) === days);
+      button.setAttribute("aria-pressed", String(Number(button.dataset.id) === days));
+    }
+    node.dataset.days = String(days);
+    try {
+      const result = await api("review", { days, regime });
+      if (!node.isConnected || Number(node.dataset.days) !== days) return;
+      const samples = result.rows
+        .map((row) => {
+          const title =
+            (row.area === "fr" ? "Paris" : "United States") +
+            " · " +
+            (row.side === "long" ? "Long" : "Short");
+          const diff = Number.isFinite(row.difference)
+            ? (row.difference > 0 ? "+" : "") + fmt(row.difference * 100) + " pt"
+            : "N/A";
+          return `<article class="review-group">
+          <div class="spread"><b>${title}</b><small>${row.original ? "Paper portfolio" : "CWF ranking"}</small></div>
+          <p>${row.count} complete at D+${days} · ${row.pending} pending · ${row.excluded} excluded</p>
+          ${
+            row.count
+              ? `<div class="metricrow">${metric("All five", gain(row.all))}${metric("Top two", gain(row.leaders))}${metric("Gap", `<span class="${sign(row.difference)}">${diff}</span>`)}${metric("Positive baskets", row.positive + " / " + row.count)}</div>
+          <details><summary>Session details</summary>${table(
+            ["Published", "End", "Stocks in rank order", "All five", "Top two"],
+            row.details.map(
+              (r) =>
+                `<tr><td>${esc(r.at)}</td><td>${esc(r.end)}</td><td>${esc(r.symbols.join(" · "))}</td><td>${gain(r.all)}</td><td>${gain(r.leaders)}</td></tr>`,
+            ),
+          )}</details>`
+              : ""
+          }
+        </article>`;
+        })
+        .join("");
+      node.innerHTML = `
+        <div><b>Do the top two outperform all five?</b>
+        <p>Each review uses the original ranking. Use the results to evaluate the rule. CWF keeps the live settings unchanged.</p></div>
+        ${samples ? `<div class="review-groups">${samples}</div>` : "<p>Tracking starts with the first saved briefing. Results appear once prices cover the full test window.</p>"}
+        ${result.rejected ? `<p class="warn">${result.rejected} briefings unavailable. Check archived dates and prices.</p>` : ""}
+        <details><summary>How to read this review</summary><p>Each market is assessed once per day using its primary briefing. Measurement starts at the close on the publication date and spans ${days} sessions. We weight stocks equally and reverse the sign for shorts. A positive basket has a signed return above zero for the five stocks combined.</p>
+         <p>Both groups use the same dates. An incomplete list, revised reference close, missing bar, dividend or split excludes the entire comparison for that side and day. Results use the latest 240 briefings and exclude fees and borrowing costs. The windows overlap. A small sample cannot establish which rule works best.</p></details>`;
+    } catch (error) {
+      if (Number(node.dataset.days) === days) node.textContent = error.message;
     }
   }
   function journal() {
     const books = state.books.filter((b) => b.market === market);
     return (
       title(
-        "Journal de swing",
-        keep
-          ? "Enregistré dans ce profil de navigateur."
-          : "Session en mémoire. Activez la conservation avant de quitter.",
-        btn("settings", "Confidentialité"),
+        "Swing journal",
+        shared
+          ? "Private journal on this PC · Mobile access requires pairing."
+          : keep
+            ? "Saved in this browser profile."
+            : "Temporary session. Enable storage before closing.",
+        `<div class="tabs">${[
+          ["plans", "Plans"],
+          ["review", "Briefing review"],
+          ["paper", "Paper baskets"],
+        ]
+          .map(([k, v]) => btn("journalTab", v, k, k === journalTab ? "active" : ""))
+          .join("")}</div>`,
       ) +
-      `<div class="stack">${
+      `<div class="stack"><div class="stack" ${journalTab !== "plans" ? "hidden" : ""}>${researchJournal()}${
         state.plans.length
           ? state.plans
               .map((p) => {
@@ -808,58 +1391,137 @@
                   t = state.stocks[p.ticker]?.tape;
                 return panel(
                   p.ticker + " · " + v.side.toUpperCase(),
-                  `<div class="pad stack"><p class="prompt">${esc(p.note || "Aucune note")}</p>
- <div class="metricrow">${metric("Entrée", fmt(v.entry))}${metric("Invalidation", fmt(v.stop))}${metric("Objectif", fmt(v.target))}${metric("Quantité", s.shares)}${metric("Risque", fmt(s.risk))}${metric("Objectif / risque", fmt(s.multiple) + " R")}</div>
- <div class="spread"><p>${p.date} · ${currency(p.ticker)} · Clôture ${fmt(t?.close)} du ${esc(t?.date || "ND")}</p>
- <div class="actions">${ticker(p.ticker)}${btn("planStatus", p.status === "À suivre" ? "Archiver" : "Rétablir", p.id)}</div></div></div>`,
+                  `<div class="pad stack"><p class="prompt">${esc(p.note || "No notes")}</p>
+ <div class="metricrow">${metric("Entry", fmt(v.entry))}${metric("Invalidation", fmt(v.stop))}${metric("Target", fmt(v.target))}${metric("Shares", s.shares)}${metric("Risk", fmt(s.risk))}${metric("Reward / risk", fmt(s.multiple) + " R")}</div>
+ <div class="spread"><p>${esc(p.date)} · ${currency(p.ticker)} · Close ${fmt(t?.close)} on ${esc(t?.date || "N/A")}</p>
+ <div class="actions">${ticker(p.ticker)}${btn("planStatus", p.status === "Watching" ? "Archive" : "Restore", p.id)}</div></div></div>`,
                   `<span class="pill">${esc(p.status)}</span>`,
                 );
               })
               .join("")
-          : '<div class="box"><p>Ouvrez une action puis « Créer un scénario » pour noter votre déclencheur et votre invalidation.</p></div>'
+          : '<div class="box"><p>Open a stock and choose Create plan to record its trigger and invalidation level.</p></div>'
       }
- ${panel(
-   "Tests de paniers",
+ </div>${journalTab === "review" ? learning() : ""}
+ <div ${journalTab !== "paper" ? "hidden" : ""}>${panel(
+   "Paper baskets",
    books.length
      ? table(
-         ["Date", "Sens", "Titres", "Échéance", "État", "Rendement", "Résultat brut"],
+         ["Date", "Side", "Stocks", "Due", "Status", "Return", "Gross result"],
          books.map((b, i) => {
            const o = screenResult?.outcomes[i];
-           return `<tr><td>${b.at}</td><td>${b.side}</td><td>${esc(b.picks.map((p) => p.symbol).join(", "))}</td><td>${b.horizon} j</td><td>${esc(o?.status || "Cours manquants")}</td><td>${gain(o?.performance)}</td><td>${fmt(o?.pnl)}</td></tr>`;
+           return `<tr><td>${b.at}</td><td>${b.side}</td><td>${esc(b.picks.map((p) => p.symbol).join(", "))}</td><td>${b.horizon}D</td><td>${esc(o?.status || "Missing prices")}</td><td>${gain(o?.performance)}</td><td>${fmt(o?.pnl)}</td></tr>`;
          }),
        )
-     : `<p class="pad">Choisissez une date passée dans le screener, puis suivez une hypothèse sur papier.</p>`,
-   `<select id="market">${opt("US", "États-Unis", market)}${opt("PA", "Paris", market)}</select>`,
+     : `<p class="pad">Pick a past date in the screener and track a paper basket.</p>`,
+   `<select id="market">${opt("US", "United States", market)}${opt("PA", "Paris", market)}</select>`,
  )}
- <p>Ces scénarios indépendants ne représentent pas un portefeuille exécuté. Prix bruts, hors frais et emprunt. Un écart peut dépasser le risque prévu. Le modèle ne voit pas ces notes.</p></div>`
+ <p>Paper scenarios are independent. Returns exclude fees and borrowing costs. Gaps can exceed the risk budget. The model cannot access these notes.</p></div></div>`
     );
   }
 
+  const views = window.cwfViews({
+    $,
+    $$,
+    btn,
+    esc,
+    opt,
+    fmt,
+    gain,
+    pct,
+    short,
+    sign,
+    metric,
+    spark,
+    api,
+    panel,
+    popup,
+    say,
+    safely,
+    render,
+    openStock,
+    planFor,
+    modal,
+    welcome,
+    simulate,
+    macro,
+    riskForm,
+    dataForm,
+    refresh,
+    table,
+    info: () => ({ brief, area, archive, connected, focus, state, model, page }),
+    jump(dest) {
+      page = dest;
+      render();
+    },
+    async showBrief(m, v) {
+      area = m;
+      briefingView = v;
+      page = "brief";
+      await refresh();
+    },
+    async askStock(t, q) {
+      await openStock(t);
+      if (modal.open || !$("#question")) return;
+      $("#question").value = q;
+      return ask();
+    },
+    async stockArtifact(t, k) {
+      await openStock(t);
+      artifact = k;
+      render();
+    },
+    heatmap(b, i) {
+      const previous = lookback;
+      lookback = [1, 5, 21].indexOf(b.days);
+      const html = heatmap(brief.report?.[b.area] || {}).replaceAll(
+        'data-act="lookback"',
+        'data-act="blockLookback" data-block="' + i + '"',
+      );
+      lookback = previous;
+      return html;
+    },
+  });
   function render() {
-    for (const n of $$("nav button")) n.classList.toggle("active", n.dataset.nav === page);
-    main.innerHTML = { brief: dashboard, company, screen, journal }[page]();
+    views.cleanup();
+    if (removeChart) {
+      removeChart();
+      removeChart = null;
+    }
+    navigationState(page);
+    if (!host.hidden) return;
+    ++navigation;
+    main.innerHTML = { home: views.home, view: views.view, brief: dashboard, company, screen, journal }[
+      page
+    ]();
+    views.mount().catch((e) => warn(e.message));
+    if (page === "journal") loadReview(reviewDays);
     if (page === "company") {
       drawCursor();
+      simulate(simulationDays);
       if ($("#thread")) $("#thread").scrollTop = $("#thread").scrollHeight;
     }
   }
   async function refresh(name = "") {
     const res = await api("brief", { name });
+    reviews = name ? {} : await reviewBrief(res);
     brief = res;
     archive = name;
-    if (page === "brief") render();
+    if (page === "brief" || page === "home") render();
   }
   async function openStock(t) {
-    if (!state.stocks[t]) {
-      const s = await api("chart", { symbol: t });
-      state.stocks[t] = s;
-      await persist();
-    } else if (state.stocks[t].source === "lake") {
-      try {
-        Object.assign(state.stocks[t], await api("chart", { symbol: t }));
-      } catch {
-        say("Cours locaux indisponibles. Dernière lecture conservée.");
-      }
+    if (modal.open) modal.close();
+    await views.load([t], true);
+    const rec = views.row(t);
+    const existing = state.stocks[t] || {};
+    if (!rec?.prices && !existing.tape && !rec?.profile && !existing.profile && !rec?.company)
+      return dataForm(t, "both");
+    state.stocks[t] = { ...existing, ...(rec?.prices || {}) };
+    if (rec?.profile) state.stocks[t].profile = rec.profile;
+    artifact = state.stocks[t].tape ? "chart" : "finance";
+    await persist();
+    if (shared && state.stocks[t]?.source === "lake") {
+      delete reviews[t];
+      Object.assign(reviews, await reviewBatch(t.endsWith(".PA") ? "fr" : "us", [t]));
     }
     if (focus !== t) {
       thread = [];
@@ -868,20 +1530,50 @@
     focus = t;
     page = "company";
     render();
+    window.scrollTo(0, 0);
   }
   async function act(a, v) {
     switch (a) {
+      case "audit":
+        return views.method(brief.report?.[area], v);
+      case "guide":
+        return guide();
+      case "watchlist":
+        return popup("Watchlist", watchStrip());
+      case "artifact":
+        artifact = v;
+        break;
+      case "backView":
+        return views.back();
+      case "journalTab":
+        journalTab = v;
+        break;
       case "close":
         modal.close();
         return;
+      case "recover":
+        await recover();
+        break;
+      case "trends":
+      case "desk":
+      case "shipping":
+        return showDesk(a, v);
       case "brief":
+        if (modal.open) modal.close();
+        await syncJournal();
         page = "brief";
         return refresh();
       case "company":
+        if (focus) return openStock(focus);
         page = "company";
         break;
       case "screen":
       case "journal":
+        if (a === "journal") {
+          if (modal.open) modal.close();
+          journalTab = "plans";
+          await syncJournal();
+        }
         screenDay = "";
         await recalc();
         page = a;
@@ -889,10 +1581,25 @@
       case "ticker":
         return openStock(v);
       case "watch":
+        if (shared && /\.(US|PA)$/.test(v)) {
+          await syncJournal({ action: "watch", ticker: v, on: !state.watch.includes(v) });
+          break;
+        }
         state.watch = state.watch.includes(v) ? state.watch.filter((t) => t !== v) : [...state.watch, v];
+        if (shared) browserWatch = state.watch.filter((t) => !/\.(US|PA)$/.test(t));
         await persist();
         break;
+      case "lookback":
+        lookback = Number(v);
+        break;
+      case "sector":
+        selectedSector = v;
+        break;
+      case "briefView":
+        briefingView = v;
+        break;
       case "area":
+        selectedSector = "";
         area = v;
         break;
       case "refresh":
@@ -904,11 +1611,7 @@
         return settings();
       case "applySettings": {
         const next = $("#keep").checked;
-        if (
-          keep &&
-          !next &&
-          !confirm("Effacer la copie enregistrée dans ce navigateur ? La session actuelle reste ouverte.")
-        )
+        if (keep && !next && !confirm("Clear the copy saved by this browser? This session stays open."))
           return;
         const clear = keep && !next;
         keep = next;
@@ -940,18 +1643,23 @@
         period = v;
         thread = [];
         break;
-      case "range":
-        range = Number(v);
-        break;
+      case "review":
+        return loadReview(Number(v));
+      case "mc":
+        return simulate(Number(v));
       case "askIdea":
         $("#question").value = v;
-        $("#question").focus();
-        return;
+        return ask();
       case "ask":
         return ask();
       case "resetChat":
         thread = [];
         break;
+      case "prepare": {
+        const plan = planFor(reviewFor(v));
+        if (!plan) throw Error("Refresh levels.");
+        return riskForm(v, plan);
+      }
       case "plan":
         return riskForm(v);
       case "size":
@@ -959,8 +1667,12 @@
         return sizing(v, a === "savePlan");
       case "planStatus": {
         const item = state.plans.find((p) => p.id === v);
-        item.status = item.status === "À suivre" ? "Archivé" : "À suivre";
-        await persist();
+        const status = item.status === "Watching" ? "Archived" : "Watching";
+        if (shared) await syncJournal({ action: "status", id: v, revision: item.revision, status });
+        else {
+          item.status = status;
+          await persist();
+        }
         break;
       }
       case "strategy":
@@ -977,7 +1689,7 @@
           if (!el.reportValidity()) return;
           next[k] = Number(el.value);
         }
-        if (next.longs + next.shorts === 0) throw Error("Activez au moins un sens.");
+        if (next.longs + next.shorts === 0) throw Error("Enable at least one side.");
         state.rules = next;
         await recalc();
         await persist();
@@ -990,7 +1702,7 @@
         break;
       case "follow": {
         const basket = screenResult.baskets.find((b) => b.side === v);
-        if (!basket?.sized) throw Error("Sélection incomplète.");
+        if (!basket?.sized) throw Error("Incomplete selection.");
         const at = screenResult.at,
           horizon = state.rules.horizon;
         if (
@@ -1002,13 +1714,8 @@
               JSON.stringify(state.rules) === JSON.stringify(b.rules),
           )
         )
-          throw Error("Hypothèse déjà enregistrée.");
-        if (
-          !confirm(
-            "Observer cette hypothèse sur papier malgré les contrôles en attente ? Aucun ordre ne sera transmis.",
-          )
-        )
-          return;
+          throw Error("Already tracked.");
+        if (!confirm("Track this basket with outstanding checks? No orders will be sent.")) return;
         state.books.unshift({
           market,
           at,
@@ -1022,12 +1729,13 @@
         await recalc();
         await persist();
         page = "journal";
+        journalTab = "paper";
         break;
       }
       case "remove": {
         if (
           !confirm(
-            `Retirer ${v} et ses cours de l’espace local ? Les notes restent au journal. Les tests utilisant ce titre ne pourront plus être calculés.`,
+            `Remove ${v} and its prices from local storage? Journal notes will stay. Tests using this stock will become unavailable.`,
           )
         )
           return;
@@ -1042,7 +1750,7 @@
         break;
       }
       default:
-        return;
+        return views.act(a, v);
     }
     render();
   }
@@ -1051,17 +1759,27 @@
       warn("");
       await fn();
     } catch (e) {
-      warn(e.message || "Opération interrompue.");
+      warn(e.message || "Action interrupted.");
     }
   }
   document.addEventListener("click", (e) => {
+    if (!e.target.closest("#extras summary")) $("#extras").open = false;
     const b = e.target.closest("[data-act]");
     if (!b || b.disabled || (busy && b.dataset.act !== "stop")) return;
-    safely(() => act(b.dataset.act, b.dataset.id || ""));
+    safely(async () => {
+      if (b.dataset.act === "blockLookback")
+        return views.edit((p) => (p.blocks[Number(b.dataset.block)].days = [1, 5, 21][Number(b.dataset.id)]));
+      await act(b.dataset.act, b.dataset.id || "");
+      if (b.dataset.nav && !modal.open) window.scrollTo(0, 0);
+    });
   });
   document.addEventListener("change", (e) =>
     safely(async () => {
       const t = e.target;
+      if (t.id === "regime") {
+        regime = t.value;
+        return loadReview(reviewDays);
+      }
       if (t.id === "archive") return refresh(t.value);
       if (t.id === "market") {
         market = t.value;
@@ -1092,7 +1810,7 @@
         const peers = $$(".peer:checked");
         if (peers.length > 2) {
           t.checked = false;
-          throw Error("Trois titres au maximum.");
+          throw Error("Select up to three stocks.");
         }
         compare = peers.map((p) => p.value);
         thread = [];
@@ -1101,7 +1819,8 @@
     }),
   );
   document.addEventListener("keydown", (e) => {
-    if (e.target.id === "question" && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    if (e.key === "Escape") $("#extras").open = false;
+    if (e.target.id === "question" && !e.shiftKey && !e.isComposing && e.key === "Enter") {
       e.preventDefault();
       safely(ask);
     }
@@ -1135,23 +1854,56 @@
       const data = await api("brief", {});
       lastSlot = id;
       if (!data.report[active]?.open) return;
-      if (page === "brief" && !archive && !modal.open) {
+      if (["brief", "home"].includes(page) && !archive && !modal.open && !$("#compose textarea")?.value) {
         area = active;
+        reviews = await reviewBrief(data);
         brief = data;
         render();
       }
-      say("Briefing disponible · " + (ny ? "États-Unis" : "France"));
+      say("Briefing ready · " + (ny ? "United States" : "France"));
     }
   }
   await safely(async () => {
     const defaults = await api("init");
+    if (defaults.pairedSession) token = defaults.pairedSession;
+    if (defaults.example) {
+      document.body.classList.add("practice");
+      document.title = "CWF · Fictional practice session";
+    }
+    connected = !!defaults.eodhd;
+    $("#connection").textContent = connected ? "●  EODHD connected" : "+ Connect EODHD";
+    $("#connection").classList.toggle("online", connected);
     state.rules = defaults.rules;
     await storage();
+    // Translate legacy status codes without modifying the owner's notes.
+    for (const plan of state.plans) {
+      if (plan.status === "À suivre") plan.status = "Watching";
+      if (plan.status === "Archivé") plan.status = "Archived";
+    }
+    shared = defaults.research;
+    shipping = defaults.shipping;
+    archiveError = defaults.archiveError;
+    if (shared) {
+      browserPlans = state.plans;
+      browserWatch = state.watch;
+      await syncJournal();
+      $("#extras").hidden = false;
+      for (const id of ["desk", "trends", ...(shipping ? ["shipping"] : [])])
+        $(`[data-nav="${id}"]`).hidden = false;
+    }
+    if (archiveError) warn("Shared archive unavailable. Check the research folder before saving a plan.");
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && shared && page === "journal" && !modal.open)
+        safely(async () => {
+          await syncJournal();
+          if (page === "journal") render();
+        });
+    });
     focus = Object.keys(state.stocks)[0] || "";
     await clock();
     lastSlot = lastSlot || "loaded";
+    await Promise.all([getModels(), views.init().catch((e) => warn(e.message))]);
     await refresh();
-    getModels().catch(() => {});
     setInterval(() => clock().catch(() => {}), 30000);
   });
 })();

@@ -1,0 +1,11 @@
+[package]
+name = "cwf-simulation"
+version = "3.0.0"
+license = "Apache-2.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+rand = "0.8"
+serde_json = "1"

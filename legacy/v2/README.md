@@ -2,9 +2,7 @@
 
 # Chat with Fundamentals v2
 
-> **This project is no longer actively developed.** Chat with Fundamentals has been superseded by a proprietary solution, that unifies factor analysis and insights monitoring on a curated list of tickers from Seeking Alpha Picks.
->
-> The previous version (v1) is preserved on the [`legacy/v1`](../../tree/legacy/v1) branch.
+> Historical web implementation. For the current local Rust application and setup, see [Chat with Fundamentals 3.0](../../README.md).
 
 Universe-based factor analysis platform. Create scoped datasets ("universes") from ETF holdings or sector screens, ingest OHLCV + fundamentals via EODHD, and analyze data through a chat-driven code agent that writes and executes Python in a sandboxed environment.
 

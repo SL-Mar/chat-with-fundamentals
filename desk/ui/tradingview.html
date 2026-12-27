@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en" translate="no" class="notranslate">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Chat with Fundamentals · Saved candles</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1722;--line:#223344;--text:#eaf3fa;--muted:#9bb1c4;--green:#52dfb6;--red:#fa8a87;--amber:#f9c978;--blue:#85baff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1800px;margin:auto;padding:0 clamp(12px,3vw,48px) 20px}
+header,section,nav,#legend,footer,.brand,.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,section,footer{justify-content:space-between}
+header{height:64px;border-bottom:1px solid var(--line)}
+.brand{font-size:18px;font-weight:650;letter-spacing:-.7px;gap:3px;margin-left:-7px}
+.brand svg{height:43px;width:43px}
+.brand span{color:var(--green)}
+#mode{font-size:11px;letter-spacing:1.6px;color:var(--amber);font-weight:600}
+section{padding:18px 0 15px}
+h1{font-size:clamp(23px,3vw,31px);letter-spacing:-.8px;line-height:1.2;margin:0 0 5px}
+#meta,#legend,footer,aside,details{color:var(--muted);font-size:13px}
+nav,.controls{gap:4px}
+nav{gap:14px}
+button{color:var(--muted);background:none;cursor:pointer;padding:7px 12px;border:1px solid var(--line);border-radius:6px;line-height:1.3;font:inherit;font-size:13px}
+button:hover,button:focus-visible{border-color:var(--muted);color:var(--text)}
+button[aria-pressed=true]{color:var(--green);background:#14312f;border-color:#235047}
+button[data-ma="20"][aria-pressed=true]{color:var(--amber);background:#2b2924;border-color:#53432d}
+button[data-ma="50"][aria-pressed=true]{color:var(--blue);background:#1b2b42;border-color:#33486d}
+button:disabled{opacity:.5;cursor:default}
+#legend{min-height:40px;padding:8px 0;border-block:1px solid var(--line);column-gap:18px;row-gap:3px;font-family:ui-monospace,monospace}
+#legend strong{font-weight:500;color:var(--text)}
+#plot{height:clamp(340px,calc(100dvh - 322px),1100px);margin:8px 0;position:relative}
+aside{padding:10px 0;border-bottom:1px solid var(--line)}
+footer{padding-top:12px}
+a{color:var(--muted);text-underline-offset:3px}
+a:hover{color:var(--green)}
+details{margin-top:8px;font-size:12px}
+summary{cursor:pointer;width:fit-content}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:700px){header{height:54px}section{padding:13px 0 10px}#legend{column-gap:10px;font-size:12px}nav{width:100%;gap:5px;justify-content:space-between}button{padding:6px 8px;font-size:12px}#plot{height:55dvh;min-height:300px}#mode{font-size:10px;letter-spacing:1px}footer{gap:4px}aside,#meta,footer{font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><!--OT_ICON--><div>Open<span>Trade</span></div></div>
+<span id="mode"></span>
+</header>
+<section>
+<div><h1 id="title"></h1><div id="meta"></div></div>
+<nav aria-label="Chart controls">
+<div class="controls" aria-label="Simple moving averages">
+<button data-ma="20" aria-pressed="true">SMA 20</button>
+<button data-ma="50" aria-pressed="true">SMA 50</button>
+</div>
+<div class="controls" aria-label="Visible candles">
+<button data-range="30">30 bars</button><button data-range="90">90 bars</button><button data-range="0">Fit all</button>
+</div>
+</nav>
+</section>
+<div id="legend"><strong id="date"></strong><span>O <strong id="open"></strong></span><span>H <strong id="high"></strong></span><span>L <strong id="low"></strong></span><span>C <strong id="close"></strong></span><span>Vol <strong id="volume"></strong></span></div>
+<div id="plot" role="img" aria-label="Candles, moving averages and volume. Drag to pan, scroll or pinch to zoom."></div>
+<aside id="note">Loading the saved chart…</aside>
+<footer>
+<span>Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a></span>
+<span><a href="https://eodhd.com/pricing?via=slmar" target="_blank" rel="sponsored noopener noreferrer">Ad · EODHD APIs ↗</a> · Affiliate link, may earn a commission</span>
+</footer>
+<details><summary>Attribution and license</summary><pre><!--TV_NOTICE-->
+<!--TV_LICENSE--></pre></details>
+</main>
+<script type="application/json" id="snapshot">__OT_DATA__</script>
+<script>/*TV_LIBRARY*/</script>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const data=JSON.parse(byId('snapshot').textContent);
+const {bars,interval,symbol,ccy,zone}=data;
+const intraday=bars[0].date.length>10;
+const last=bars[bars.length-1];
+byId('title').textContent=symbol+'  ·  '+interval;
+document.title=symbol+' · '+interval+' · Chat with Fundamentals';
+byId('mode').textContent=data.demo?'SIMULATION':'SAVED SNAPSHOT';
+byId('meta').textContent=[ccy, data.adjusted?'Adjusted':'Unadjusted', zone, bars.length.toLocaleString('en-US')+' candles'].join('   ·   ');
+const lib=LightweightCharts;
+const chart=lib.createChart(byId('plot'),{
+    autoSize:true,
+    layout:{background:{type:lib.ColorType.Solid,color:'#0c1722'},textColor:'#9bb1c4',attributionLogo:true,fontSize:12},
+    localization:{locale:'en-US',dateFormat:'yyyy-MM-dd'},
+    grid:{vertLines:{color:'#172838'},horzLines:{color:'#1b2c3b'}},
+    rightPriceScale:{borderVisible:false,scaleMargins:{top:0.07,bottom:0.25}},
+    timeScale:{borderColor:'#223344',timeVisible:intraday,secondsVisible:false,minBarSpacing:0.01},
+    crosshair:{mode:lib.CrosshairMode.Normal}
+});
+const positive='#52dfb6',negative='#fa8a87';
+const digits=last.close<1?4:2;
+const candles=chart.addSeries(lib.CandlestickSeries,{
+    upColor:positive,downColor:negative,wickUpColor:positive,wickDownColor:negative,borderVisible:false,
+    priceFormat:{type:'price',precision:digits,minMove:Math.pow(10,-digits)}
+});
+const volume=chart.addSeries(lib.HistogramSeries,{priceScaleId:'volume',priceFormat:{type:'volume'},priceLineVisible:false,lastValueVisible:false});
+volume.priceScale().applyOptions({scaleMargins:{top:.82,bottom:.02}});
+// Intraday records are exchange wall times. Keep those same labels on the UTC-based axis.
+const points=bars.map(({date,open,high,low,close})=>({
+    time:intraday?Date.parse(date.replace(' ','T')+':00Z')/1000:date,open,high,low,close
+}));
+candles.setData(points);
+volume.setData(points.map(({time,open,close},i)=>({time,value:bars[i].volume,color:close>=open?'#285b56':'#6d4045'})));
+for (const button of document.querySelectorAll('[data-ma]')){
+    const n=Number(button.dataset.ma);
+    if(points.length<n){button.disabled=true;button.setAttribute('aria-pressed','false');button.title='Needs '+n+' candles';continue}
+    const line=chart.addSeries(lib.LineSeries,{color:n===20?'#f9c978':'#85baff',lineWidth:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false});
+    let sum=0;
+    const values=[];
+    points.forEach(({time,close},i)=>{
+        sum+=close;
+        if(i>=n)sum-=points[i-n].close;
+        if(i>=n-1)values.push({time,value:sum/n});
+    });
+    line.setData(values);
+    button.onclick=()=>{
+        const visible=button.getAttribute('aria-pressed')!=='true';
+        button.setAttribute('aria-pressed',String(visible));
+        line.applyOptions({visible});
+    };
+}
+function inspect(bar){
+    byId('date').textContent=bar.date;
+    for(const k of ['open','high','low','close'])byId(k).textContent=bar[k].toFixed(digits);
+    byId('close').style.color=bar.close>=bar.open?positive:negative;
+    byId('volume').textContent=bar.volume.toLocaleString('en-US',{maximumFractionDigits:0});
+}
+inspect(last);
+chart.subscribeCrosshairMove(p=>inspect(bars[p.logical]||last));
+const ranges=document.querySelectorAll('[data-range]');
+function range(n){
+    chart.priceScale('right').applyOptions({autoScale:true});
+    const scale=chart.timeScale();
+    if(!n||n>=bars.length)scale.fitContent();
+    else scale.setVisibleLogicalRange({from:bars.length-n-.5,to:bars.length+1.5});
+}
+for(const button of ranges){
+    const n=Number(button.dataset.range);
+    button.disabled=n>points.length;
+    button.onclick=()=>range(n);
+}
+range(innerWidth<680?30:90);
+byId('note').textContent=(data.demo?'Synthetic practice data':'EODHD')+'  ·  '+bars[0].date+' → '+last.date+'  ·  '+data.status+'  ·  Edge candles may be partial. Drag to pan, scroll or pinch to zoom.';
+</script>
+</body>
+</html>

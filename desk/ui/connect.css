@@ -1,0 +1,53 @@
+:host {
+  --base: #0a1119;
+  --panel: #101c29;
+  --side: #0d1722;
+  --raised: #152534;
+  --edge: #253748;
+  --dim: #9aafc4;
+  --green: #65e8c6;
+  --text: #f0f5fc;
+  font:
+    14px/1.53 Inter,
+    system-ui,
+    sans-serif;
+}
+#shell {
+  height: 100%;
+}
+#rail .brand {
+  display: none;
+}
+#rail {
+  padding-top: 16px;
+}
+#areas button {
+  font-size: 13px;
+}
+#areas button[aria-pressed="true"] {
+  color: var(--green);
+}
+#feed .error {
+  overflow-wrap: anywhere;
+}
+.trend-summary .chip {
+  padding: 6px 12px;
+}
+#scroll {
+  overscroll-behavior: contain;
+}
+@media (max-width: 799px) {
+  #areas button {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+  .trend-detail {
+    min-width: 0;
+  }
+  .trend-summary {
+    align-items: center;
+  }
+  #rail {
+    padding-top: 15px;
+  }
+}

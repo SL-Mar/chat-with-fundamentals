@@ -1,0 +1,13 @@
+{
+  "name": "Chat with Fundamentals",
+  "short_name": "CWF",
+  "lang": "en",
+  "description": "Market briefings, trends and research journal",
+  "start_url": "/",
+  "id": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101010",
+  "theme_color": "#101010",
+  "icons": [{ "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SLMar Quant · Primary paper fund</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#091320;color:#edf5ff;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1210px,94vw);margin:0 auto 50px}header,.row,.keys,.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}header{padding:18px 0;border-bottom:1px solid #293d51;margin-bottom:21px}
+.logo{display:flex;align-items:center;gap:11px;font-size:19px;font-weight:700}.logo svg{width:32px;height:32px}
+small{font-size:11px;letter-spacing:1.55px;font-weight:700;text-transform:uppercase;color:#7adcc9}
+#tag{color:#ffcb8c;background:#32281e;padding:7px 12px;border-radius:6px;font-size:13px;font-weight:600}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,3vw,37px);letter-spacing:-1.3px;font-weight:660}h2{font-size:18px;font-weight:640;letter-spacing:-.4px}
+#caption{margin:7px 0 18px;font-size:16px;color:#cad9e9}
+.cards,.work{display:grid;gap:14px;margin:14px 0}.cards{grid-template-columns:repeat(4,1fr)}.work{grid-template-columns:1.45fr 1fr}
+section,article,details{background:#101f30;border:1px solid #263a50;border-radius:14px;padding:20px;min-width:0}
+article{display:flex;flex-direction:column;gap:4px;padding:15px 19px}article strong{font-size:clamp(20px,2.4vw,29px);letter-spacing:-.9px;white-space:nowrap}
+article span,.muted,footer{font-size:13px;color:#adc1d9}.mint{color:#78e3c9}.blue{color:#a1bbff}.amber{color:#fac18c}
+.keys{margin:13px 0;font-weight:600;font-size:13px;gap:17px}.keys b:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px}
+button{cursor:pointer;background:#192e44;padding:8px 13px;border:1px solid #3c5269;color:inherit;font:inherit;border-radius:7px;max-width:100%}
+button:disabled{opacity:.42;cursor:default}button:hover:not(:disabled),button[aria-pressed=true]{color:#87eed5;border-color:#65c6b3;background:#16383c}
+.controls{margin:10px 0;gap:6px}.controls button,#export{font-size:13px;padding:7px 11px}input{width:100%;accent-color:#7ee3ca;cursor:pointer}
+#chart{display:block;width:100%;height:auto;margin:8px 0 2px}#chart text{fill:#9eb4cf;font-size:14px}
+#bridge .row,#summary .row{padding:12px 0;gap:6px;border-bottom:1px solid #26394d}
+#bridge .row:last-child{border:0;font-weight:670}#explanation{margin-top:13px;font-size:14px;color:#c6d6e8}
+#summary{padding:12px 0}#summary .row{padding:8px 0;font-size:14px}#summary b{font-weight:620}
+#events{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}#events button{flex:1;min-width:190px;text-align:left;font-size:14px}
+#events span{font-size:12px;display:block;margin-top:3px;color:#b5cbe2}#events button b{font-size:16px}
+#why{color:#bfcee2;overflow-wrap:anywhere}#events button[aria-pressed=true]{box-shadow:inset 3px 0 #72d7c6}
+.scroll{overflow:auto;max-height:350px;margin:12px 0}
+table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;font-size:13px;padding:10px;border-bottom:1px solid #23384d}
+td:first-child,th:first-child{text-align:left}th{background:#14263a;color:#adc4df;position:sticky;top:0;color:#b7cbe3}
+details{margin-top:14px;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:600}details p{margin:12px 0;color:#c7d7e8}
+footer{padding:20px 2px}#evidence{font:12px/1.6 monospace;color:#a8bed9}
+@media(max-width:920px){.work{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:550px){main{width:93vw}article,section,details{padding:13px}.cards{gap:8px}article strong{font-size:17px}article span{font-size:12px}.keys{gap:8px;font-size:12px}.controls{gap:5px}.controls button{padding:6px 8px;font-size:12px}#chart text{font-size:19px}#tag{font-size:12px}header{margin-bottom:17px}}
+</style></head>
+<body><main>
+<header><div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#163a3c" rx="8"/><path d="M7 23V13M15 23V7M23 23V10" stroke="#7ee5ce" stroke-width="4"/></svg>SLMar Quant <span class="muted">/ &nbsp; Owner’s desk</span></div><div id="tag"></div></header>
+<div class="row"><div><small>Portfolio management &nbsp; / &nbsp; Stage 07</small><h1>Primary paper fund</h1></div><button id="export">Export ledger ↓</button></div>
+<p id="caption"></p>
+<div class="cards">
+<article><span>Fund value</span><strong id="nav"></strong><span id="ret"></span></article>
+<article><span>Mandate profit after costs</span><strong id="earned" class="mint"></strong><span id="costs"></span></article>
+<article><span id="third"></span><strong id="reference" class="blue"></strong><span id="refnote"></span></article>
+<article><span id="fourth"></span><strong id="diff" class="amber"></strong><span id="diffnote"></span></article>
+</div>
+<section>
+<div class="row"><h2>From approval to settlement</h2><b id="asof" class="mint"></b></div>
+<div id="events"></div>
+<p id="why"></p>
+</section>
+<div class="work">
+<section>
+<div class="row"><h2>Mandate exposure</h2><span class="muted">Share of fund value</span></div>
+<div class="keys"><b class="blue">Budget at close</b><b class="mint">Settled holdings</b></div>
+<svg id="chart" viewBox="0 0 650 196" role="img" aria-label="Mandate budgets and settled exposure over time"></svg>
+<div class="row muted"><span id="start"></span><span id="end"></span></div>
+<input id="timeline" type="range" min="0" aria-label="Select a recorded close">
+<div class="controls"><button id="first">First close</button><button id="prev" aria-label="Previous close">←</button><button id="next" aria-label="Next close">→</button><button id="last">Latest</button></div>
+<p class="muted">Select a decision or move through the closes. A strategy may hold cash within its budget. The timeline shows the entire recorded period.</p>
+</section>
+<section>
+<h2 id="bridgeTitle"></h2>
+<div id="bridge"></div><p id="explanation"></p>
+<div id="summary"></div>
+</section></div>
+<section>
+<div class="row"><h2>Fund ledger</h2><span id="date" class="muted"></span></div>
+<div class="controls"><button id="sleeves">Strategies</button><button id="lots">Shared holdings</button><button id="fills">Opening fills</button><button id="orders">Frozen orders</button><button id="risk">Risk checks</button></div>
+<div class="scroll" id="table"></div>
+<p class="muted" id="note"></p>
+</section>
+<details><summary>Attribution method and evidence</summary>
+<p>The owner decides after the primary fund has sealed its orders. The next eligible close can reassign capital from momentum. Risk reviews one combined book. Approved orders can fill at the following open. Previously frozen orders remain in force, including after retirement.</p>
+<p>The mandate receives its share of settled positions. Overlapping strategies share a net position in proportion to targets. Unfilled orders retain prior ownership. Excess inventory awaiting sale keeps its prior split. Overnight gains, dividends and splits belong to previous owners. Gains after an opening fill belong to the new owners. Purely internal transfers use the closing mark.</p>
+<p>Trading costs and purchase tax follow participants on the side of the net trade. Interest, borrow and the portfolio hedge belong to the core. Allocated shares can be fractional even when the fund trades whole shares. The combined amounts reconcile to changes in the primary ledger within one cent.</p>
+<p id="method"></p><p id="evidence"></p></details>
+<footer>Private paper research · No broker connection · Recorded closes only</footer>
+</main>
+<script type="application/json" id="data">__PRIMARY__</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("data").textContent),rows=data.rows;
+const $=id=>document.getElementById(id),write=(id,v)=>$(id).textContent=v;
+const pct=v=>(100*v).toFixed(2)+"%",money=(v,d=2)=>v.toLocaleString("en",{minimumFractionDigits:d,maximumFractionDigits:d});
+const sign=v=>(v>0?"+":"")+money(v), total=obj=>Object.entries(obj).reduce((a,[k,v])=>a+(k==="core"?0:v),0);
+const format=v=>v==null?"—":money(v,2),pair=rows[0].control!=null;
+function cell(parent,type,value){
+ const n=document.createElement(type);n.textContent=value;parent.append(n);return n;
+}
+let t=rows.length-1,tab="sleeves";
+write("tag",data.exercise?"Synthetic exercise · Invented prices, dates and decisions":"Primary paper book · Recorded closes");
+write("caption",pair?"Two funds follow the same prices and core policy. Only the primary book can allocate to owner mandates. All amounts in "+data.currency+".":"Owner-approved mandates share the fund’s capital and risk limits. All amounts in "+data.currency+".");
+write("third",pair?"Control fund value":"Core profit after costs");write("fourth",pair?"Fund minus control":"Mandate exposure");
+write("method",pair?"The control uses identical sessions, starting capital and input prices. Its allocation policy excludes mandates. The difference includes all changes to core positions, cash, financing, trading costs and risk limits.":"Attribution measures the recorded portfolio. A causal comparison requires a matched control book.");
+write("bridgeTitle",pair?"What changed versus the control?":"How the fund earned its return");
+write("start",rows[0].day);write("end",rows.at(-1).day);
+$("timeline").max=rows.length-1;
+function eventButton(i,title,note){
+ const b=cell($("events"),"button","");
+ cell(b,"b",title);cell(b,"span",note);b.dataset.at=i;
+ b.onclick=()=>{show(i);if(rows[i+1]){tab="lots";ledger()}};
+}
+const events=[];
+rows.forEach((r,i)=>{
+ for(const c of r.plan?.changes??[]){
+  const target=c.choice==="approve"?c.target:c.before;
+  events.push({i,c});
+  eventButton(i,(c.choice==="decline"?"Declined · ":"")+c.action+" · "+pct(target/10000),c.day+" · Owner decision");
+ }
+});
+if(!events.length)cell($("events"),"span","No owner changes have reached the portfolio manager yet.");
+eventButton(rows.length-1,"Latest close",rows.at(-1).day);
+function plot(){
+ const series=[rows.map(r=>r.plan?.allocated??0),rows.map(r=>total(r.exposure)/r.nav)];
+ const high=Math.max(.01,...series.flat())*1.1,x=i=>76+557*i/Math.max(1,rows.length-1),y=v=>15+159*(1-v/high);
+ let html="";
+ for(let n=0;n<=4;n++){
+  const v=high*n/4;
+  html+='<path d="M76 '+y(v)+' H634" stroke="#2b4056"/><text x="0" y="'+(y(v)+5)+'">'+(v*100).toFixed(1)+'%</text>';
+ }
+ series.forEach((s,j)=>{
+  const stroke=j?"#78e3c9":"#a1bbff",points=s.map((v,k)=>(j||!k?"":x(k)+","+y(s[k-1])+" ")+x(k)+","+y(v)).join(" ");
+  html+='<polyline stroke="'+stroke+'" points="'+points+'" fill="none" stroke-width="3" stroke-linejoin="round"/><circle cx="'+x(t)+'" cy="'+y(s[t])+'" r="4" fill="'+stroke+'"/>';
+ });
+ $("chart").innerHTML=html+'<path d="M'+x(t)+' 9 V185" stroke="#f8c893" stroke-dasharray="4 4"/>';
+}
+function line(parent,name,value,color=""){
+ const el=cell($(parent),"div","");el.className="row";cell(el,"span",name);cell(el,"b",value).className=color;
+}
+function ledger(){
+ const r=rows[t],p=r.plan,ids=Object.keys(r.cumulative).filter(k=>k!=="core");
+ const keys=[...new Set([...ids,...Object.keys(p?.sleeves??{})])];
+ const tables={
+ sleeves:[["Mandate","Approved","Budget","Stock targets","Held now","Daily P&L","Total P&L"],keys.map(k=>{
+  const v=p?.sleeves[k];
+  return [k.slice(0,8),v?pct(v.approved):"—",v?pct(v.budget):"—",v?pct(Object.values(v.targets).reduce((a,b)=>a+b,0)):"—",money(r.exposure[k]??0),sign(r.pnl[k]??0),sign(r.cumulative[k]??0)]
+ }),"Budgets and targets are for the next open. Holdings and daily profit reflect completed settlements."],
+ lots:[["Stock","Strategy","Before","After","Fund trade","Price","Market value","Costs","Daily P&L"],r.detail.map(a=>[a.code,a.key.slice(0,8),money(a.before),money(a.after),a.missed?"Missed":a.net,a.price?money(a.price,4):"—",money(a.value),money(a.cost),sign(a.pnl)]),"Before and after show attributed shares. The trade column shows the whole fund’s net order filled in that stock."],
+ fills:[["Stock","Side","Shares","Price","Fees and tax"],r.fills.map(([c,n,px,fee])=>[c,n>0?"Buy":"Sell",Math.abs(n),money(px,4),format(fee)]),"Source order list "+(r.due||"none")+" · Missed fills "+(r.missed.join(", ")||"none")],
+ orders:[["Stock","Side","Shares","Risk target","Projected weight"],Object.entries(p?.orders??{}).map(([c,n])=>[c,n>0?"Buy":"Sell",Math.abs(n),pct(p.risk[c]??0),pct(p.projected[c]??0)]),"These orders are frozen for the next open. An actual fill requires a valid opening print."],
+ risk:[["Limit","Stock or group","Action"],(p?.limits??[]).map(l=>[l.limit,l.code??"Portfolio",l.action]),p?"Portfolio drawdown brake · "+p.brake:"No freeze at this close."]
+ };
+ for(const name in tables)$(name).setAttribute("aria-pressed",String(name===tab));
+ const area=$("table");area.replaceChildren();area.scrollTop=0;
+ const [headers,values,note]=tables[tab];write("note",note);
+ if(!values.length){cell(area,"p",tab==="risk"?"No risk adjustments recorded.":"No records in this view for the selected close.");return}
+ const table=cell(area,"table",""),head=table.createTHead().insertRow(),body=table.createTBody();
+ headers.forEach(v=>cell(head,"th",v));values.forEach(values=>{const tr=body.insertRow();values.forEach(v=>cell(tr,"td",v))});
+}
+function show(i){
+ t=Math.max(0,Math.min(rows.length-1,i));$("timeline").value=t;
+ const r=rows[t],p=r.plan,m=total(r.cumulative),core=r.cumulative.core,delta=r.nav-r.control;
+ const other=pair?core-(r.control-data.capital):core;
+ write("asof",r.day);write("date",r.day);write("nav",money(r.nav));write("ret",pct(r.nav/data.capital-1)+" since inception");
+ write("earned",sign(m));write("costs",money(rows.slice(0,t+1).reduce((v,z)=>v+total(z.costs),0))+" attributed costs");
+ write("reference",pair?money(r.control):sign(core));write("refnote",pair?pct(r.control/data.capital-1)+" since inception":"Includes cash and hedge");
+ write("diff",pair?sign(delta):pct(total(r.exposure)/r.nav));write("diffnote",pair?((delta/data.capital)*10000).toFixed(2)+" bp of initial capital":"After today’s settlement");
+ $("bridge").replaceChildren();$("summary").replaceChildren();
+ line("bridge","Mandate holdings",sign(m),"mint");line("bridge",pair?"Change in core and cash":"Core and cash",sign(other),"blue");
+ line("bridge",pair?"Total difference":"Net profit",sign(m+other),"amber");
+ write("explanation",pair?(m>0&&delta<0?"The mandate was profitable. The change in the rest of the portfolio cost more than it earned.":"The comparison includes changes in other positions, financing and costs."):"The figures use actual paper fills. Unused mandate capital remains cash.");
+ if(p){
+  line("summary","Momentum after reallocation",pct(p.capacity-p.allocated));
+  if(p.defense)line("summary","Low-beta budget",pct(p.defense));
+  line("summary","Next mandate budget",pct(p.allocated),"blue");
+ }
+ line("summary","Settled mandate exposure",pct(total(r.exposure)/r.nav),"mint");
+ const change=p?.changes?.[0],follow=rows[t+1];
+ let why=change?"Owner decision "+change.day+" · Portfolio freeze "+r.day+" · "+(follow?"Settlement "+follow.day:"Awaiting next open")+". Use → to see fills.":"";
+ if(!why)why=p?"The fund froze "+Object.keys(p.orders).length+" net orders. "+r.fills.length+" opening fills settled today.":"No new orders were frozen at this close.";
+ const holds=Object.values(p?.sleeves??{}).filter(v=>v.status!=="Active").map(v=>v.status);
+ write("why",why+(holds.length?" · "+holds.join(", "):""));
+ write("evidence","Reconciliation gap "+money(Math.abs(r.gap),6)+" · Freeze "+(p?.seal??"none")+" · Owner record "+(p?.ownerHead||"none"));
+ for(const b of $("events").querySelectorAll("button"))b.setAttribute("aria-pressed",String(Number(b.dataset.at)===t));
+ $("prev").disabled=$("first").disabled=t===0;$("next").disabled=$("last").disabled=t===rows.length-1;
+ plot();ledger();
+}
+$("timeline").oninput=e=>show(Number(e.target.value));
+$("first").onclick=()=>show(0);$("prev").onclick=()=>show(t-1);$("next").onclick=()=>show(t+1);$("last").onclick=()=>show(rows.length-1);
+for(const id of ["sleeves","lots","fills","orders","risk"])$(id).onclick=()=>{tab=id;ledger()};
+$("export").onclick=()=>{
+ const link=document.createElement("a");
+ link.href=URL.createObjectURL(new Blob([JSON.stringify({...data,rows:rows.slice(0,t+1)},null,2)],{type:"application/json"}));
+ link.download="quantcity-primary-"+rows[t].day+".json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+};
+show(t);
+</script>
+</body></html>

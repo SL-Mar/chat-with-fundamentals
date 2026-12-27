@@ -287,13 +287,13 @@ fn prev_year(rows: &[Period], i: usize) -> Option<usize> {
 pub fn profile(symbol: &str, v: &Value) -> Check<Profile> {
     let g = &v["General"];
     if symbol.split('.').next() != g["Code"].as_str() {
-        return Err("Le code reçu ne correspond pas au titre demandé.");
+        return Err("The returned symbol does not match your request.");
     }
     let fin = &v["Financials"];
     let yearly = periods(fin, "yearly");
     let quarterly = periods(fin, "quarterly");
     if yearly.is_empty() && quarterly.is_empty() {
-        return Err("Aucun compte disponible pour ce titre.");
+        return Err("No financial statements available for this stock.");
     }
     let currencies: BTreeSet<_> = ["Income_Statement", "Cash_Flow", "Balance_Sheet"]
         .iter()
@@ -301,7 +301,7 @@ pub fn profile(symbol: &str, v: &Value) -> Check<Profile> {
         .filter(|x| !x.is_empty())
         .collect();
     if currencies.len() > 1 {
-        return Err("Les comptes utilisent plusieurs devises. Comparaison bloquée.");
+        return Err("The statements use different currencies. Comparison is unavailable.");
     }
     let mut snapshot = Figures::new();
     for (part, fields) in [("Highlights", HIGHLIGHTS), ("Valuation", VALUATION)] {
@@ -318,7 +318,7 @@ pub fn profile(symbol: &str, v: &Value) -> Check<Profile> {
         currency: currencies
             .into_iter()
             .next()
-            .unwrap_or_else(|| "N/D".into()),
+            .unwrap_or_else(|| "N/A".into()),
         updated: string(&g["UpdatedAt"]),
         snapshot,
         yearly,
@@ -326,7 +326,7 @@ pub fn profile(symbol: &str, v: &Value) -> Check<Profile> {
     })
 }
 pub fn bars(v: &Value) -> Check<Vec<Bar>> {
-    let raw = v.as_array().ok_or("Historique indisponible.")?;
+    let raw = v.as_array().ok_or("Price history unavailable.")?;
     let today = Utc::now().date_naive().to_string();
     let mut rows = Vec::new();
     for r in raw {
@@ -335,7 +335,7 @@ pub fn bars(v: &Value) -> Check<Vec<Bar>> {
             continue;
         }
         if !day(&d) {
-            return Err("Date de cotation invalide.");
+            return Err("Invalid trading date.");
         }
         if let (Some(c), Some(vol)) = (positive(&r["close"]), num(&r["volume"]))
             && vol >= 0.
@@ -353,7 +353,7 @@ pub fn bars(v: &Value) -> Check<Vec<Bar>> {
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     if rows.is_empty() || rows.windows(2).any(|s| s[0].0 == s[1].0) {
-        return Err("Historique vide ou dates dupliquées.");
+        return Err("Empty price history or duplicate dates.");
     }
     if rows.iter().any(|r| r.3.is_none()) {
         for r in &mut rows {

@@ -1,0 +1,15 @@
+[package]
+name = "cwf-desk"
+version = "3.0.0"
+edition = "2024"
+publish = false
+description = "CWF local research, trend tracking, paper evaluation and shipping"
+
+[dependencies]
+cwf-simulation = { path = "../simulation" }
+anyhow = "1"
+chrono = "0.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+rand = "0.8"

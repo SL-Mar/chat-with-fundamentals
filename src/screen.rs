@@ -92,7 +92,7 @@ pub struct ResultSet {
     pub outcomes: Vec<Outcome>,
     pub micros: u128,
 }
-fn median(mut v: Vec<f64>) -> f64 {
+pub(crate) fn median(mut v: Vec<f64>) -> f64 {
     v.sort_unstable_by(f64::total_cmp);
     (v[(v.len() - 1) / 2] + v[v.len() / 2]) * 0.5
 }
@@ -116,7 +116,7 @@ fn change(b: &[Bar], n: usize) -> f64 {
 }
 fn eligible(s: &Stock, prior: &[&str], r: &Rules) -> Check<f64> {
     if prior.len() < 126 {
-        return Err("126 séances avant le mois requis");
+        return Err("Requires 126 sessions before this month");
     }
     let start = prior[prior.len() - 126];
     let end = prior[prior.len() - 1];
@@ -126,41 +126,44 @@ fn eligible(s: &Stock, prior: &[&str], r: &Rules) -> Check<f64> {
         .filter(|b| b.0.as_str() >= start && b.0.as_str() <= end && b.2 > 0.)
         .collect();
     if rows.len() < 100 || rows.last().unwrap().0 != end {
-        return Err("Historique mensuel incomplet");
+        return Err("Incomplete monthly history");
     }
     if rows.last().unwrap().1 < r.price {
-        return Err("Prix sous le plancher mensuel");
+        return Err("Price below monthly floor");
     }
     let m = median(rows.iter().rev().take(63).map(|b| turnover(b)).collect());
     if m < r.liquidity {
-        return Err("Liquidité mensuelle insuffisante");
+        return Err("Insufficient monthly liquidity");
     }
     Ok(m)
 }
+pub(crate) const MIN_VOLUME: f64 = 50_000.;
+pub(crate) const MIN_CHANGE: f64 = 0.00005;
+pub(crate) const MAX_MOVE: f64 = 0.40;
 pub(crate) fn ranked(s: &Stock, d: &[&str], r: &Rules) -> Check<Pick> {
-    let rows = window(s, d, (r.days + 1).max(20)).ok_or("Séances manquantes ou volume nul")?;
+    let rows = window(s, d, (r.days + 1).max(20)).ok_or("Missing sessions or zero volume")?;
     let b = rows.last().unwrap();
     if b.1 < r.price {
-        return Err("Prix sous le plancher");
+        return Err("Price below minimum");
     }
     if rows
         .windows(2)
-        .any(|p| (p[1].mark() / p[0].mark() - 1.).abs() > 0.4)
+        .any(|p| (p[1].mark() / p[0].mark() - 1.).abs() > MAX_MOVE)
     {
-        return Err("Variation extrême à vérifier");
+        return Err("Check extreme move");
     }
     let w = &rows[rows.len() - 20..];
     let liquid = median(w.iter().map(turnover).collect());
-    if median(w.iter().map(|b| b.2).collect()) < 50_000. {
-        return Err("Volume médian inférieur à 50 000");
+    if median(w.iter().map(|b| b.2).collect()) < MIN_VOLUME {
+        return Err("Median volume below 50,000");
     }
     if liquid < r.liquidity || turnover(b) < r.liquidity * 0.2 {
-        return Err("Liquidité récente insuffisante");
+        return Err("Insufficient recent liquidity");
     }
     let mean = w.iter().map(|b| b.2).sum::<f64>() / 20.;
     let momentum = change(rows, r.days);
-    if momentum.abs() <= 0.00005 {
-        return Err("Momentum neutre");
+    if momentum.abs() <= MIN_CHANGE {
+        return Err("Neutral momentum");
     }
     Ok(Pick {
         symbol: s.symbol.clone(),
@@ -173,6 +176,15 @@ pub(crate) fn ranked(s: &Stock, d: &[&str], r: &Rules) -> Check<Pick> {
     })
 }
 pub(crate) fn basket(pool: &[Pick], r: &Rules, trend: Option<(f64, f64)>, long: bool) -> Basket {
+    traced_basket(pool, r, trend, long, |_, _, _| {})
+}
+pub(crate) fn traced_basket(
+    pool: &[Pick],
+    r: &Rules,
+    trend: Option<(f64, f64)>,
+    long: bool,
+    mut record: impl FnMut(&Pick, usize, &str),
+) -> Basket {
     let n = if long { r.longs } else { r.shorts };
     let per = r.capital * (r.weight / 100.).min(0.15 / n as f64);
     let mut rows: Vec<_> = pool
@@ -192,51 +204,55 @@ pub(crate) fn basket(pool: &[Pick], r: &Rules, trend: Option<(f64, f64)>, long: 
     });
     let mut picks = Vec::new();
     let mut sectors = BTreeMap::new();
-    for mut p in rows {
+    for (index, mut p) in rows.into_iter().enumerate() {
+        if picks.len() >= n {
+            record(&p, index + 1, "Below selection cutoff");
+            continue;
+        }
         if p.shares == 0 || p.price > per {
+            record(&p, index + 1, "Volume or exposure cap below one share");
             continue;
         }
         if !p.sector.is_empty() {
             let count = sectors.entry(p.sector.to_lowercase()).or_insert(0);
             if *count >= r.sector {
+                record(&p, index + 1, "Sector cap reached");
                 continue;
             }
             *count += 1;
         }
         p.shares = p.shares.min((per / p.price).floor() as u64);
+        record(&p, index + 1, "Selected");
         picks.push(p);
-        if picks.len() == n {
-            break;
-        }
     }
     let exposure = picks.iter().map(|p| p.shares as f64 * p.price).sum::<f64>();
     let mut flags = Vec::new();
     if picks.len() != n {
-        flags.push(format!("{} titres sur {n}", picks.len()))
+        flags.push(format!("{} of {n} stocks", picks.len()))
     }
     if picks.iter().any(|p| p.shares == 0) || exposure > 0.15 * r.capital + 1e-6 {
-        flags.push("Taille insuffisante ou plafond dépassé".to_owned())
+        flags.push("Size too small or allocation cap exceeded".to_owned())
     }
     if !long && picks.iter().any(|p| p.week >= 0.) {
-        flags.push("Rebond à cinq séances".into())
+        flags.push("Five-session rebound".into())
     }
     let sized = flags.is_empty();
     if picks.iter().any(|p| p.sector.is_empty()) {
-        flags.push("Secteurs incomplets".into())
+        flags.push("Missing sector data".into())
     }
     let dir = if long { 1. } else { -1. };
     match trend {
-        None => flags.push("Indice de référence absent".into()),
+        None => flags.push("Missing benchmark".into()),
         Some((d, w)) if d * dir <= 0. || w * dir <= 0. => {
-            flags.push("Tendance de marché contraire".into())
+            flags.push("Market trend opposes setup".into())
         }
         _ => (),
     }
     flags.push(
         if long {
-            "Actualités et événements à vérifier"
+            "Check news and events"
         } else {
-            "Actualités, emprunt de titres et marge à vérifier"
+            "Check news, borrow and margin"
         }
         .into(),
     );
@@ -259,14 +275,14 @@ fn pending(msg: &'static str) -> Outcome {
 fn evaluate(e: &Entry, stocks: &[Stock], d: &[&str]) -> Outcome {
     let i = d.partition_point(|day| *day < e.at.as_str());
     if i >= d.len() {
-        return pending("À venir");
+        return pending("Upcoming");
     }
     if d[i] != e.at
         || !(1..=60).contains(&e.horizon)
         || !(1..=5).contains(&e.picks.len())
         || !matches!(e.side.as_str(), "long" | "short")
     {
-        return pending("Historique à vérifier");
+        return pending("Check price history");
     }
     let k = e.horizon.min(d.len() - i - 1);
     let sign = if e.side == "long" { 1. } else { -1. };
@@ -274,17 +290,17 @@ fn evaluate(e: &Entry, stocks: &[Stock], d: &[&str]) -> Outcome {
     let mut ret = 0.;
     for p in &e.picks {
         let Some(s) = stocks.iter().find(|s| s.symbol == p.symbol) else {
-            return pending("Titre manquant");
+            return pending("Stock missing");
         };
         let Some(rows) = window(s, &d[i..=i + k], k + 1) else {
-            return pending("Cours manquant");
+            return pending("Missing prices");
         };
         if p.price != rows[0].1
             || rows
                 .windows(2)
-                .any(|pair| (pair[1].1 / pair[0].1 - 1.).abs() > 0.4)
+                .any(|pair| (pair[1].1 / pair[0].1 - 1.).abs() > MAX_MOVE)
         {
-            return pending("Révision ou opération sur titre");
+            return pending("Revision or corporate action");
         }
         let delta = sign * (rows[k].1 - p.price);
         pnl += delta * p.shares as f64;
@@ -293,9 +309,9 @@ fn evaluate(e: &Entry, stocks: &[Stock], d: &[&str]) -> Outcome {
     Outcome {
         date: Some(d[i + k].to_owned()),
         status: if k == e.horizon {
-            "Clôturé"
+            "Closed"
         } else {
-            "En cours"
+            "In progress"
         },
         pnl: Some(pnl),
         performance: Some(ret / e.picks.len() as f64),
@@ -316,11 +332,11 @@ pub fn screen(q: &Query) -> Check<ResultSet> {
         || !(1..=5).contains(&r.sector)
         || !(1..=50).contains(&r.limit)
     {
-        return Err("Paramètres de stratégie invalides.");
+        return Err("Invalid strategy parameters.");
     }
     if !symbol(&q.benchmark) || q.stocks.is_empty() || q.stocks.len() > 51 || q.journal.len() > 500
     {
-        return Err("Sélection ou historique invalide.");
+        return Err("Invalid selection or history.");
     }
     let mut seen = BTreeSet::new();
     let mut cal = BTreeSet::new();
@@ -332,7 +348,7 @@ pub fn screen(q: &Query) -> Check<ResultSet> {
             || s.bars.len() > 1200
             || s.sector.len() > 160
         {
-            return Err("Un seul marché et des symboles distincts sont requis.");
+            return Err("Use distinct symbols from one market.");
         }
         let mut last = "";
         for b in &s.bars {
@@ -343,7 +359,7 @@ pub fn screen(q: &Query) -> Check<ResultSet> {
                 || !(0.0..1e14).contains(&b.2)
                 || b.3.is_some() != s.bars[0].3.is_some()
             {
-                return Err("Cours ou calendrier invalide.");
+                return Err("Invalid prices or calendar.");
             }
             last = &b.0;
             cal.insert(last);
@@ -356,7 +372,7 @@ pub fn screen(q: &Query) -> Check<ResultSet> {
         dates.partition_point(|d| *d <= q.at.as_str())
     };
     if idx == 0 {
-        return Err("Chargez les cours du marché sélectionné.");
+        return Err("Load prices for this market.");
     }
     let d = &dates[..idx];
     let at = d[idx - 1];
@@ -381,7 +397,7 @@ pub fn screen(q: &Query) -> Check<ResultSet> {
     let mut members = vec![];
     for (i, (_, s)) in pool.into_iter().enumerate() {
         if i >= r.limit {
-            reasons.insert(s.symbol.clone(), "Hors limite de rang".into());
+            reasons.insert(s.symbol.clone(), "Outside rank limit".into());
             continue;
         }
         members.push(s.symbol.clone());

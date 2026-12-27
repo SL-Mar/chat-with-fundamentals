@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLMar Quant · Strategy mandates</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#091320;color:#ecf3ff;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1210px,95vw);margin:0 auto 60px}header,.row,.keys,.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}header{padding:21px 0;border-bottom:1px solid #2c4056;margin-bottom:24px}
+.logo{display:flex;align-items:center;gap:11px;font-size:19px;font-weight:700}.logo svg{width:32px;height:32px}
+small,.eyebrow{font-size:11px;letter-spacing:1.55px;font-weight:700;text-transform:uppercase;color:#7adcc9}
+#tag{color:#ffcb8c;background:#32281e;padding:7px 12px;border-radius:6px;font-size:13px;font-weight:600}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,3vw,38px);letter-spacing:-1.3px;font-weight:660}h2{font-size:17px;font-weight:630;letter-spacing:-.3px}
+#idea{margin:8px 0 16px;font-size:17px;color:#cad9e9;overflow-wrap:anywhere}#notice{color:#ffc887;overflow-wrap:anywhere}
+.cards,.work{display:grid;gap:14px;margin:14px 0}.cards{grid-template-columns:repeat(4,1fr)}.work{grid-template-columns:1.6fr 1fr}
+section,article,details{background:#101f30;border:1px solid #263a50;border-radius:14px;padding:20px;min-width:0}
+article{display:flex;flex-direction:column;gap:5px;padding:16px 19px}article strong{font-size:clamp(20px,2.4vw,30px);letter-spacing:-.8px}
+article span,.muted,footer{font-size:13px;color:#a6bad1}.mint{color:#78e3c9}.blue{color:#a1bbff}.amber{color:#fac18c}
+.keys{margin:15px 0;font-weight:600;font-size:14px;gap:17px}.keys b:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px}
+button,select{cursor:pointer;background:#192e44;padding:8px 13px;border:1px solid #3c5269;color:inherit;font:inherit;border-radius:7px;max-width:100%}
+button:disabled{opacity:.42;cursor:default}button:hover:not(:disabled),button[aria-pressed=true]{color:#87eed5;border-color:#65c6b3;background:#16383c}
+#status{padding:6px 12px;border-radius:7px;font-size:14px;background:#23374c;color:#c1d9f9;font-weight:700}
+#status[data-ready=true]{color:#87eed5;background:#164138}#status[data-hold=true]{color:#ffd29b;background:#463326}
+.controls{margin:10px 0;gap:6px}.controls button{font-size:13px;padding:7px 11px}input{width:100%;accent-color:#7ee3ca;cursor:pointer}
+#chart{display:block;width:100%;height:auto;margin:15px 0 8px}#chart text{fill:#9eb4cf;font-size:14px}
+#checks{margin-top:13px}.check{padding:11px 0;display:grid;align-items:center;grid-template-columns:16px 1fr auto;gap:10px;border-bottom:1px solid #26394d}
+.check span{font-size:14px}.check b{font-size:14px}.check em{font-size:12px;display:block;color:#9eb2cc;font-style:normal}.decision{margin-top:14px;color:#bdcfe0;font-size:14px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}.tabs button{font-size:14px}.scroll{overflow:auto;max-height:350px}
+table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;font-size:14px;padding:11px;border-bottom:1px solid #23384d}
+td:first-child,th:first-child{text-align:left}th{background:#14263a;color:#adc4df;position:sticky;top:0;font-size:12px}
+details{margin-top:14px;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:600}details p{margin:12px 0;color:#c7d7e8}
+footer{padding:20px 2px}#evidence{font:12px/1.6 monospace;color:#a8bed9}#download{font-size:13px}
+@media(max-width:910px){.work{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:550px){main{width:93vw}article,section,details{padding:13px}.cards{gap:8px}article span{font-size:12px}.keys{gap:8px;font-size:12px}.controls{gap:5px}.controls button,.tabs button{padding:6px 8px;font-size:12px}#chart text{font-size:20px}#tag{font-size:12px}header{margin-bottom:17px}}
+#mandate{background:linear-gradient(112deg,#11273a,#101f30);padding:16px 20px}
+#milestones{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}
+#milestones button{display:flex;flex:1;align-items:center;text-align:left;gap:13px;font-size:14px;min-width:215px}
+#milestones button span{font-size:12px;color:#acbdd2}
+#milestones button b{margin-left:auto;white-space:nowrap}
+#milestones button[aria-pressed=true]{border-color:#72d7c6;box-shadow:inset 3px 0 #72d7c6}
+.brief{display:grid;grid-template-columns:1.28fr 1fr;align-items:center;gap:32px}
+#action{font-size:20px;letter-spacing:-.4px}#verdict{font-size:12px;color:#83dfcf}
+#reason{margin:7px 0;color:#ddeafa;font-size:14px}#owner,#reason{overflow-wrap:anywhere}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.metrics div{border-left:1px solid #3c5269;padding-left:14px}
+.metrics span{font-size:12px;color:#adbed4;display:block}
+.metrics strong{font-size:19px;white-space:nowrap;letter-spacing:-.4px}
+#archive:not(:empty){margin-top:12px;color:#f5c990}
+#rationale,#command{background:#0b1524;color:#d4e5f7;border:1px solid #354c65;border-radius:6px;padding:12px;font-size:14px;display:block;margin:8px 0;overflow-wrap:anywhere}
+#rationale{cursor:text}#command:empty{display:none}#command{user-select:all;white-space:pre-wrap}
+@media(max-width:980px){.brief{grid-template-columns:1fr;gap:19px}.metrics div{padding-left:9px}}
+@media(max-width:590px){#mandate{padding:13px}.metrics{gap:4px}.metrics strong{font-size:15px}.metrics span{font-size:10px}#milestones button{padding:7px 9px}#action{font-size:18px}}
+</style></head>
+<body><main>
+<header><div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#163a3c" rx="8"/><path d="M7 23V13M15 23V7M23 23V10" stroke="#7ee5ce" stroke-width="4"/></svg>SLMar Quant <span class="muted">/ &nbsp; Owner’s desk</span></div><div id="tag"></div></header>
+<div class="row"><div><small>Strategy research &nbsp; / &nbsp; Stage 06</small><h1>Strategy mandates</h1></div><select id="chooser" aria-label="Select strategy"></select></div>
+<p id="idea"></p><p id="notice"></p>
+<section id="mandate">
+ <div class="row"><small>Mandate history · Select a decision</small><span id="budget" class="muted"></span></div>
+ <div id="milestones"></div>
+ <div class="brief">
+  <div>
+   <div class="row"><h2 id="action"></h2><b id="verdict"></b></div>
+   <p id="reason"></p>
+   <p id="owner" class="muted"></p>
+  </div>
+  <div class="metrics">
+   <div><span>Paper weight</span><strong id="active"></strong></div>
+   <div><span>20-session spread</span><strong id="spread20"></strong></div>
+   <div><span>Contribution</span><strong id="impact"></strong></div>
+  </div>
+ </div>
+ <div id="response" hidden>
+  <div class="controls"><button id="support">Draft approval</button><button id="decline">Draft decline</button></div>
+  <div id="draft" hidden>
+   <label>Reason for your decision <input type="text" maxlength="500" id="rationale" placeholder="Explain your decision"></label>
+   <p id="preview"></p><code id="command"></code>
+   <p class="muted">Use your own state directory and fund file. Review the command, then run it locally before the next open to record your decision. This page cannot submit a vote.</p>
+  </div>
+ </div>
+ <p class="muted" id="archive"></p>
+</section>
+<div class="cards">
+<article><span>Strategy net return</span><strong class="mint" id="net"></strong><span id="paid"></span></article>
+<article><span id="indexName"></span><strong id="index" class="amber"></strong><span id="spread"></span></article>
+<article><span>Reference fund</span><strong class="blue" id="ref"></strong><span>Primary paper book</span></article>
+<article><span>Forward observations</span><strong id="progress"></strong><span id="rounds"></span></article>
+</div>
+<div class="work">
+<section>
+<div class="row"><h2>Performance since enrolment</h2><b id="asof"></b></div>
+<div class="keys"><b class="mint">Candidate</b><b class="amber" id="proxy"></b><b class="blue">Fund</b></div>
+<svg id="chart" viewBox="0 0 650 240" role="img" aria-label="Cumulative net returns for the candidate, benchmark and fund"></svg>
+<div class="row muted"><span id="start"></span><span id="end"></span></div>
+<input id="timeline" type="range" min="0" aria-label="Select a recorded close">
+<div class="controls"><button id="first">Enrolment</button><button id="prev" aria-label="Previous close">←</button><button id="next" aria-label="Next close">→</button><button id="gate">60th return</button><button id="last">Latest</button></div>
+<p class="muted">Move through the recorded closes. The chart, checks and account reflect the selected date. The buttons above show the full decision history.</p>
+</section>
+<section>
+<div class="row"><h2>Incubation checks</h2><div id="status"></div></div>
+<div id="checks"></div><p class="decision" id="decision"></p>
+</section></div>
+<section>
+<div class="row"><h2>Incubation account <span id="currency" class="muted"></span></h2><button id="download">Export record ↓</button></div>
+<p class="muted" id="cash"></p>
+<div class="tabs"><button id="positions">Positions</button><button id="orders">Next open</button><button id="trades">Fills</button></div>
+<div class="scroll" id="ledger"></div>
+</section>
+<details><summary>How the committee sets the paper weight</summary>
+<p>The trial model reserves 10% of a hypothetical portfolio across all candidates. Each can receive 5%. An accepted strategy starts at zero. After 60 returns, promotion requires all seven checks and at least benchmark performance over 20 sessions.</p>
+<p>The committee recommends a cut to 2.5% when a full-weight candidate loses eligibility. After 20 returns since promotion, trailing the proxy by at least one percentage point over the latest 20 sessions also triggers a cut. After 40 returns since promotion, two consecutive, separate 20-session shortfalls of that size trigger a retirement recommendation. A full candidate risk stop also triggers retirement. An active brake moves the trial weight to cash immediately.</p>
+<p>In the trial model, approved changes apply to the following return. Contribution adds each day’s net candidate return multiplied by its previous paper weight, in basis points. The incubation account keeps testing the whole strategy at its original scale until retirement. Only a book started with primary mandates enabled can trade approved strategies. Its next close considers the mandate for the following open. Previously frozen orders remain in force. See primary.html for settled results.</p>
+<p>A reduced mandate can return to 5% after 20 sessions if eligibility and the recent spread recover. Archive decisions preserve the last marks and cancel future paper plans. They assume no liquidation fills.</p></details>
+<details><summary>Locked strategy and evidence</summary><p id="rules"></p>
+<p>The account starts in cash after admission. Each close determines orders for the next opening price. The book carries holdings, dividends, splits and costs forward. Stop and target checks use closing prices. The daily cycle runs only when the primary fund processes a session.</p>
+<p>All seven provisional checks must pass together. The drawdown comparison uses a hypothetical 90% fund and 10% candidate mix. Eligibility can change at the next close. This account cannot allocate fund capital.</p>
+<p id="evidence"></p></details>
+<footer>Private research · Snapshot of recorded sessions · No broker orders · Refresh the file after the next primary paper cycle.</footer>
+</main>
+<script type="application/json" id="data">__WATCH__</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("data").textContent);
+const $=id=>document.getElementById(id), write=(id,v)=>$(id).textContent=v;
+const pct=v=>(v>0?"+":"")+(v*100).toFixed(2)+"%",money=v=>v.toLocaleString("en",{minimumFractionDigits:2,maximumFractionDigits:2});
+let item,t=0,tab="positions";
+write("tag",data.exercise?"Synthetic exercise · Invented prices, dates and owner decisions":data.items.some(v=>v.rows.at(-1).primary)?"Primary mandates enabled · Paper orders only":"Paper only · Recorded primary closes");
+data.items.forEach((v,i)=>$("chooser").add(new Option("Candidate "+(i+1)+" · "+v.key.slice(0,8),i)));
+function choose(i){item=data.items[i];milestones();$("timeline").max=item.rows.length-1;show(item.rows.length-1)}
+const weight=b=>(b/100).toFixed(b%100?1:0)+"%";
+const pp=x=>x==null?"Pending":(x>0?"+":"")+x.toFixed(2)+" pp";
+function milestones(){
+ const area=$("milestones");
+ area.replaceChildren();
+ const add=(i,name,label)=>{
+  const b=cell(area,"button","");
+  cell(b,"span",item.rows[i].day);cell(b,"strong",name);cell(b,"b",label);
+  b.dataset.day=i;
+  b.onclick=()=>show(i);
+ };
+ add(0,"Enrol","0%");
+ item.steps.forEach((s,i)=>{
+  if(s.vote || (i===item.steps.length-1 && s.ticket)){
+   add(i,s.action,s.vote?.choice==="decline"?"Declined":weight(s.before)+" → "+weight(s.target));
+  }
+ });
+}
+function mandate(){
+ const s=item.steps[t],day=item.rows[t].day,latest=t===item.rows.length-1;
+ const paused=latest&&data.paused;
+ const voted=s.vote,yes=voted?.choice==="approve";
+ const blocked=s.target-s.before>data.free;
+ const pending=latest&&s.ticket&&!voted&&!paused;
+ const used=data.items.reduce((sum,candidate)=>{
+  const i=candidate.rows.findLastIndex(r=>r.day<=day);
+  return sum+(i<0?0:candidate.steps[i].approved);
+ },0);
+ write("budget",weight(used)+" of 10% committed across candidates · "+day);
+ for(const b of $("milestones").children)b.setAttribute("aria-pressed",String(Number(b.dataset.day)===t));
+ const change=s.ticket?" · "+weight(s.before)+" → "+weight(s.target):"";
+ write("action",s.action+change);
+ write("verdict",voted?(data.exercise?"Simulated owner · ":"Owner · ")+(yes?"Approved":"Declined"):
+   paused?"Review paused":pending?"Owner decision pending":s.ticket?"Expired":"Committee review");
+ write("reason",s.reason);
+ write("owner",voted?"Owner · "+voted.note:pending?(blocked?"The shared budget is full. An increase is blocked.":"The current mandate stands until the owner decides."):"No owner change recorded for this close.");
+ write("active",weight(s.active));write("spread20",pp(s.recent));
+ write("impact",(s.contribution>0?"+":"")+s.contribution.toFixed(2)+" bp");
+ $("spread20").className=s.recent<0?"amber":"mint";
+ write("archive",s.retired?"Incubation archived at this close. Positions below are historical marks. Check the primary ledger separately for pending exits.":s.approved>s.active?"Risk override · The trial weight is in cash.":"");
+ $("response").hidden=!pending||data.exercise;
+ $("support").disabled=blocked;
+ $("draft").hidden=true;
+ $("rationale").value="";
+ write("command","");
+}
+let choice;
+function draft(v){
+ choice=v;$("draft").hidden=false;
+ $("support").setAttribute("aria-pressed",String(v==="approve"));
+ $("decline").setAttribute("aria-pressed",String(v==="decline"));
+ const s=item.steps[t];
+ write("preview",item.rows[t].primary?"Primary paper book · This decision can change future orders.":v==="approve"?"Approval sets the paper mandate to "+weight(s.target)+(s.action==="Retire"?" and archives the strategy.":"."):"Declining keeps the previous mandate of "+weight(s.before)+".");
+ $("rationale").oninput();$("rationale").focus();
+}
+$("support").onclick=()=>draft("approve");
+$("decline").onclick=()=>draft("decline");
+$("rationale").oninput=()=>{
+ const note=$("rationale").value.trim();
+ const ticket=item.steps[t].ticket;
+ write("command",note?"quantcity --state path/to/state mandate path/to/fund.toml "+choice+" "+ticket+(item.rows[t].primary?" --primary":"")+" --note '"+note.replaceAll("'","'\\''")+"'":"");
+};
+function plot(rows){
+ const curves=[rows.map(r=>r.book.state.nav/item.info.capital-1),rows.map(r=>r.proxy-1),rows.map(r=>r.reference/rows[0].reference-1)];
+ const all=curves.flat(),low=Math.min(-.001,...all),high=Math.max(.001,...all),y=v=>15+(high-v)*208/(high-low);
+ let svg="";
+ for(let k=0;k<=4;k++){
+  const v=low+(high-low)*k/4;
+  svg+='<path d="M83 '+y(v)+' H634" stroke="#293e56"/><text x="0" y="'+(y(v)+5)+'">'+(v*100).toFixed(1)+'%</text>';
+ }
+ svg+='<path d="M83 '+y(0)+' H634" stroke="#7186a1" stroke-dasharray="4 5"/>';
+ curves.forEach((a,i)=>{
+  const stroke=["#78e3c9","#fac18c","#a1bbff"][i],points=a.map((v,k)=>(83+551*k/Math.max(1,t))+","+y(v));
+  svg+='<polyline stroke="'+stroke+'" points="'+points.join(" ")+'" fill="none" stroke-width="3" stroke-linejoin="round"/><circle cx="'+(t?634:83)+'" cy="'+y(a[t])+'" r="4" fill="'+stroke+'"/>';
+ });
+ $("chart").innerHTML=svg;
+}
+function cell(parent,type,value){
+ const n=document.createElement(type);n.textContent=value;parent.append(n);return n;
+}
+function ledger(){
+ const {book}=item.rows[t],p=item.steps[t].retired?{buys:[],sells:[]}:book.pending,h=book.state.holdings;
+ const fills=item.rows.slice(0,t+1).flatMap(r=>r.book.fills).reverse();
+ const tables={
+ positions:[["Stock","Shares","Entry","Mark","Market value","Price return"],h.map(x=>[x.code,x.shares,money(x.entry),money(x.mark),money(x.shares*x.mark),pct(x.mark/x.entry-1)])],
+ orders:[["Stock","Side","Shares","Signal close","Reason"],[...p.sells.map(([code,why])=>[code,"Sell",h.find(x=>x.code===code).shares,p.signal,why]),...p.buys.map(x=>[x.code,"Buy",x.qty,p.signal,item.info.rules.signal])]],
+ trades:[["Stock","Side","Signal","Open","Shares","Price","Fees and tax","Reason"],fills.map(f=>[f.code,f.side,f.signal,f.open,f.shares,f.price,money(f.fee),f.reason])]
+ };
+ ["positions","orders","trades"].forEach((name,i)=>{
+  $(name).setAttribute("aria-pressed",String(name===tab));write(name,["Positions","Next open","Fills"][i]+" · "+tables[name][1].length);
+ });
+ const [headers,rows]=tables[tab],area=$("ledger");area.replaceChildren();area.scrollTop=0;
+ if(!rows.length){cell(area,"p","No records for this view at the selected close.");return}
+ const table=cell(area,"table",""),head=table.createTHead().insertRow(),body=table.createTBody();
+ headers.forEach(v=>cell(head,"th",v));rows.forEach(values=>{const tr=body.insertRow();values.forEach(v=>cell(tr,"td",v))});
+}
+function show(k){
+ const {rows,info,assessments}=item;
+ t=Math.max(0,Math.min(rows.length-1,k));mandate();$("timeline").value=t;
+ const r=rows[t],s=r.book.state,a=assessments[t],ret=s.nav/info.capital-1,b=info.rules;
+ const issue=t===rows.length-1?item.issue:"";
+ write("notice",issue?"Paused after this close. "+issue:"");write("idea",info.idea);write("asof",r.day);
+ write("net",pct(ret));write("indexName",info.benchmark+" proxy");write("index",pct(r.proxy-1));write("proxy",info.benchmark);
+ write("paid",money(s.friction)+" "+info.currency+" costs");write("spread",((ret-r.proxy+1)*100).toFixed(2)+" pp candidate excess");
+ write("ref",pct(r.reference/rows[0].reference-1));write("progress",t<60?t+" / 60":String(t));write("rounds",a.checks[1][1]+" completed trades");
+ write("start",rows[0].day);write("end",r.day);plot(rows.slice(0,t+1));
+ $("prev").disabled=$("first").disabled=t===0;$("next").disabled=$("last").disabled=t===rows.length-1;$("gate").disabled=rows.length<=60;
+ const ready=!issue&&a.status==="Eligible for review";
+ write("status",issue?"Paused":a.status);$("status").dataset.ready=ready;$("status").dataset.hold=!!issue||a.status.startsWith("Risk");
+ $("checks").replaceChildren();
+ for(const [name,value,threshold,ok] of a.checks){
+  const row=cell($("checks"),"div","");row.className="check";
+  const mark=cell(row,"b",ok?"✓":"○");mark.className=ok?"mint":"amber";mark.setAttribute("aria-label",ok?"Passed":"Unmet");
+  const label=cell(row,"span",name);cell(label,"em",threshold);cell(row,"b",value);
+ }
+ write("decision",ready?"All seven incubation checks passed. The mandate also considers recent performance and risk controls.":issue?"Resolve the missing evidence before review.":t<60?"Collect "+(60-t)+" more returns before review.":"Promotion requires all seven checks to pass together.");
+ write("currency","· "+info.currency);write("cash","Value "+money(s.nav)+"   ·   Cash "+money(s.cash)+"   ·   Invested "+money(s.nav-s.cash));
+ write("rules",({high:"High breakout",low:"Closing low",trend:"Above moving average"})[b.signal]+" · "+b.days+" sessions · "+b.hold+" sessions held · "+b.size+"% per stock · Volume "+(b.volume?b.volume+"×":"off")+" · Falling volatility "+(b.falling?"on":"off")+" · Stop "+(b.stop?b.stop+"%":"off")+" · Profit target "+(b.target?b.target+"%":"off"));
+ write("evidence","Policy "+data.policy+" · Owner decision "+(item.steps[t].vote?.seal||"none")+" · Committee "+info.snapshot+" · Data through "+info.through+" · "+info.version+" · Recorded "+r.at+" · Primary seal "+r.fund+" · Candidate seal "+r.seal);
+ ledger();
+}
+$("chooser").onchange=e=>choose(Number(e.target.value));$("timeline").oninput=e=>show(Number(e.target.value));
+$("first").onclick=()=>show(0);$("prev").onclick=()=>show(t-1);$("next").onclick=()=>show(t+1);$("gate").onclick=()=>show(60);$("last").onclick=()=>show(item.rows.length-1);
+for(const id of ["positions","orders","trades"])$(id).onclick=()=>{tab=id;ledger()};
+$("download").onclick=()=>{
+ const link=document.createElement("a");
+ link.href=URL.createObjectURL(new Blob([JSON.stringify({exercise:data.exercise,info:item.info,rows:item.rows.slice(0,t+1),mandates:item.steps.slice(0,t+1),policy:data.policy,assessment:item.assessments[t],issue:t===item.rows.length-1?item.issue:""},null,2)],{type:"application/json"}));
+ link.download="quantcity-incubation-"+item.rows[t].day+".json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+};
+choose(0);
+</script>
+</body></html>

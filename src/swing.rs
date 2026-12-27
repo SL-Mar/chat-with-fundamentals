@@ -24,17 +24,19 @@ pub fn size(p: &Plan) -> Check<Sizing> {
         .iter()
         .any(|x| !(0.0001..=1e10).contains(x))
     {
-        return Err("Entrez cinq montants strictement positifs.");
+        return Err("Enter five positive amounts.");
     }
     let sign = match p.side.as_str() {
         "long" => 1.,
         "short" => -1.,
-        _ => return Err("Sens invalide."),
+        _ => return Err("Invalid direction."),
     };
     let distance = (p.entry - p.stop) * sign;
     let reward = (p.target - p.entry) * sign;
     if distance < 0.000001 || reward < 0.000001 {
-        return Err("L’invalidation et l’objectif doivent encadrer l’entrée dans le sens choisi.");
+        return Err(
+            "For a long, place the stop below entry and the target above it. Reverse these for a short.",
+        );
     }
     let mut shares = (p.budget / distance).min(p.ceiling / p.entry).floor() as u64;
     let fits =
@@ -46,7 +48,7 @@ pub fn size(p: &Plan) -> Check<Sizing> {
         shares = shares.saturating_sub(1)
     }
     if shares == 0 {
-        return Err("Le budget de risque ou le plafond ne permet pas une action entière.");
+        return Err("The risk or exposure limit allows less than one share.");
     }
     Ok(Sizing {
         shares,
@@ -84,7 +86,7 @@ fn range(b: &Bar) -> Option<(f64, f64)> {
     }
 }
 pub fn tape(b: &[Bar]) -> Check<Tape> {
-    let last = b.last().ok_or("Pas de cours.")?;
+    let last = b.last().ok_or("No price data.")?;
     let n = b.len();
     let delta = |k: usize| {
         if n > k {
@@ -100,22 +102,16 @@ pub fn tape(b: &[Bar]) -> Check<Tape> {
             None
         }
     };
-    let mut tr = 0.;
-    let mut count = 0;
-    for pair in b.windows(2) {
-        if let Some((high, low)) = range(&pair[1]) {
-            let value = high.max(pair[0].1) - low.min(pair[0].1);
-            count += 1;
-            tr = if count <= 14 {
-                tr + value / 14.
-            } else {
-                (13. * tr + value) / 14.
-            };
-        } else {
-            tr = 0.;
-            count = 0
-        }
-    }
+    // Match the trend worksheet: simple mean of the last 14 true ranges.
+    let tr = (n >= 15)
+        .then(|| {
+            b[n - 15..].windows(2).try_fold(0., |sum, pair| {
+                let (h, l) = range(&pair[1])?;
+                Some(sum + h.max(pair[0].1) - l.min(pair[0].1))
+            })
+        })
+        .flatten()
+        .map(|total: f64| total / 14.);
     let prior = if n > 20 { &b[n - 21..n - 1] } else { &[] };
     let high_low: Option<Vec<_>> = prior.iter().map(range).collect();
     let volume = prior.iter().map(|b| b.2).sum::<f64>() / 20.;
@@ -131,7 +127,7 @@ pub fn tape(b: &[Bar]) -> Check<Tape> {
         sma20: avg(20),
         sma50: avg(50),
         sma200: avg(200),
-        atr14: (count >= 14).then_some(tr),
+        atr14: tr,
         prior_high20: high_low
             .as_ref()
             .and_then(|v| v.iter().map(|p| p.0).reduce(f64::max)),

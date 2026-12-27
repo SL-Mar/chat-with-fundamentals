@@ -1,0 +1,177 @@
+<section id="ot-candle" aria-label="Chat with Fundamentals saved candlestick chart">
+<style>
+#ot-candle{--ot-bg:#0e151d;--ot-line:#293643;--ot-white:#f0f5f8;--ot-dim:#a0b0c1;--ot-up:#4cd8b2;--ot-down:#ff8079;--ot-gold:#eebc63;--ot-sky:#79adff;background:var(--ot-bg);color:var(--ot-white);padding:17px 19px 15px;border-radius:14px;color-scheme:dark;font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;container-type:inline-size}
+#ot-candle *{box-sizing:border-box}
+#ot-candle.embedded header{display:none}
+#ot-candle header,#ot-candle .ot-row,#ot-candle .ot-details,#ot-candle .ot-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#ot-candle header{padding-right:60px;margin-bottom:12px}
+#ot-candle .ot-dim,#ot-candle small{font-size:12px;color:var(--ot-dim)}
+#ot-candle header b{font-size:14px;letter-spacing:-.3px}
+#ot-candle header span{font-size:11px;letter-spacing:.8px;color:var(--ot-gold);text-transform:uppercase}
+#ot-candle .ot-line{justify-content:space-between}
+#ot-candle .ot-price{font-size:27px;font-weight:600;letter-spacing:-.8px}
+#ot-candle .ot-name{font-size:17px;font-weight:600;margin-right:5px}
+#ot-candle .ot-toggle{display:flex;gap:2px;align-items:center;background:#182430;border-radius:8px;padding:3px}
+#ot-candle button{background:transparent;color:var(--ot-dim);border:0;font:500 13px system-ui;min-width:40px;min-height:32px;padding:5px 10px;border-radius:6px;cursor:pointer}
+#ot-candle button[aria-pressed=true]{color:var(--ot-white);background:#314354}
+#ot-candle button:hover{color:var(--ot-white)}
+#ot-candle button:disabled{opacity:.42}
+#ot-candle .ot-details{font:12px/1.5 ui-monospace,monospace;gap:5px 13px;min-height:27px;padding-top:6px}
+#ot-candle .ot-details span{white-space:nowrap}
+#ot-candle .ot-details em{color:var(--ot-dim);font-style:normal}
+#ot-candle .ot-chart{display:block;width:100%;height:315px;touch-action:pan-y;cursor:crosshair}
+#ot-candle .ot-legend label{display:flex;align-items:center;gap:5px;font-size:12px;min-height:32px;cursor:pointer}
+#ot-candle input{margin:0;width:14px;height:14px;accent-color:currentColor}
+#ot-candle .ot-ledger{margin-top:11px;border-top:1px solid var(--ot-line);padding-top:12px}
+#ot-candle summary{cursor:pointer;min-height:30px;font-weight:550;font-size:13px}
+#ot-candle .ot-meter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+#ot-candle .ot-meter b{display:block;font-weight:550;font-size:16px;overflow-wrap:anywhere}
+#ot-candle table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px}
+#ot-candle td,#ot-candle th{text-align:right;font-weight:400;padding:7px 3px;border-top:1px solid var(--ot-line);overflow-wrap:anywhere}
+#ot-candle td:first-child,#ot-candle th:first-child{text-align:left;width:39%}
+#ot-candle th{color:var(--ot-dim)}
+#ot-candle .ot-alert{color:var(--ot-gold)}
+@container (max-width:510px){#ot-candle .ot-chart{height:268px}#ot-candle .ot-details{gap:4px 10px}#ot-candle .ot-details span:first-child{width:100%}#ot-candle .ot-price{font-size:23px}#ot-candle .ot-meter b{font-size:14px}#ot-candle .ot-legend{gap:10px}}
+@media(max-width:500px){#ot-candle{padding:14px 12px}}
+@media(pointer:coarse){#ot-candle button,#ot-candle .ot-legend label,#ot-candle summary{min-height:44px}#ot-candle button{min-width:44px}}
+</style>
+<header><svg aria-hidden="true" width="21" height="21" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="none" stroke="var(--ot-up)" stroke-width="3"/><path d="M10 22v-8m6 5V9m6 9v-6" stroke="var(--ot-up)" stroke-width="3"/></svg><b>Chat with Fundamentals</b><span id="ot-mode"></span></header>
+<div class="ot-line">
+ <div><div class="ot-row"><span class="ot-name" id="ot-symbol"></span><small id="ot-meta"></small></div>
+ <div class="ot-row"><span class="ot-price" id="ot-price"></span><span id="ot-change"></span></div></div>
+ <div class="ot-toggle" aria-label="Daily trading sessions"><button data-n="21">1M</button><button data-n="63">3M</button><button data-n="126">6M</button></div>
+</div>
+<div class="ot-details" id="ot-readout"></div>
+<svg class="ot-chart" id="ot-plot" role="img" aria-label="Daily candles with trading volume"></svg>
+<div class="ot-line">
+ <div class="ot-row ot-legend">
+ <label style="color:var(--ot-gold)"><input id="ot-20" type="checkbox" checked>MA 20</label>
+ <label style="color:var(--ot-sky)"><input id="ot-50" type="checkbox" checked>MA 50</label>
+ <small id="ot-count"></small>
+ </div>
+ <div class="ot-row"><button id="ot-prev" aria-label="Previous candle">◀</button><button id="ot-last">Latest</button><button id="ot-next" aria-label="Next candle">▶</button></div>
+</div>
+<div id="ot-announcement" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
+<div class="ot-ledger">
+ <details id="ot-receipts"><summary id="ot-summary">OpenRouter at chart creation</summary>
+ <table><thead><tr><th>Recent calls</th><th>In / out</th><th>USD</th></tr></thead><tbody id="ot-rows"></tbody></table>
+ </details>
+ <div class="ot-meter"><div><small>Session</small><b id="ot-run"></b></div><div><small>Day · UTC</small><b id="ot-day"></b></div><div><small>Month · UTC</small><b id="ot-month"></b></div></div>
+ <div id="ot-pending" class="ot-alert"></div>
+ <div class="ot-dim" id="ot-stamp" style="margin-top:9px"></div>
+</div>
+<script id="ot-snapshot" type="application/json">__SNAPSHOT__</script>
+<script>
+(()=>{
+const root=document.getElementById('ot-candle'), get=k=>root.querySelector('#ot-'+k);
+const snap=JSON.parse(get('snapshot').textContent), bars=snap.bars, last=bars.at(-1), c=snap.cost;
+const text=(k,v)=>get(k).textContent=v, up='var(--ot-up)',down='var(--ot-down)',muted='var(--ot-dim)';
+const price=x=>x.toFixed(last.close<1?4:2), volume=x=>x>=1e6?(x/1e6).toFixed(2)+'M':x>=1000?(x/1000).toFixed(1)+'K':String(x);
+const fmt=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+const diff=last.close-bars.at(-2).close;
+text('mode',snap.demo?'Simulation':'Saved snapshot');
+text('meta',snap.currency+' · Daily · '+fmt(snap.asof)+' '+snap.asof.slice(0,4));
+text('symbol',snap.symbol);text('price',price(last.close));text('change',(diff>=0?'+':'')+(100*diff/bars.at(-2).close).toFixed(2)+'% vs prior close');
+get('change').style.color=diff>=0?up:down;
+for(const k of ['run','day','month'])text(k,'$'+c[k]);
+text('stamp',snap.source+' OHLCV · '+snap.time.slice(0,16).replace('T',' ')+' UTC · Local chart $0');
+text('summary',(snap.demo?'Simulated costs':'OpenRouter charges')+' at chart creation');
+if(c.pending)text('pending',c.pending+' unresolved · totals exclude pending amounts');
+for(const row of c.receipts){
+ const tr=document.createElement('tr');
+ for(const field of ['#'+row.id+' '+row.model, (row.input??'?')+' / '+(row.output??'?'),row.usd??'Pending']){
+ const td=document.createElement('td');td.textContent=field;tr.appendChild(td)}
+ get('rows').appendChild(tr)
+}
+if(!c.receipts.length)get('receipts').querySelector('table').hidden=true;
+const avgs=[20,50].map(n=>bars.map((_,i)=>i<n-1?null:bars.slice(i-n+1,i+1).reduce((a,b)=>a+b.close,0)/n));
+let n=snap.period, index=bars.length-1, plot=get('plot'),guide,cross;
+const ranges=Array.from(root.querySelectorAll('button[data-n]'));
+function add(tag,attrs,txt){
+ const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));if(txt!==undefined)el.textContent=txt;
+ plot.appendChild(el);return el
+}
+const line=(x1,y1,x2,y2,stroke,w=1,dash='')=>add('line',{x1,y1,x2,y2,stroke,'stroke-width':w,'stroke-dasharray':dash});
+const label=(x,y,t,fill=muted,anchor='start')=>add('text',{x,y,fill,'font-size':11,'text-anchor':anchor},t);
+function select(i){
+ index=Math.max(bars.length-n,Math.min(bars.length-1,i));
+ const b=bars[index],parts=[['',fmt(b.date)],['O',price(b.open)],['H',price(b.high)],['L',price(b.low)],['C',price(b.close)],['Vol',volume(b.volume)]];
+ get('readout').replaceChildren();
+ for(const [k,v] of parts){
+  const cell=document.createElement('span'),term=document.createElement('em');term.textContent=k?k+' ':'';cell.append(term,v);get('readout').append(cell)
+ }
+ if(cross){const x=guide.x(index-bars.length+n);cross.setAttribute('x1',x);cross.setAttribute('x2',x);cross.style.opacity=index===bars.length-1?'0':'1'}
+ get('prev').disabled=index===bars.length-n;
+ get('next').disabled=index===bars.length-1
+}
+function draw(){
+ const w=plot.clientWidth,h=plot.clientHeight;
+ if(!w||!h)return;
+ plot.replaceChildren();
+ const view=bars.slice(-n), margin=last.close>9999||last.close<1?74:55,right=w-margin,step=(right-4)/n;
+ const x=i=>4+step*(.5+i), base=h-27,bottom=h-97,top=16;
+ const points=avgs.map((a,j)=>get(j?'50':'20').checked?a.slice(-n):[]);
+ const valid=points.flat().filter(t=>t!==null);
+ let lo=Math.min(...view.map(b=>b.low),...valid),hi=Math.max(...view.map(b=>b.high),...valid);
+ const span=hi-lo||Math.max(1,hi*.01);
+ lo-=span*.065;hi+=span*.065;
+ const y=p=>top+(bottom-top)*(hi-p)/(hi-lo),vmax=Math.max(1,...view.map(b=>b.volume));
+ const ylast=y(last.close);
+ for(let i=0;i<5;i++){
+  const p=lo+(hi-lo)*i/4;
+  line(2,y(p),right,y(p),'var(--ot-line)');if(Math.abs(ylast-y(p))>16)label(w-1,y(p)+4,price(p),muted,'end')
+ }
+ const divs=w<420?3:6;
+ for(let j=0;j<divs;j++){
+  const i=Math.round((n-1)*j/(divs-1));
+  line(x(i),top,x(i),base,'var(--ot-line)',.6,'2 5');
+  label(j===0?2:j===divs-1?right:x(i),h-7,fmt(view[i].date),muted,j===0?'start':j===divs-1?'end':'middle')
+ }
+ line(2,bottom+12,right,bottom+12,'var(--ot-line)');
+ label(3,bottom+26,'Vol · '+volume(vmax)+' max');
+ const bw=Math.max(1,Math.min(17,step*.68));
+ view.forEach((b,i)=>{
+  const color=b.close>=b.open?up:down, cx=x(i),height=b.volume/vmax*40;
+  line(cx,y(b.high),cx,y(b.low),color,Math.min(1.45,bw));
+  add('rect',{x:cx-bw/2,y:y(Math.max(b.open,b.close)),width:bw,height:Math.max(1,Math.abs(y(b.close)-y(b.open))),fill:color,rx:bw>.99?0.35:0});
+  add('rect',{x:cx-bw/2,y:base-height,width:bw,height,fill:color,opacity:.56})
+ });
+ points.forEach((a,j)=>{
+  let d='';a.forEach((p,i)=>{if(p!==null)d+=(d?'L':'M')+x(i)+' '+y(p)+' '});
+  if(d)add('path',{d,fill:'none',stroke:j?'var(--ot-sky)':'var(--ot-gold)','stroke-width':1.65,'stroke-linejoin':'round','stroke-dasharray':j?'5 2':''})
+ });
+ const tint=diff>=0?up:down;
+ line(2,ylast,right+3,ylast,tint,.85,'3 4');
+ add('rect',{x:right+3,y:ylast-10,width:margin-3,height:20,rx:3,fill:tint});
+ label(right+2+margin/2,ylast+4,price(last.close),'var(--ot-bg)','middle');
+ guide={x,step,right};cross=line(0,top,0,base,muted,1,'4 3');
+ for(const b of ranges){b.disabled=+b.dataset.n>bars.length;b.setAttribute('aria-pressed',+b.dataset.n===n?'true':'false')}
+ for(const m of [20,50])get(m).disabled=bars.length<m;
+ text('count',n+' bars');select(index)
+}
+function remember(){
+ const save=window.openai?.setWidgetState;if(!save)return;
+ window.openai.setWidgetState({modelContent:{period:n,symbol:snap.symbol},privateContent:{ma20:get('20').checked,ma50:get('50').checked,expanded:get('receipts').open}}).catch(()=>{})
+}
+function restore(v){
+ const m=v?.modelContent,p=v?.privateContent;
+ if(m?.symbol===snap.symbol&&[21,63,126].includes(m.period)&&m.period<=bars.length){
+  n=m.period;
+  if(p){for(const k of ['20','50'])get(k).checked=p['ma'+k]!==false;get('receipts').open=!!p.expanded}
+ }
+ draw()
+}
+plot.addEventListener('pointermove',ev=>{if(guide)select(bars.length-n+Math.max(0,Math.floor((ev.clientX-plot.getBoundingClientRect().left-4)/guide.step)))});
+plot.addEventListener('click',ev=>{if(guide)select(bars.length-n+Math.floor((ev.clientX-plot.getBoundingClientRect().left-4)/guide.step))});
+plot.addEventListener('pointerleave',ev=>{if(ev.pointerType==='mouse')select(bars.length-1)});
+for(const k of ['prev','next','last'])get(k).onclick=()=>{select(k==='last'?bars.length-1:index+(k==='next'?1:-1));text('announcement',bars[index].date+' · close '+price(bars[index].close))};
+for(const b of ranges)b.onclick=()=>{n=+b.dataset.n;index=bars.length-1;text('announcement','');draw();remember()};
+for(const k of ['20','50'])get(k).onchange=()=>{draw();remember()};
+get('receipts').querySelector('summary').addEventListener('click',()=>setTimeout(remember,0));
+restore(window.openai?.widgetState);
+window.addEventListener('openai:set_globals',e=>restore(e.detail?.globals?.widgetState));
+new ResizeObserver(draw).observe(plot);
+})();
+</script>
+</section>

@@ -3,11 +3,13 @@ name = "chat-with-fundamentals"
 version = "3.0.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Explore EODHD financial statements with a local Ollama model"
+description = "Local swing research with deterministic rankings, TradingView charts and EODHD fundamentals"
 publish = false
-include = ["src/**", "ui/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE.md"]
+include = ["src/**", "ui/**", "desk/**", "simulation/**", "desktop/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE.md", "NOTICE", "examples/**", "docs/**"]
 
 [dependencies]
+flate2 = "1"
+cwf-simulation = { path = "simulation" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 chrono-tz = "0.10"
@@ -19,6 +21,7 @@ serde_json = "1"
 subtle = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net", "sync"] }
 zeroize = "1"
+roxmltree = "0.21.3"
 
 [dev-dependencies]
 tempfile = "3"
@@ -27,3 +30,9 @@ tower = { version = "0.5", features = ["util"] }
 [profile.release]
 strip = true
 lto = "thin"
+
+[workspace]
+members = ["desk","simulation"]
+
+[target.'cfg(unix)'.dependencies]
+cwf-desk = { path = "desk" }

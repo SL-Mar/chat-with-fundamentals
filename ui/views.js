@@ -1,0 +1,1379 @@
+"use strict";
+window.cwfViews = function (env) {
+  const {
+    $,
+    $$,
+    btn,
+    esc,
+    opt,
+    fmt,
+    gain,
+    pct,
+    short,
+    sign,
+    metric,
+    spark,
+    api,
+    panel,
+    popup,
+    say,
+    safely,
+    render,
+    jump,
+    openStock,
+    planFor,
+    modal,
+  } = env;
+  let items = [],
+    active = null,
+    selected = "",
+    lastMessage = "",
+    prior = "",
+    designing = false,
+    previousProgram = null;
+  let epoch = 0,
+    charts = [],
+    drag = null,
+    editing = -1,
+    editor = null,
+    inputDraft = "";
+  const labels = {
+    longs: "Long momentum",
+    shorts: "Short momentum",
+    candles: "Candlestick",
+    fundamentals: "Fundamentals",
+    news: "News",
+    simulation: "Monte Carlo",
+    pairs: "Pairs",
+    forex: "Foreign exchange",
+    macro: "Macro",
+    briefing: "Market briefing",
+    heatmap: "Sector heatmap",
+    risk: "Risk sizing",
+    note: "Note",
+    study: "SPY hourly study",
+    watchlist: "Watchlist",
+  };
+  const icons = {
+    longs: "↗",
+    shorts: "↘",
+    candles: "╫",
+    fundamentals: "▤",
+    news: "◎",
+    simulation: "⋔",
+    pairs: "⇄",
+    forex: "$",
+    macro: "∿",
+    briefing: "◫",
+    heatmap: "▦",
+    risk: "±",
+    note: "✎",
+    study: "◷",
+    watchlist: "☆",
+  };
+  const blocks = Object.keys(labels);
+  const intervals = {
+    "1D": "Daily",
+    "1W": "Weekly",
+    "1M": "Monthly",
+    "5m": "5 minutes",
+    "15m": "15 minutes",
+    "30m": "30 minutes",
+    "1h": "Hourly",
+  };
+  const market = (m) => (m === "fr" ? "France" : "US");
+  const symbolRe = /^[A-Z0-9][A-Z0-9_-]{0,23}\.[A-Z0-9]{1,8}$/;
+  const rows = new Map(),
+    reports = new Map(),
+    annotations = new Map();
+  let headline = null,
+    studyData = null,
+    fx = null;
+  const defaultPair = ["SPY.US", "AAPL.US"];
+  const top = (m) => env.info().brief.report?.[m]?.baskets?.[0]?.picks?.[0]?.symbol;
+  const defaultStock = () => selected || env.info().focus || top(env.info().area) || "SPY.US";
+  const model = () => env.info().model;
+  const block = (kind, props = {}) => ({
+    kind,
+    area: env.info().area,
+    width: "full",
+    count: 5,
+    days: kind === "simulation" ? 5 : kind === "pairs" ? 60 : 21,
+    interval: "1D",
+    symbols:
+      kind === "forex"
+        ? ["EURUSD.FOREX", "GBPUSD.FOREX", "USDJPY.FOREX"]
+        : kind === "pairs"
+          ? defaultPair
+          : [],
+    note: "",
+    appraisal: false,
+    ...props,
+  });
+  const current = () => active?.program;
+  const connected = () => env.info().connected;
+  const valid = (n) => n.isConnected;
+  const caption = (b) =>
+    labels[b.kind] + (["longs", "shorts", "heatmap"].includes(b.kind) ? " · " + market(b.area) : "");
+  function sidebar() {
+    $("#viewList").innerHTML =
+      items
+        .map(
+          (v) =>
+            `<button class="${active?.id === v.id && env.info().page === "view" ? "active" : ""}" data-act="view" data-id="${v.id}" title="${esc(v.program.name)}"><i>${icons[v.program.blocks[0]?.kind] || "◇"}</i><span>${esc(v.program.name)}</span></button>`,
+        )
+        .join("") + btn("newView", "＋ New View", "", "sideNew");
+  }
+  async function init() {
+    items = (await api("views", { action: "list" })).items;
+    sidebar();
+  }
+  let nextScroll = 0;
+  function cleanup() {
+    epoch++;
+    for (const c of charts) c.remove();
+    charts = [];
+    reports.clear();
+    $("#blockMenu").hidden = true;
+  }
+  function enter(item, select = "", message = "") {
+    active = item;
+    selected = select;
+    lastMessage = message;
+    prior = "";
+    previousProgram = null;
+    inputDraft = "";
+    jump("view");
+  }
+  async function save(program, base = active, remember = true) {
+    const out = await api("views", { action: "save", program, id: base?.id || 0, rev: base?.rev || 0 });
+    items = out.items;
+    sidebar();
+    if (active !== base) return;
+    if (remember) previousProgram = base?.program;
+    nextScroll = base?.id
+      ? program.blocks.length > base.program.blocks.length
+        ? "last"
+        : $("#canvas")?.scrollTop || 0
+      : 0;
+    active = items.find((v) => v.id === out.saved);
+    if (["home", "view"].includes(env.info().page)) jump("view");
+  }
+  function edit(fn) {
+    const p = structuredClone(current());
+    fn(p);
+    return save(p);
+  }
+  function compose(landing = false) {
+    return `<form class="composer ${landing ? "landing" : ""}" id="compose">
+   <textarea rows="${landing ? 2 : 1}" maxlength="850" aria-label="Ask CWF" placeholder="${landing ? "Ask about a stock or describe a View…" : "Change this View or ask about a stock…"}">${esc(inputDraft)}</textarea>
+   <div class="spread">${landing ? btn("blockPicker", "＋ Block", "", "ghost") : btn("blockPicker", "＋", "", "ghost")}
+   ${landing ? `<small class="engine">${esc(model() || "Local tools")}</small>` : ""}
+   <button type="submit" class="send" aria-label="Send request" ${designing ? "disabled" : ""}>${designing ? "…" : "↑"}</button></div></form>`;
+  }
+  function measured(b) {
+    const parts = ["us", "fr"]
+      .map((k) => {
+        const x = b.report?.[k];
+        if (x?.score == null) return "";
+        const n = Math.round((100 * x.up) / x.coverage);
+        return `${market(k)} · ${x.tone.toLowerCase()} with ${n}% advancing`;
+      })
+      .filter(Boolean);
+    return parts.join(". ") + (parts.length ? "." : "");
+  }
+  function summary() {
+    const b = env.info().brief;
+    const facts = measured(b);
+    if (!facts) return "";
+    return `<div class="opinion" data-summary><div class="spread"><button class="link" data-act="brief">Market briefing ↗</button><small>Market signals</small></div><p>${esc(facts)}</p></div>`;
+  }
+  async function outlook() {
+    const { brief, archive } = env.info();
+    const all = $$("[data-summary]");
+    if (!model() || !all.length || !brief.basis || !measured(brief)) return;
+    const key = model() + brief.basis;
+    if (headline?.key !== key)
+      headline = { key, promise: api("outlook", { model: model(), basis: brief.basis, name: archive }) };
+    all.forEach((el) => (el.querySelector("small").textContent = "Summarizing locally…"));
+    try {
+      const v = await headline.promise;
+      for (const el of all)
+        if (valid(el) && key === model() + env.info().brief.basis) {
+          el.querySelector("p").textContent = v.summary;
+          el.querySelector("small").textContent = v.model + " · AI";
+        }
+    } catch {
+      for (const el of all)
+        if (valid(el)) el.querySelector("small").textContent = "Quantitative summary · AI unavailable";
+      if (headline?.key === key) headline = null;
+    }
+  }
+  const ideas = [
+    [
+      "longs",
+      "Find five swing candidates",
+      "Show the 5 strongest US momentum stocks for a swing trade, with candles, financials and news.",
+    ],
+    [
+      "forex",
+      "Monitor FX and yields",
+      "Build an FX and macro View with EUR/USD, GBP/USD, USD/JPY and bond yields.",
+    ],
+    ["pairs", "Compare two stocks", "Compare AAPL.US and MSFT.US over 60 sessions."],
+  ];
+  function home() {
+    const { brief, area } = env.info();
+    const days = ["fr", "us"].map((k) => brief.report?.[k]).filter((x) => x?.date);
+    const stock = top(area) || Object.keys(env.info().state.stocks)[0];
+    return `<div class="home"><div class="chat-welcome">
+   <div class="hello-mark"><svg viewBox="0 0 42 42" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.8" aria-hidden="true"><path d="M32 29A16 16 0 1 1 34 12"/><path d="M14 26V17M21 28V12M28 24V16M35 32V21"/></svg></div>
+   <h1>What are you watching?</h1>
+   <div class="answer" aria-live="polite">${esc(lastMessage)}</div>
+   ${compose(true)}
+   <div class="suggestions">${ideas.map(([key, title], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[key]}</strong>${title}</button>`).join("")}</div>
+   ${days.length ? `<div class="home-brief">${summary()}<div class="home-markets">${days.map((x) => `<button data-act="marketOpen" data-id="${x.area}"><b>${esc(x.benchmark)}</b> ${gain(x.trend?.[0])}<small>${esc(x.date)}${x.expected !== x.date ? " · stale" : ""}</small></button>`).join("")}</div></div>` : env.welcome()}
+   ${stock ? `<div class="quick">Quick analysis ${btn("ticker", stock, stock, "link")} · ${btn("guide", "Getting started", "", "link")}</div>` : ""}</div></div>`;
+  }
+  function view() {
+    const p = current(),
+      empty = !p.blocks.length;
+    return `<div class="view-head"><div class="line"><button class="view-name" data-act="rename" title="Rename View">${esc(p.name)}</button><small>${active.id ? "Saved locally" : "Draft"}</small></div>
+   <div class="line">${previousProgram ? btn("undo", "Undo", "", "ghost") : ""}${!empty ? btn("refreshView", "↻", "", "ghost") : ""}${btn("blockPicker", "＋ Block", "", "primary")}${btn("viewMenu", "•••", "", "ghost")}</div></div>
+   <div id="canvas" class="${empty ? "blank" : ""}">${
+     empty
+       ? `<div class="blank-hint"><h2>Start with a question or a block</h2><p>Right-click anywhere here to add a chart, table or note.</p>
+   <div class="suggestions">${ideas.map(([k, t], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[k]}</strong>${t}</button>`).join("")}</div>${btn("blockPicker", "＋ Browse blocks", "", "link")}</div>`
+       : p.blocks
+           .map(
+             (b, i) => `<article class="view-block ${b.width}" data-index="${i}" data-kind="${b.kind}">
+   <div class="block-top"><button class="handle" draggable="true" data-act="blockOptions" data-id="${i}" title="Drag to move or click for options" aria-label="Move or edit block">⠿</button>
+   <strong>${esc(caption(b))}</strong><span class="binding"></span>
+   <div class="block-controls">${b.kind === "candles" ? intervalSelect(b, i) : ""}${["longs", "shorts"].includes(b.kind) ? btn("why", "Why these?", i, "link") : ""}
+   ${!["note", "risk", "briefing"].includes(b.kind) ? btn("attach", b.appraisal ? "✧ AI on" : "✧ AI", i, b.appraisal ? "active" : "ghost") : ""}
+   ${btn("blockOptions", "•••", i, "ghost")}</div></div>
+   <div class="block-content" aria-live="polite"><small>Reading data…</small></div>
+   ${b.appraisal && !["note", "risk", "briefing"].includes(b.kind) ? `<section class="appraisal"><small>✧ AI appraisal · ${esc(caption(b))}</small><p>Waiting for evidence…</p></section>` : ""}</article>`,
+           )
+           .join("")
+   }
+   </div><div class="bottom-chat"><div class="answer" aria-live="polite">${esc(lastMessage)}</div>${compose()}</div>`;
+  }
+  function intervalSelect(b, i) {
+    return `<select data-grain="${i}" aria-label="Chart interval">${Object.entries(intervals)
+      .filter(([v]) => b.symbols[0] === "SPY.US" || v.endsWith("D") || v.endsWith("W") || v.endsWith("M"))
+      .map(([k, v]) => opt(k, v, b.interval))
+      .join("")}</select>`;
+  }
+  function localTemplate(i) {
+    return [
+      { name: "Swing watch", blocks: [block("longs", { area: "us" })] },
+      { name: "FX & macro", blocks: [block("forex"), block("macro")] },
+      { name: "Pairs monitor", blocks: [block("pairs", { symbols: ["AAPL.US", "MSFT.US"] })] },
+    ][i];
+  }
+  function answer(s) {
+    lastMessage = s;
+    const n = $(".answer");
+    if (n) n.textContent = s;
+  }
+  function extract(q) {
+    const names = q.toUpperCase().match(/\b[A-Z0-9_-]{1,18}\.(?:US|PA|FOREX)\b/g) || [];
+    const known = [
+      ...new Set([
+        ...Object.keys(env.info().state.stocks),
+        ...["us", "fr"].flatMap((m) => Object.keys(env.info().brief.report?.[m]?.audit?.rows || {})),
+        "SPY.US",
+        "CAC.PA",
+      ]),
+    ];
+    const words = q.match(/\b[A-Z]{2,6}\b/g) || [];
+    if (!names.length)
+      for (const word of words) {
+        if (["AI", "FX", "MC", "US", "ETF", "SMA", "ATR", "LLM", "USD", "EUR"].includes(word)) continue;
+        const match = known.find((t) => t === word + ".US") || known.find((t) => t === word + ".PA");
+        if (match) names.push(match);
+      }
+    return [...new Set(names)];
+  }
+  // Keep the common screens available while a local model is starting or busy.
+  // Leave unsupported constraints to the conversational editor.
+  function quickView(q, base) {
+    const text = q
+      .trim()
+      .toLowerCase()
+      .replace(/[,?!.]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (base?.program?.blocks.length) {
+      const match = text.match(
+        /^add (?:a |an )?(daily|weekly|monthly) (?:candlestick |candle )?chart (?:linked to|for) (?:the )?selected (?:stock|row|symbol)(?: keep (?:the )?(?:existing )?ranking)?$/,
+      );
+      if (!match) return;
+      const p = structuredClone(base.program);
+      p.blocks.push(block("candles", { interval: { daily: "1D", weekly: "1W", monthly: "1M" }[match[1]] }));
+      return p;
+    }
+    const words = text.split(" ");
+    const allowed =
+      "a an add build create find show me make the with and for of stocks stock names best strongest weakest top bottom momentum momentums long longs short shorts us american france paris french swing trade trades candidates candles candlesticks news latest headlines financials fundamentals view".split(
+        " ",
+      );
+    const counts = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    const allCounts = words.filter((w) => counts.includes(w) || /^(?:[1-9]|10)$/.test(w));
+    if (
+      allCounts.length === 1 &&
+      words.every((w) => allowed.includes(w) || w === allCounts[0]) &&
+      /\b(momentums?|longs?|shorts?|swing)\b/.test(text)
+    ) {
+      const us = /\b(us|american)\b/.test(text);
+      const fr = /\b(france|french|paris)\b/.test(text);
+      const short = /\b(weakest|bottom|shorts?)\b/.test(text);
+      if ((fr && us) || (short && /\b(longs?|strongest)\b/.test(text))) return;
+      const area = fr ? "fr" : us ? "us" : env.info().area;
+      const count = Number(allCounts[0]) || counts.indexOf(allCounts[0]);
+      const name = market(area) + (short ? " shorts" : " momentum");
+      return { name, blocks: [block(short ? "shorts" : "longs", { area, count })] };
+    }
+    const fx = text.match(/\b[a-z]{3}\/[a-z]{3}\b/g) || [];
+    if (
+      fx.length &&
+      fx.length <= 10 &&
+      /\b(macro|yields?)\b/.test(text) &&
+      words.every(
+        (w) =>
+          fx.includes(w) ||
+          "monitor show track create build make a an me the view to for with and fx forex macro bond yield yields"
+            .split(" ")
+            .includes(w),
+      )
+    ) {
+      const p = localTemplate(1);
+      p.blocks[0].symbols = [...new Set(fx.map((v) => v.replace("/", "").toUpperCase() + ".FOREX"))];
+      return p;
+    }
+  }
+  async function send(q, i = -1) {
+    if (designing || !q.trim()) return;
+    if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
+      throw Error("Keep keys out of chat. Use the EODHD connection instead.");
+    const base = active;
+    const names = extract(q);
+    const stock = names[0] || selected;
+    const requestView =
+      /\b(view|dashboard|blocks?|create|build|add|remove|instead|monitor|attach|show me the (top|best)|momentums?|rank|top|strongest|weakest|macro|forex|pairs?|side by side)\b/i.test(
+        q,
+      );
+    if (
+      i < 0 &&
+      !base &&
+      !requestView &&
+      /market (brief|sentiment)|^(news|headlines|heatmap|briefing)\b/i.test(q) &&
+      !names.length
+    ) {
+      return env.showBrief(
+        env.info().area,
+        /news|headline/i.test(q) ? "news" : /heatmap/i.test(q) ? "heatmap" : "picks",
+      );
+    }
+    if (
+      i < 0 &&
+      !requestView &&
+      stock &&
+      names.length < 2 &&
+      (!base || /\?|what|why|explain|how |invalidate/i.test(q))
+    ) {
+      return env.askStock(stock, q);
+    }
+    if (i >= 0) {
+      inputDraft = "";
+      answer("");
+      const preset = localTemplate(i);
+      const existing = items.find(
+        (v) =>
+          v.program.name === preset.name &&
+          v.program.blocks.length === preset.blocks.length &&
+          v.program.blocks.every((b, j) =>
+            Object.keys(preset.blocks[j]).every(
+              (key) => JSON.stringify(b[key]) === JSON.stringify(preset.blocks[j][key]),
+            ),
+          ),
+      );
+      if (!base && existing) return enter(existing);
+      return save(preset);
+    }
+    const quick = quickView(q, base);
+    if (quick) {
+      prior = "";
+      inputDraft = "";
+      answer("Saved locally · " + quick.blocks.map(caption).join(" + "));
+      return save(quick, base);
+    }
+    if (!model()) {
+      answer("Start Ollama and refresh models in Settings for custom requests, or choose a block below.");
+      return;
+    }
+    designing = true;
+    answer("Designing your View locally…");
+    const field = $("#compose textarea");
+    if (field) {
+      field.value = q;
+      field.disabled = true;
+      $("#compose .send").disabled = true;
+    }
+    try {
+      const res = await api("design", {
+        model: model(),
+        current: base?.program?.blocks.length ? base.program : null,
+        question: q,
+        area: env.info().area,
+        previous: prior,
+      });
+      if (base !== active || !valid(field)) return;
+      prior = q.slice(0, 600) + " " + res.message;
+      answer(res.program ? "Saved · " + res.program.blocks.map(caption).join(" + ") : res.message);
+      inputDraft = "";
+      field.value = "";
+      if (res.program) {
+        selected = "";
+        await save(res.program, base);
+      }
+    } catch (e) {
+      answer(e.message + " Use + Block to edit manually.");
+    } finally {
+      designing = false;
+      const f = $("#compose textarea");
+      if (f) {
+        f.disabled = false;
+        $("#compose .send").disabled = false;
+      }
+    }
+  }
+
+  function method(b, focus = "") {
+    const a = b?.audit;
+    if (!a)
+      return popup(
+        "Selection rules",
+        "<p>This archive predates saved selection records. No reasons were reconstructed.</p>",
+      );
+    const r = a.rules;
+    const picks = b.baskets.flatMap((g) => g.picks.map((p) => p.symbol));
+    const keys = [...new Set([...picks, ...Object.keys(a.rows)])];
+    const options = keys.map((t) => `<option value="${esc(t)}">${esc(a.rows[t].reason)}</option>`).join("");
+    popup(
+      "Why these stocks?",
+      `<div class="stack"><p>${esc(a.from)} to ${esc(a.last)} · ${keys.length} stocks · ${b.eligible} passed the data and liquidity checks</p>
+   <div class="audit-picks">${picks.map((t) => btn("trace", t, t, "chip")).join("")}</div>
+   <label>Inspect any included or excluded symbol<input id="auditTicker" list="auditList" autocomplete="off" placeholder="Type a symbol"></label><datalist id="auditList">${options}</datalist><div id="trace"></div>
+   <h3>How the sort works</h3><p>Longs rank by highest positive ${r.days}-session total return. Shorts rank by most negative return, putting stocks down over five sessions first. Ties use ticker order. Dividends are reinvested. At most ${r.sector} stocks from each named sector per side.</p>
+   <p>${b.original ? "The original paper portfolio supplied the shortlist and final order. The checks above apply within that list. Earlier exclusions by that portfolio are unavailable here." : "The universe is the monthly membership in the local archive, up to 1,500 stocks. The benchmark is excluded."}</p>
+   <p>Paper size uses the smaller of ${r.weight}% per name and 15% divided by the number requested, on ${fmt(r.capital, 0)} in listing currency. Shares are capped at 0.1% of the smaller of last volume and mean 20-day volume. At least one share must fit.</p>
+   <p>A separate 50-session check can withhold levels for a daily move of 15% or more. News, financials and AI commentary have no vote in this ranking.</p>
+   <details><summary>Market sentiment and warnings</summary><p>The signs of the benchmark over one and five sessions, the share advancing versus half, and the share above the 20-day average versus half each contribute +25, 0 or −25. At least 90% coverage is required. Bullish from +50, bearish from −50.</p>
+   ${b.baskets.map((x) => `<p>${esc(x.side)} · ${esc(x.flags.join(" · "))}</p>`).join("")}</details></div>`,
+    );
+    function trace(s) {
+      const t = s.toUpperCase().trim(),
+        item = a.rows[t] || a.rows[t + (b.area === "fr" ? ".PA" : ".US")];
+      $$(".audit-picks .chip").forEach((el) =>
+        el.setAttribute("aria-pressed", String(!!item && item === a.rows[el.dataset.id])),
+      );
+      if (!item) {
+        $("#trace").textContent = "Outside this universe.";
+        return;
+      }
+      const field = (k, actual, test, ok) =>
+        `<div><span>${k}</span><b>${actual}</b><small class="${ok ? "pos" : "warn"}">${ok ? "✓" : "×"} ${test}</small></div>`;
+      $("#trace").innerHTML =
+        `<div class="stack"><div class="line"><strong class="${item.rank ? "pos" : "warn"}">${esc(item.reason)}</strong>${item.rank ? " · " + esc(item.side) + " #" + item.rank : ""}${item.order ? " · sort position " + item.order : ""}${item.sourceRank ? " · source #" + item.sourceRank : ""}</div><p>${esc(item.sector)} · ${item.bars || 0} of 22 closes ${esc(item.at || "")}</p>
+      ${item.price ? `<div class="checks">${field("Close", fmt(item.price), "≥ " + r.price, item.price >= r.price)}${field("Median volume · 20D", fmt(item.volume, 0), "≥ " + fmt(a.minVolume, 0), item.volume >= a.minVolume)}${field("Median turnover · 20D", fmt(item.turnover, 0), "≥ " + short(r.liquidity), item.turnover >= r.liquidity)}${field("Latest turnover", fmt(item.latest, 0), "≥ " + short(r.liquidity * 0.2), item.latest >= r.liquidity * 0.2)}${field("Largest daily move", pct(item.largest), "≤ " + pct(a.maxMove), item.largest <= a.maxMove)}${field("Return · " + r.days + "D", pct(item.momentum), "absolute > " + fmt(a.minChange * 100, 3) + "%", Math.abs(item.momentum) > a.minChange)}</div><p>5D ${gain(item.week)} · Volume cap ${item.sizeLimit ?? "N/A"} shares · Paper size ${item.paperShares ?? "N/A"}</p>` : ""}</div>`;
+    }
+    const input = $("#auditTicker");
+    input.oninput = () => trace(input.value);
+    $$('[data-act="trace"]').forEach(
+      (el) =>
+        (el.onclick = () => {
+          input.value = el.dataset.id;
+          trace(input.value);
+        }),
+    );
+    input.value = focus || picks[0] || keys[0] || "";
+    trace(input.value);
+  }
+  function newsList(entries, t, live = true) {
+    return `<div class="headlines"><div class="spread"><b>${esc(t)}</b>${live ? btn("buy", "Update news · 5 credits", "news:" + t, "link") : ""}</div>
+    ${entries?.length ? entries.map((n) => `<a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><small>${esc(n.date)} · ${esc(n.host)}</small><span>${esc(n.title)} ↗</span></a>`).join("") : "<p>No dated headlines in the local feed.</p>"}</div>`;
+  }
+  function briefingNews() {
+    return `<div class="grid">${["fr", "us"]
+      .map((k) => env.info().brief.report[k])
+      .filter((m) => m?.benchmark)
+      .map((b) =>
+        panel(
+          market(b.area),
+          newsList(
+            (!env.info().archive && rows.get(b.benchmark)?.news) || b.headlines,
+            b.benchmark,
+            !env.info().archive,
+          ),
+        ),
+      )
+      .join("")}</div>`;
+  }
+  async function load(tickers, reload = false) {
+    const names = [...new Set(tickers.filter((t) => t && symbolRe.test(t) && (reload || !rows.has(t))))];
+    for (let i = 0; i < names.length; i += 10) {
+      const data = await api("records", { symbols: names.slice(i, i + 10) });
+      for (const [t, r] of Object.entries(data)) {
+        const held = env.info().state.stocks[t];
+        if (held?.profile && (!r.profile || held.profile.updated > r.profile.updated))
+          r.profile = held.profile;
+        if (held?.tape?.date > (r.prices?.tape?.date || "")) r.prices = held;
+        rows.set(t, r);
+      }
+    }
+  }
+  function facts(t) {
+    const r = rows.get(t),
+      f = r?.profile?.snapshot;
+    const original = r?.company?.metrics || {};
+    const updated = r?.profile?.updated;
+    const newer = !!f && (!r?.company?.date || updated >= r.company.date);
+    const get = (k, s) => (newer ? f?.[s] : original[k]);
+    return {
+      asof: newer ? updated : r?.company?.date,
+      values: [
+        ["P/E", get("pe", "PERatio"), false],
+        ["Margin", get("profit_margin", "ProfitMargin"), true],
+        ["ROE", get("roe", "ReturnOnEquityTTM"), true],
+        ["Revenue YoY", get("revenue_growth", "QuarterlyRevenueGrowthYOY"), true],
+        ["P/B", get("pb", "PriceBookMRQ"), false],
+        ["Forward P/E", get("pe_forward", "ForwardPE"), false],
+        ["FCF yield", newer ? null : original.fcf_yield, true],
+        ["EV / EBITDA", get("ev_ebitda", "EnterpriseValueEbitda"), false],
+      ].filter((x) => Number.isFinite(x[1])),
+    };
+  }
+  function fundamentals(t, mini = false) {
+    const { asof, values } = facts(t);
+    if (!values.length) return btn("buy", "Add financials · 10 credits", "accounts:" + t, "link");
+    return `<div class="fund-grid">${values
+      .slice(0, mini ? 2 : 8)
+      .map(([k, v, p]) => metric(k, p ? fmt(v * 100, 1) + "%" : fmt(v, 1) + "×"))
+      .join("")}</div><small>${esc(asof || "Date unavailable")}</small>`;
+  }
+  function newsLead(t) {
+    const h = rows.get(t)?.news?.[0];
+    return h
+      ? `<a class="headline" href="${esc(h.link)}" target="_blank" rel="noopener noreferrer"><span>${esc(h.title)}</span><small>${esc(h.host)} · ${esc(h.date)}</small></a>`
+      : `<small>No cached headline</small>${btn("buy", "Fetch news · 5 credits", "news:" + t, "link")}`;
+  }
+  function candles(bars, n = 28) {
+    const data = (bars || []).slice(-n);
+    if (
+      data.length < 2 ||
+      data.some(
+        (b) => !(b[4] > 0 && b[6] > 0 && b[5] >= Math.max(b[1], b[4]) && b[6] <= Math.min(b[1], b[4])),
+      )
+    )
+      return spark(data.map((b) => b[1])) || "<small>Prices missing</small>";
+    const lo = Math.min(...data.map((x) => x[6])),
+      hi = Math.max(...data.map((x) => x[5]));
+    const y = (v) => 3 + ((hi - v) * 51) / (hi - lo || 1);
+    return `<svg class="candles" viewBox="0 0 ${data.length * 6} 58" preserveAspectRatio="none" role="img" aria-label="Daily candles through ${esc(data.at(-1)[0])}">${data.map(([d, c, , a, o, h, l], i) => `<g class="${c >= o ? "pos" : "neg"}"><title>${esc(d)} · O ${fmt(o)} · H ${fmt(h)} · L ${fmt(l)} · C ${fmt(c)}</title><path stroke="currentColor" d="M${6 * i + 3} ${y(h)}V${y(l)}"/><rect x="${6 * i + 1}" y="${Math.min(y(o), y(c))}" width="4" height="${Math.max(Math.abs(y(o) - y(c)), 1)}" fill="currentColor"/></g>`).join("")}</svg>`;
+  }
+  function rankRows(names, report, b, i) {
+    const cc = (t) => rows.get(t);
+    const titles = report ? `${b.days}D return` : "5D return";
+    const n = names.filter((t) => !cc(t)?.news?.length).length;
+    const matches =
+      report &&
+      names.filter((t) => {
+        const s = cc(t)?.prices;
+        return (
+          s?.tape?.date === report.date &&
+          !s?.review?.problem &&
+          planFor(s?.review)?.side === report.audit.rows[t]?.side
+        );
+      }).length;
+    const summary = report
+      ? `${matches} of ${names.length} setups match the trend`
+      : "Select a stock to inspect it";
+    return `<div class="rank-table"><div class="rank-grid grid-head"><span>Stock</span><span>28 sessions</span><span>${titles}</span><span>Close / Setup</span><span>Fundamentals</span><span>Latest headline</span></div>
+   ${names
+     .map((t, j) => {
+       const r = cc(t),
+         s = r?.prices,
+         rec = report?.audit?.rows?.[t],
+         v = s?.tape;
+       const test = s?.review,
+         plan = planFor(test);
+       const status = test?.problem
+         ? `<small class="warn">${test?.anomaly ? "Check gap" : "Check prices"}</small>`
+         : plan
+           ? `<small>${rec?.side && rec.side !== plan.side ? "Countertrend" : (plan.side === "long" ? "Long" : "Short") + " stop " + fmt(plan.stop)}</small>`
+           : `<small>${v ? "Mixed" : "Missing close"}</small>`;
+       const same = !report || v?.date === report.date;
+       return `<div class="rank-grid stock-row ${t === selected ? "selected" : ""}" data-stock="${esc(t)}">
+      <div><div class="line">${report ? btn("why", String(j + 1), i + ":" + t, "rank-no") : ""}${btn("ticker", t, t, "ticker")}</div><small>${esc(rec?.sector || r?.company?.name || v?.date || "")}</small></div>
+      <button data-act="ticker" data-id="${esc(t)}" class="mini">${candles(s?.bars)}</button>
+      <div><b>${gain(rec?.momentum ?? v?.week)}</b><small>${b.days === 21 && report ? "5D " + pct(rec?.week) : "1D " + pct(v?.day)}</small></div>
+      <div><b>${fmt(rec?.price ?? v?.close)}</b>${same ? status : '<small class="warn">Check dates</small>'}</div>
+      <div>${fundamentals(t, true)}</div><div>${newsLead(t)}</div></div>`;
+     })
+     .join(
+       "",
+     )}</div><div class="rank-foot"><small>${report ? esc(report.date) + " · " + report.eligible + " eligible · " + (report.date === report.expected ? "Last close" : "Stale close") : "Local snapshots"} · ${summary}</small>
+   ${n ? btn("fillNews", "Load " + n + " missing · " + 5 * n + " credits", i, "link") : ""}</div>`;
+  }
+  function aggregate(bars, interval) {
+    if (interval === "1D") return bars;
+    const out = new Map(),
+      minutes = { "5m": 5, "15m": 15, "30m": 30, "1h": 60 }[interval];
+    for (const r of bars) {
+      const [d, c, v, , o, h, l] = r;
+      let stamp;
+      if (minutes) {
+        const open = Math.floor(d / 86400) * 86400;
+        stamp = open + 1800 + Math.floor((d - open - 1800) / (minutes * 60)) * minutes * 60;
+      } else {
+        const date = new Date(d + "T00:00:00Z");
+        if (interval === "1W") date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+        stamp = interval === "1M" ? d.slice(0, 7) : date.toISOString().slice(0, 10);
+      }
+      if (!out.has(stamp)) out.set(stamp, [minutes ? stamp : d, c, v, null, o, h, l, 1]);
+      else {
+        const a = out.get(stamp);
+        a[1] = c;
+        a[2] += v;
+        a[5] = Math.max(a[5], h);
+        a[6] = Math.min(a[6], l);
+        a[7]++;
+      }
+    }
+    return [...out.values()].filter((r) => !minutes || r[7] === minutes / 5);
+  }
+  function plot(node, bars, fxPair = false) {
+    const tv = window.LightweightCharts;
+    const timed = typeof bars[0][0] === "number";
+    const complete = bars.every(
+      (r) => r[4] > 0 && r[6] > 0 && r[5] >= Math.max(r[4], r[1]) && r[6] <= Math.min(r[4], r[1]),
+    );
+    const c = tv.createChart(node, {
+      autoSize: true,
+      layout: {
+        background: { type: tv.ColorType.Solid, color: "#141414" },
+        textColor: "#a5a5a5",
+        attributionLogo: true,
+      },
+      grid: { vertLines: { color: "#1e1e1e" }, horzLines: { color: "#252525" } },
+      rightPriceScale: { borderVisible: false },
+      timeScale: { timeVisible: timed, secondsVisible: false, borderColor: "#292929", rightOffset: 2 },
+      handleScroll: { vertTouchDrag: false, mouseWheel: false },
+      handleScale: { mouseWheel: false, pinch: true },
+    });
+    charts.push(c);
+    const priceFormat = fxPair
+      ? { type: "price", precision: 5, minMove: 0.00001 }
+      : { type: "price", precision: 2, minMove: 0.01 };
+    const s = complete
+      ? c.addSeries(tv.CandlestickSeries, {
+          upColor: "#42c9a0",
+          downColor: "#f17779",
+          wickUpColor: "#42c9a0",
+          wickDownColor: "#f17779",
+          borderVisible: false,
+          priceFormat,
+        })
+      : c.addSeries(tv.LineSeries, { color: "#7cb4fc", priceFormat });
+    const data = bars.map(([time, close, , , open, high, low]) =>
+      complete ? { time, open, high, low, close } : { time, value: close },
+    );
+    s.setData(data);
+    c.timeScale().setVisibleLogicalRange({ from: Math.max(-1, bars.length - 90), to: bars.length + 1 });
+    const text = node.parentNode.querySelector(".ohlc");
+    function read(bar) {
+      const d = timed
+        ? new Date(bar.time * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC"
+        : bar.time;
+      text.textContent =
+        d +
+        "    " +
+        (complete
+          ? ["open", "high", "low", "close"]
+              .map((k) => k[0].toUpperCase() + " " + fmt(bar[k], fxPair ? 5 : 2))
+              .join("    ")
+          : "Close " + fmt(bar.value, 5));
+    }
+    c.subscribeCrosshairMove((p) => read(p.seriesData.get(s) || data.at(-1)));
+    read(data.at(-1));
+  }
+
+  function pairs(b) {
+    const [x, y] = b.symbols;
+    const series = (t) => new Map((rows.get(t)?.prices?.bars || []).map((r) => [r[0], r[3] || r[1]]));
+    const u = series(x),
+      v = series(y),
+      days = [...u.keys()].filter((d) => v.has(d)).slice(-b.days - 1);
+    if (days.length <= b.days)
+      return `<p>Need ${b.days + 1} shared closes. Found ${days.length}.</p>${b.symbols
+        .filter((t) => !rows.get(t)?.prices)
+        .map((t) => btn("buy", "Load " + t + " · 1 credit", "prices:" + t))
+        .join("")}`;
+    const ratio = days.slice(1).map((d) => u.get(d) / v.get(d));
+    const mean = (a) => a.reduce((s, n) => s + n, 0) / a.length;
+    const center = (a) => {
+      const m = mean(a);
+      return a.map((r) => r - m);
+    };
+    const dot = (a, b) => a.reduce((s, r, i) => s + r * b[i], 0);
+    const returns = (s) => center(days.slice(1).map((d, i) => s.get(d) / s.get(days[i]) - 1));
+    const a = returns(u),
+      c = returns(v),
+      d = center(ratio);
+    const corr = dot(a, c) / Math.sqrt(dot(a, a) * dot(c, c));
+    const z = d.at(-1) / Math.sqrt(dot(d, d) / d.length);
+    return `<div class="stack pad"><div class="spread"><b>${esc(x)} / ${esc(y)}</b>${spark(ratio)}</div>
+    <div class="metricrow">${metric("Ratio", fmt(ratio.at(-1), 4))}${metric("Correlation", fmt(corr, 3))}${metric("Ratio z-score", fmt(z))}</div>
+    <small>${b.days} shared returns through ${esc(days.at(-1))}. Pearson correlation of daily returns. The ratio uses adjusted closes where available. Z-score uses population deviation. Different closing times or currencies can distort this comparison.</small></div>`;
+  }
+  function rates(b) {
+    const series = (t) => {
+      const [x, y] = [t.slice(0, 3), t.slice(3, 6)];
+      return Object.entries(fx?.value || {})
+        .filter(([, v]) => v[x] > 0 && v[y] > 0)
+        .sort()
+        .map(([d, v]) => [d, v[y] / v[x]]);
+    };
+    return `<div class="pad stack"><div class="fx-grid">${b.symbols
+      .map((t) => {
+        const data = series(t),
+          last = data.at(-1);
+        const market = rows.get(t)?.prices?.bars;
+        return `<div class="fx-item"><div class="spread"><b>${esc(t.slice(0, 3) + "/" + t.slice(3, 6))}</b>${data.length > 1 ? gain(last[1] / data.at(-2)[1] - 1) : ""}</div>
+      <div class="spread"><strong>${fmt(last?.[1], t.includes("JPY") ? 3 : 5)}</strong>${spark(data.map((x) => x[1]))}</div>
+      <small>${esc(last?.[0] || "No ECB fixing")}</small>
+      ${market ? candles(market) + `<small>EODHD · ${esc(market.at(-1)[0])}</small>` : btn("buy", "Add candles · 1 credit", "prices:" + t, "link")}</div>`;
+      })
+      .join("")}</div>
+      <div class="spread"><small><a target="_blank" rel="noopener noreferrer" href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html">ECB reference rates ↗</a> · Daily change · Cross rates via EUR</small>${btn("ecb", "Update ECB", "", "link")}</div></div>`;
+  }
+  function studyHtml(v) {
+    const download = btn("buy", "Refresh SPY · 5 credits", "spy_hour:SPY.US", "link");
+    if (!v || v.empty)
+      return `<div class="pad stack"><p>Test next-hour returns on SPY. Use historical five-minute bars or try a synthetic example.</p><div class="actions">${btn("sample", "Synthetic example")}${download}</div></div>`;
+    const s = v.scores;
+    return `<div class="stack pad"><div class="spread"><strong class="${s.improvement > 0 ? "pos" : "warn"}">${v.mode === "sample" ? "Synthetic demo · " : ""}${s.improvement > 0 ? "Model beat unchanged price" : "No improvement over unchanged price"}</strong>${download}</div>
+    <p>${esc(v.start)} to ${esc(v.end)} · ${s.n} one-hour windows · ${v.days.length} test sessions</p>
+    <div class="metricrow">${metric("Model", fmt(s.mae) + " bp")}${metric("No change", fmt(s.unchanged) + " bp")}${metric("Historical mean", fmt(s.drift) + " bp")}${metric("Continuation", fmt(s.momentum) + " bp")}</div>
+    <small>Average absolute error in basis points. Lower is better. Each point is 0.01%.</small>
+    ${env.table(
+      ["New York", "Windows", "Model", "Unchanged", "Δ error"],
+      v.byHour.map(
+        ({ time, stats: a }) =>
+          `<tr><td>${esc(time)}</td><td>${a.n}</td><td>${fmt(a.mae)}</td><td>${fmt(a.unchanged)}</td><td class="${sign(a.improvement)}">${fmt(-a.improvement)}</td></tr>`,
+      ),
+    )}
+    <details><summary>Latest historical tests</summary>${env.table(
+      ["Date", "Time", "Trained through", "Predicted bp", "Actual bp"],
+      v.recent.map(
+        (r) =>
+          `<tr><td>${esc(r.date)}</td><td>${esc(r.time)}</td><td>${esc(r.trainedThrough)}</td><td>${fmt(r.prediction)}</td><td>${fmt(r.actual)}</td></tr>`,
+      ),
+    )}</details>
+    <p>Ridge regression trains on ${v.trainingDays} to ${v.maxDays} earlier sessions. It uses the preceding hour of returns, range, position, variation and volume. ${v.skipped} windows excluded. ${v.missingDays} missing sessions. No fees or live execution.</p></div>`;
+  }
+  async function study() {
+    if (!studyData) studyData = await api("hourly", { mode: "saved" });
+    popup("SPY · One-hour replay", studyHtml(studyData));
+  }
+  async function appraisal(el, b, data) {
+    const node = el.querySelector(".appraisal p");
+    if (!node || !valid(node)) return;
+    if (!model()) {
+      node.textContent = "Start local Ollama to read this block.";
+      return;
+    }
+    if (!data || data.length < 8) {
+      node.textContent = "Waiting for enough source data.";
+      return;
+    }
+    const req = { kind: b.kind, model: model(), facts: data.slice(0, 1650) };
+    const key = JSON.stringify(req);
+    if (!annotations.has(key)) {
+      if (annotations.size >= 60) annotations.delete(annotations.keys().next().value);
+      annotations.set(key, api("appraise", req));
+    }
+    node.textContent = "Reading this block locally…";
+    try {
+      const x = await annotations.get(key);
+      node.textContent = x.comment;
+    } catch (e) {
+      annotations.delete(key);
+      node.textContent = e.message;
+    }
+  }
+  async function mounted(el, b, i) {
+    const node = el.querySelector(".block-content");
+    const t = b.symbols[0] || selected || top(b.area) || env.info().focus;
+    const one = ["candles", "news", "simulation", "risk", "fundamentals"].includes(b.kind);
+    if (one) {
+      if (!t) {
+        node.innerHTML = `<p class="pad">Choose a symbol in block settings. ${btn("configure", "Edit", i)}</p>`;
+        return;
+      }
+      el.querySelector(".binding").innerHTML =
+        btn("ticker", t, t, "link") + (b.symbols.length ? "" : " · linked");
+      await load([t]);
+    }
+    if (!valid(el)) return;
+    const row = rows.get(t),
+      stock = row?.prices;
+    let input = "";
+    switch (b.kind) {
+      case "longs":
+      case "shorts":
+      case "watchlist": {
+        const r = reports.get(i),
+          names = r ? r.baskets.find((x) => x.side + "s" === b.kind).picks.map((p) => p.symbol) : b.symbols;
+        if (!names.length) {
+          node.innerHTML = '<p class="pad">No stocks passed all checks at this close.</p>';
+          return;
+        }
+        el.dataset.names = names.join(",");
+        await load(names);
+        node.innerHTML = rankRows(names, r, b, i);
+        input = JSON.stringify(
+          names.map((t) => ({
+            ticker: t,
+            return: r?.audit?.rows[t]?.momentum,
+            fiveSessionReturn: rows.get(t)?.prices?.tape?.week,
+            priceCheck: rows.get(t)?.prices?.review?.problem
+              ? "hold"
+              : planFor(rows.get(t)?.prices?.review)?.side || "mixed",
+            period: b.days,
+            price: rows.get(t)?.prices?.tape?.close,
+            facts: facts(t).values.slice(0, 2),
+          })),
+        );
+        break;
+      }
+      case "candles": {
+        const timed = /[hm]$/.test(b.interval);
+        const intraday = timed ? await api("intraday") : null;
+        if (timed && intraday.empty) {
+          node.innerHTML = `<p class="pad">No SPY five-minute history. ${btn("buy", "Load SPY · 5 credits", "spy_hour:SPY.US", "link")}</p>`;
+          return;
+        }
+        const data = aggregate(timed ? intraday.reverse() : stock?.bars || [], b.interval);
+        if (!data.length) {
+          node.innerHTML = btn("buy", "Add " + t + " prices · 1 credit", "prices:" + t);
+          return;
+        }
+        if (!valid(node)) return;
+        node.innerHTML = `<div class="ohlc"></div><div class="tv-slot"></div><div class="chart-meta"><small>${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : "Through last available close"}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
+        plot(node.querySelector(".tv-slot"), data, t.endsWith(".FOREX"));
+        input = JSON.stringify({
+          ticker: t,
+          interval: b.interval,
+          columns: "time, close, volume, adjusted, open, high, low",
+          candles: data.slice(-12),
+        });
+        break;
+      }
+      case "fundamentals":
+        node.innerHTML = `<div class="pad stack"><b>${esc(row?.company?.name || row?.profile?.name || t)}</b>${fundamentals(t)}<div>${btn("stockArtifact", "Open statements", t + ":finance", "link")}</div></div>`;
+        break;
+      case "news":
+        node.innerHTML = newsList(row?.news, t);
+        break;
+      case "simulation":
+        if (stock?.bars?.length >= 64) {
+          node.classList.add("simulation", "pad");
+          await env.simulate(b.days, { node, stock, t });
+        } else node.innerHTML = btn("buy", "Load " + t + " history · 1 credit", "prices:" + t);
+        break;
+      case "pairs":
+        await load(b.symbols);
+        node.innerHTML = pairs(b);
+        break;
+      case "forex":
+        await load(b.symbols);
+        if (!fx) fx = await api("fx", { action: "read" });
+        node.innerHTML = rates(b);
+        break;
+      case "macro":
+        node.innerHTML = env.macro();
+        break;
+      case "briefing":
+        node.innerHTML = summary() || "<p>No local breadth data.</p>";
+        outlook();
+        break;
+      case "heatmap":
+        node.innerHTML = env.heatmap(b, i);
+        break;
+      case "risk": {
+        const plan = planFor(stock?.review);
+        node.innerHTML = `<div class="pad stack">${plan ? `<div class="metricrow">${metric("Trigger", fmt(plan.trigger))}${metric("Invalidation", fmt(plan.stop))}</div>` : "<p>No verified levels. Enter your own prices to size this position.</p>"}<div>${btn("viewRisk", "Size " + t, t, "primary")}</div></div>`;
+        break;
+      }
+      case "study":
+        if (!studyData) studyData = await api("hourly", { mode: "saved" });
+        node.innerHTML = studyHtml(studyData);
+        break;
+      case "note":
+        node.innerHTML = `<textarea data-memo="${i}" maxlength="2500" placeholder="My thesis and what would change it…" aria-label="Private note">${esc(b.note)}</textarea>`;
+        break;
+    }
+    if (valid(node)) void appraisal(el, b, input || node.innerText);
+  }
+  async function mount() {
+    sidebar();
+    if (env.info().page !== "view") {
+      outlook();
+      return;
+    }
+    const n = epoch,
+      p = current();
+    const elements = $$(".view-block");
+    const scroll = nextScroll;
+    nextScroll = 0;
+    for (const [i, b] of p.blocks.entries()) {
+      if (!["longs", "shorts", "watchlist"].includes(b.kind)) continue;
+      try {
+        const r = b.kind === "watchlist" ? null : await api("rank", b);
+        if (n !== epoch) return;
+        reports.set(i, r);
+        const names = r
+          ? r.baskets.find((x) => x.side + "s" === b.kind).picks.map((x) => x.symbol)
+          : b.symbols;
+        if (!selected && names.length) selected = names[0];
+      } catch (e) {
+        if (n !== epoch) return;
+        elements[i].querySelector(".block-content").innerHTML =
+          `<p class="pad">${esc(e.message)} ${btn("guide", "Connect market data", "", "link")}</p>`;
+      }
+    }
+    await Promise.all(
+      p.blocks.map(async (b, i) => {
+        if (["longs", "shorts"].includes(b.kind) && !reports.has(i)) return;
+        try {
+          await mounted(elements[i], b, i);
+        } catch (e) {
+          elements[i].querySelector(".block-content").textContent = e.message;
+        }
+      }),
+    );
+    if (n === epoch && scroll && $("#canvas")) {
+      const canvas = $("#canvas");
+      if (scroll === "last") elements.at(-1)?.scrollIntoView({ block: "nearest" });
+      else canvas.scrollTop = scroll;
+    }
+  }
+
+  function menu() {
+    return `<div class="picker">${blocks.map((k) => `<button data-act="pickBlock" data-id="${k}"><i>${icons[k]}</i> ${labels[k]}</button>`).join("")}</div>`;
+  }
+  function picker() {
+    popup(
+      "Add a block",
+      menu() +
+        "<small>Drag the grip to move a block. Choose a fixed symbol or follow the selected stock.</small>",
+    );
+  }
+  function configure(b, i = -1) {
+    editor = b;
+    editing = i;
+    const k = b.kind,
+      many = ["watchlist", "pairs", "forex"].includes(k),
+      fixed = ["candles", "news", "fundamentals", "risk", "simulation"].includes(k);
+    const periods = {
+      simulation: [2, 3, 4, 5],
+      pairs: [20, 60, 120, 252],
+      longs: [5, 21],
+      shorts: [5, 21],
+      heatmap: [1, 5, 21],
+    }[k];
+    const symbols = many ? b.symbols.join(", ") : b.symbols[0] || "";
+    const links = current()?.blocks.some((x) => ["watchlist", "longs", "shorts"].includes(x.kind));
+    const set = Array.from(
+      new Set([
+        defaultStock(),
+        ...Object.keys(env.info().state.stocks),
+        ...["us", "fr"].flatMap((m) => Object.keys(env.info().brief.report?.[m]?.audit?.rows || {})),
+      ]),
+    );
+    popup(
+      labels[k],
+      `
+      ${["longs", "shorts", "heatmap"].includes(k) ? `<label>Market<select id="bMarket">${opt("us", "United States", b.area)}${opt("fr", "France", b.area)}</select></label>` : ""}
+      ${["longs", "shorts"].includes(k) ? `<label>Number of stocks<input id="bCount" type="number" min="1" max="10" value="${b.count}"></label>` : ""}
+      ${periods ? `<label>${k === "simulation" ? "Simulation horizon" : "Lookback"}<select id="bDays">${periods.map((d) => opt(d, d + " sessions", b.days)).join("")}</select></label>` : ""}
+      ${
+        many || fixed
+          ? `<label>${many ? "Symbols, separated by commas" : "Symbol"}<input id="bSymbol" list="bNames" maxlength="280" value="${esc(symbols || (links || many ? "" : defaultStock()))}" placeholder="${many ? "AAPL.US, MSFT.US" : "Follow selected stock"}"></label>
+      <datalist id="bNames">${set.map((t) => `<option value="${esc(t)}"></option>`).join("")}</datalist>
+      ${fixed ? `<small>Leave blank to follow the selected momentum or watchlist row.</small>` : ""}`
+          : ""
+      }
+      ${
+        k === "candles"
+          ? `<label>Interval<select id="bInterval">${Object.entries(intervals)
+              .map(([v, n]) => opt(v, n + (v.endsWith("m") || v === "1h" ? " · SPY.US" : ""), b.interval))
+              .join("")}</select></label>`
+          : ""
+      }
+      ${k === "note" ? `<label>Private note<textarea id="bNote" rows="4" maxlength="2500">${esc(b.note)}</textarea></label>` : ""}
+      <label>Width<select id="bWidth">${opt("full", "Full", b.width)}${opt("half", "Half", b.width)}</select></label>
+      <div class="actions">${btn("commitBlock", i < 0 ? "Add block" : "Apply", "", "primary")}</div>`,
+    );
+    if ($("#bSymbol")) $("#bSymbol").select();
+  }
+  async function commitBlock() {
+    const b = { ...editor };
+    if ($("#bMarket")) b.area = $("#bMarket").value;
+    if ($("#bCount")) b.count = Number($("#bCount").value);
+    if ($("#bDays")) b.days = Number($("#bDays").value);
+    if ($("#bNote")) b.note = $("#bNote").value;
+    if ($("#bInterval")) b.interval = $("#bInterval").value;
+    b.width = $("#bWidth").value;
+    if ($("#bSymbol"))
+      b.symbols = [
+        ...new Set(
+          $("#bSymbol")
+            .value.trim()
+            .toUpperCase()
+            .split(/[,\s]+/)
+            .filter(Boolean)
+            .map((t) => t.replace("/", ""))
+            .map((t) => (t.includes(".") ? t : t + (b.kind === "forex" ? ".FOREX" : ".US"))),
+        ),
+      ];
+    if (b.kind === "candles" && /[mh]$/.test(b.interval) && b.symbols[0] !== "SPY.US")
+      throw Error("Intraday history is available for SPY.US only.");
+    if (b.kind === "pairs" && b.symbols.length !== 2) throw Error("Choose two distinct symbols.");
+    if (!active || env.info().page === "home") active = { program: { name: labels[b.kind], blocks: [] } };
+    await edit((p) => {
+      if (!p.blocks.length && p.name === "Untitled View") p.name = caption(b);
+      if (editing < 0) p.blocks.push(b);
+      else p.blocks[editing] = b;
+    });
+    modal.close();
+  }
+  function move(from, to) {
+    if (from === to || to < 0 || to >= current().blocks.length) return;
+    return edit((p) => p.blocks.splice(to, 0, p.blocks.splice(from, 1)[0]));
+  }
+  function blockOptions(i) {
+    const b = current().blocks[i];
+    popup(
+      caption(b),
+      `<div class="actions">${btn("configure", "Edit block", i, "primary")}
+    ${i ? btn("moveUp", "↑ Up", i) : ""}${i < current().blocks.length - 1 ? btn("moveDown", "↓ Down", i) : ""}
+    ${btn("width", b.width === "full" ? "Half width" : "Full width", i)}${btn("cloneBlock", "Duplicate", i)}
+    ${btn("removeBlock", "Remove", i, "neg")}</div><details><summary>Inspect saved rules</summary><pre>${esc(JSON.stringify({ ...b, note: undefined }, null, 2))}</pre></details>`,
+    );
+  }
+  const purchaseCosts = { news: 5, accounts: 10, prices: 1, spy_hour: 5 };
+  let purchasing = false;
+  async function purchase(tasks) {
+    if (purchasing || !tasks.length) return;
+    const cost = tasks.reduce((n, [op]) => n + purchaseCosts[op], 0);
+    if (!connected()) {
+      env.dataForm(tasks.map((t) => t[1]).join(", "));
+      return;
+    }
+    if (
+      !confirm(
+        "Request " +
+          cost +
+          " EODHD credits and cache results on this computer?\n" +
+          tasks.map(([op, t]) => t + " · " + op).join("\n"),
+      )
+    )
+      return;
+    purchasing = true;
+    let done = 0;
+    try {
+      for (const [op, t] of tasks) {
+        const result = await api("data", {
+          action: op,
+          target: t,
+          units: purchaseCosts[op],
+          key: "",
+          confirmed: true,
+          cache: op !== "spy_hour",
+        });
+        if (op === "spy_hour") studyData = result;
+        else {
+          rows.delete(t);
+          await load([t]);
+          if (env.info().state.stocks[t]) {
+            if (op === "accounts") env.info().state.stocks[t].profile = result;
+            if (op === "prices") Object.assign(env.info().state.stocks[t], result, { source: "api" });
+          }
+        }
+        done++;
+      }
+      say("Updated " + done + " data requests.");
+    } finally {
+      purchasing = false;
+      if (modal.open && tasks[0][0] === "spy_hour") await study();
+      else render();
+    }
+  }
+  function closeAnd(fn) {
+    modal.close();
+    return fn();
+  }
+  async function act(a, v) {
+    const i = Number(v);
+    switch (a) {
+      case "rail":
+        document.body.classList.toggle(matchMedia("(max-width:950px)").matches ? "rail-open" : "collapsed");
+        return;
+      case "fullscreen":
+        if (document.fullscreenElement) return document.exitFullscreen();
+        return document.documentElement.requestFullscreen();
+      case "home":
+        enterHome();
+        return;
+      case "newView":
+        enter({ program: { name: "Untitled View", blocks: [] } });
+        $("#compose textarea").focus();
+        return;
+      case "idea":
+        return send(ideas[i][2], i);
+      case "view": {
+        await init();
+        const found = items.find((r) => r.id === i);
+        if (!found) throw Error("View removed in another window.");
+        rows.clear();
+        fx = null;
+        enter(found);
+        return;
+      }
+      case "undo":
+        if (previousProgram) {
+          const copy = previousProgram;
+          previousProgram = null;
+          return save(copy, active, false);
+        }
+        return;
+      case "viewMenu":
+        return popup(
+          current().name,
+          `<div class="actions">${btn("rename", "Rename")}${btn("cloneView", "Duplicate")}${active.id ? btn("deleteView", "Delete View", "", "neg") : ""}</div><details><summary>Inspect all rules</summary><pre>${esc(JSON.stringify(current(), (k, x) => (k === "note" ? undefined : x), 2))}</pre></details>`,
+        );
+      case "rename":
+        return popup(
+          "Rename View",
+          `<label>Name<input id="viewTitle" maxlength="52" value="${esc(current().name)}"></label><div>${btn("nameView", "Save", "", "primary")}</div>`,
+        );
+      case "nameView": {
+        const title = $("#viewTitle").value.trim();
+        await edit((p) => (p.name = title));
+        modal.close();
+        return;
+      }
+      case "cloneView": {
+        const copy = structuredClone(current());
+        copy.name = (copy.name + " copy").slice(0, 52);
+        active = null;
+        modal.close();
+        return save(copy);
+      }
+      case "deleteView": {
+        if (!confirm("Delete this saved View and its notes?")) return;
+        items = (await api("views", { action: "delete", id: active.id, rev: active.rev, confirmed: true }))
+          .items;
+        modal.close();
+        enterHome();
+        return;
+      }
+      case "blockPicker":
+        return picker();
+      case "pickBlock":
+        return configure(block(v));
+      case "configure":
+        return configure(current().blocks[i], i);
+      case "commitBlock":
+        return commitBlock();
+      case "blockOptions":
+        return blockOptions(i);
+      case "attach":
+        return edit((p) => (p.blocks[i].appraisal = !p.blocks[i].appraisal));
+      case "width":
+        return closeAnd(() =>
+          edit((p) => (p.blocks[i].width = p.blocks[i].width === "full" ? "half" : "full")),
+        );
+      case "moveUp":
+        return closeAnd(() => move(i, i - 1));
+      case "moveDown":
+        return closeAnd(() => move(i, i + 1));
+      case "cloneBlock":
+        return closeAnd(() => edit((p) => p.blocks.splice(i, 0, structuredClone(p.blocks[i]))));
+      case "removeBlock":
+        return closeAnd(() => edit((p) => p.blocks.splice(i, 1)));
+      case "why": {
+        const [key, t] = v.split(":");
+        return method(reports.get(Number(key)), t);
+      }
+      case "marketOpen":
+        return env.showBrief(v, "picks");
+      case "buy":
+        return purchase([v.split(":")]);
+      case "fillNews": {
+        const n = $('.view-block[data-index="' + i + '"]').dataset.names.split(",");
+        return purchase(n.filter((t) => !rows.get(t)?.news?.length).map((t) => ["news", t]));
+      }
+      case "ecb":
+        fx = await api("fx", { action: "refresh" });
+        return render();
+      case "study":
+        return study();
+      case "sample":
+        studyData = await api("hourly", { mode: "sample" });
+        return study();
+      case "stockArtifact": {
+        const [t, k] = v.split(":");
+        return env.stockArtifact(t, k);
+      }
+      case "viewRisk":
+        return env.riskForm(v, planFor(rows.get(v)?.prices?.review));
+      case "refreshView":
+        rows.clear();
+        fx = null;
+        studyData = null;
+        await env.refresh();
+        return render();
+      case "trace":
+        return;
+    }
+  }
+  function enterHome() {
+    active = null;
+    lastMessage = "";
+    prior = "";
+    selected = "";
+    inputDraft = "";
+    jump("home");
+  }
+  document.addEventListener("contextmenu", (e) => {
+    if (
+      !["view", "home"].includes(env.info().page) ||
+      modal.open ||
+      e.target.closest("input,textarea,button,a,select,#rail,.tv-slot")
+    )
+      return;
+    if (!e.target.closest("main")) return;
+    e.preventDefault();
+    const el = $("#blockMenu");
+    el.innerHTML = `<b>Add a block</b>${menu()}`;
+    el.hidden = false;
+    el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, e.clientX)) + "px";
+    el.style.top = Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, e.clientY)) + "px";
+  });
+  document.addEventListener("click", (e) => {
+    $("#blockMenu").hidden = true;
+    if (e.target.closest("#rail [data-act]:not([data-act=rail])"))
+      document.body.classList.remove("rail-open");
+    const row = e.target.closest("[data-stock]");
+    if (row && !e.target.closest("button,a")) {
+      selected = row.dataset.stock;
+      if (
+        current().blocks.some(
+          (b) =>
+            ["candles", "fundamentals", "risk", "news", "simulation"].includes(b.kind) && !b.symbols.length,
+        )
+      )
+        render();
+      else safely(() => openStock(selected));
+    }
+  });
+  document.addEventListener("submit", (e) => {
+    if (e.target.id === "compose") {
+      e.preventDefault();
+      safely(() => send($("#compose textarea").value.trim()));
+    }
+  });
+  document.addEventListener("input", (e) => {
+    if (e.target.matches("#compose textarea")) inputDraft = e.target.value;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      $("#blockMenu").hidden = true;
+      document.body.classList.remove("rail-open");
+    }
+    if (e.key === "Enter" && !e.shiftKey && e.target.matches("#compose textarea") && !e.isComposing) {
+      e.preventDefault();
+      safely(() => send(e.target.value.trim()));
+    }
+    if (e.key === "Enter" && e.target.id === "viewTitle") {
+      e.preventDefault();
+      safely(() => act("nameView", ""));
+    }
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.hasAttribute("data-grain"))
+      safely(() => edit((p) => (p.blocks[Number(e.target.dataset.grain)].interval = e.target.value)));
+    if (
+      e.target.hasAttribute("data-memo") &&
+      e.target.value !== current().blocks[+e.target.dataset.memo].note
+    )
+      safely(() => edit((p) => (p.blocks[Number(e.target.dataset.memo)].note = e.target.value)));
+  });
+  document.addEventListener("dragstart", (e) => {
+    if (e.target.matches(".handle")) {
+      drag = +e.target.dataset.id;
+      e.dataTransfer.setData("text/plain", String(drag));
+      e.dataTransfer.effectAllowed = "move";
+    }
+  });
+  function unmark() {
+    $$(".drop-target").forEach((n) => n.classList.remove("drop-target"));
+  }
+  document.addEventListener("dragover", (e) => {
+    const el = e.target.closest(".view-block");
+    if (el && drag !== null) {
+      e.preventDefault();
+      unmark();
+      el.classList.add("drop-target");
+    }
+  });
+  document.addEventListener("dragend", () => {
+    drag = null;
+    unmark();
+  });
+  document.addEventListener("drop", (e) => {
+    const el = e.target.closest(".view-block");
+    if (el && drag !== null) {
+      e.preventDefault();
+      const from = drag;
+      drag = null;
+      unmark();
+      safely(() => move(from, +el.dataset.index));
+    }
+  });
+  return {
+    home,
+    view,
+    init,
+    cleanup,
+    mount,
+    act,
+    method,
+    summary,
+    briefingNews,
+    load,
+    facts,
+    fundamentals,
+    newsList,
+    row: (t) => rows.get(t),
+    active: () => active,
+    back: () => jump("view"),
+    sidebar,
+    edit,
+  };
+};

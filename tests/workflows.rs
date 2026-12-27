@@ -91,8 +91,8 @@ fn five_each_independent_gates_and_position_caps() {
     }
     assert_eq!(r.baskets[0].picks[0].symbol, "POS8.US");
     assert_eq!(r.baskets[1].picks[0].symbol, "NEG8.US");
-    assert!(r.baskets[1].flags.iter().any(|f| f.contains("contraire")));
-    assert!(!r.baskets[0].flags.iter().any(|f| f.contains("contraire")));
+    assert!(r.baskets[1].flags.iter().any(|f| f.contains("opposes")));
+    assert!(!r.baskets[0].flags.iter().any(|f| f.contains("opposes")));
 }
 #[test]
 fn long_only_sector_caps_and_validation() {
@@ -138,10 +138,13 @@ fn no_replay_leak_until_fifth_close_and_missing_bars_block() {
     let first = screen::screen(&q).unwrap();
     assert_eq!(first.outcomes[0].pnl, Some(0.));
     q.at = "2024-12-05".into();
-    assert_eq!(screen::screen(&q).unwrap().outcomes[0].status, "En cours");
+    assert_eq!(
+        screen::screen(&q).unwrap().outcomes[0].status,
+        "In progress"
+    );
     q.at = "2024-12-06".into();
     let closed = screen::screen(&q).unwrap();
-    assert_eq!(closed.outcomes[0].status, "Clôturé");
+    assert_eq!(closed.outcomes[0].status, "Closed");
     assert!(closed.outcomes[0].pnl.unwrap() > 0.);
     q.stocks
         .last_mut()
@@ -267,9 +270,14 @@ fn model_numbers_and_missing_fields_never_replace_verified_values() {
     let fake = json!({"facts":[{"ref":1,"period":0,"field":"totalRevenue"},{"ref":2,"period":0,"field":"fiction"}],"comment":"La croissance reste positive. Le chiffre est 1200 milliards."});
     let answer = chat::render(&fake, &docs).unwrap();
     let text = answer["text"].as_str().unwrap();
-    assert!(text.contains("1,2 Md USD") && text.contains("2024-12-31") && text.contains("[1]"));
+    assert!(text.contains("1.2 B USD") && text.contains("2024-12-31") && text.contains("[1]"));
     assert!(!text.contains("1200") && !text.contains("fiction"));
     assert_eq!(answer["cited"], json!([1]));
+    assert_eq!(answer["evidence"], docs);
+    let empty = chat::render(&json!({"facts":[],"comment":"Incorrect"}), &docs).unwrap();
+    assert_eq!(empty["cited"], json!([]));
+    assert_eq!(empty["evidence"], json!([]));
+    assert!(!empty["text"].as_str().unwrap().contains("Incorrect"));
 }
 #[test]
 fn sentiment_needs_breadth_and_a_proxy() {

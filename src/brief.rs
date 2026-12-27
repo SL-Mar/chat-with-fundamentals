@@ -14,7 +14,7 @@ use std::{
     time::Instant,
 };
 
-const NO_DATA: &str = "Archive de marché locale absente ou inaccessible.";
+const NO_DATA: &str = "Local market data is missing or inaccessible.";
 const CLOSED_US: &str = "2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25 2026-06-19 2026-07-03 2026-09-07 2026-11-26 2026-12-25 2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24";
 const CLOSED_FR: &str =
     "2026-01-01 2026-04-03 2026-04-06 2026-05-01 2026-12-25 2027-01-01 2027-03-26 2027-03-29";
@@ -38,7 +38,7 @@ pub fn slot(now: DateTime<Utc>) -> Option<String> {
 fn calendar(area: &str, d: NaiveDate) -> (String, Vec<String>) {
     let mut notes = vec![];
     if !trading(area, d) {
-        notes.push("Marché fermé ou calendrier non vérifié".into())
+        notes.push("Market closed or calendar unverified".into())
     }
     let mut start = d;
     for _ in 0..10 {
@@ -51,14 +51,14 @@ fn calendar(area: &str, d: NaiveDate) -> (String, Vec<String>) {
     for i in 0..14 {
         let date = d + Days::new(i);
         if date.to_string().as_str() > "2027-09-30" {
-            notes.push("Calendrier monétaire à vérifier".into());
+            notes.push("Check the central bank calendar".into());
             break;
         }
         if FED.contains(&date.to_string()) {
-            notes.push(format!("Décision Fed le {date}"))
+            notes.push(format!("Fed decision on {date}"))
         }
         if area == "fr" && ECB.contains(&date.to_string()) {
-            notes.push(format!("Décision BCE le {date}"))
+            notes.push(format!("ECB decision on {date}"))
         }
         if trading(area, date) {
             n += 1;
@@ -91,7 +91,7 @@ fn location() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| root().join("markets.json"))
 }
-fn db(area: &str) -> Check<Connection> {
+pub(crate) fn market_path(area: &str) -> Check<PathBuf> {
     if !matches!(area, "us" | "fr") {
         return Err(NO_DATA);
     }
@@ -101,8 +101,11 @@ fn db(area: &str) -> Check<Connection> {
         .strip_prefix("~/")
         .map(|s| home().join(s))
         .unwrap_or_else(|| PathBuf::from(raw));
+    Ok(path)
+}
+pub(crate) fn db(area: &str) -> Check<Connection> {
     let c = Connection::open_with_flags(
-        path,
+        market_path(area)?,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|_| NO_DATA)?;
@@ -130,7 +133,7 @@ fn read_bar(row: &rusqlite::Row, off: usize) -> rusqlite::Result<Bar> {
 }
 pub fn chart(ticker: &str) -> Check<Value> {
     if !symbol(ticker) {
-        return Err("Symbole invalide.");
+        return Err("Invalid symbol.");
     }
     let (code, market) = ticker.rsplit_once('.').unwrap();
     let area = match market {
@@ -149,7 +152,8 @@ pub fn chart(ticker: &str) -> Check<Value> {
         .map_err(|_| NO_DATA)?;
     rows.reverse();
     let tape = swing::tape(&rows)?;
-    Ok(json!({"bars":rows,"tape":tape,"source":"lake"}))
+    Ok(json!({"bars":rows,"tape":tape,"source":"lake",
+        "review":crate::invalidation::standalone(ticker,&rows).unwrap_or_else(|e|json!({"problem":e}))}))
 }
 // Optional handover from a running Quant desk. Import only symbols, never its
 // account, notes, holdings or journal. All prices are checked against the lake.
@@ -179,6 +183,7 @@ fn rows(
     c: &Connection,
     cutoff: &str,
     area: &str,
+    audit: &mut std::collections::BTreeMap<String, Value>,
 ) -> rusqlite::Result<(Vec<String>, BTreeStock, usize)> {
     let mut dates: Vec<String> = c
         .prepare("SELECT date FROM sessions WHERE date<=? ORDER BY date DESC LIMIT 22")?
@@ -208,19 +213,30 @@ fn rows(
         }
         let ticker = format!("{code}.{suffix}");
         if !symbol(&ticker) {
+            if code != proxy {
+                audit.insert(ticker, json!({"reason":"Unsupported symbol"}));
+            }
             continue;
         }
         let mut cur = stmt.query(params![code, start, end])?;
         let mut bars: Vec<Bar> = Vec::new();
+        let mut failure = "Missing or invalid session";
         while let Some(row) = cur.next()? {
             let Ok(mut b) = read_bar(row, 0) else { break };
             let flag: Option<String> = row.get(6)?;
-            if b.1 <= 0.
-                || b.2 <= 0.
-                || flag.is_some()
-                || row.get::<_, Option<f64>>(8)?.is_some()
-                || dates.get(bars.len()) != Some(&b.0)
-            {
+            if !b.1.is_finite() || !b.2.is_finite() || b.1 <= 0. || b.2 <= 0. {
+                failure = "Invalid close or volume";
+                break;
+            }
+            if flag.is_some() {
+                failure = "Flagged market data";
+                break;
+            }
+            if row.get::<_, Option<f64>>(8)?.is_some() {
+                failure = "Split in ranking window";
+                break;
+            }
+            if dates.get(bars.len()) != Some(&b.0) {
                 break;
             }
             let div: f64 = row.get(7)?;
@@ -229,7 +245,14 @@ fn rows(
             } else {
                 b.1
             });
+            if !b.mark().is_finite() || b.mark() <= 0. {
+                failure = "Invalid adjusted price";
+                break;
+            }
             bars.push(b);
+        }
+        if bars.len() != 22 && code != proxy {
+            audit.insert(ticker.clone(),json!({"sector":sector,"reason":failure,"bars":bars.len(),"at":dates.get(bars.len())}));
         }
         if bars.len() == 22 {
             all.insert(
@@ -253,7 +276,7 @@ pub fn sentiment(
     total: usize,
 ) -> (&'static str, Option<i32>) {
     if n == 0 || n * 10 < total * 9 || trend.is_none() {
-        return ("Indisponible", None);
+        return ("Unavailable", None);
     }
     let direction = |x: f64| {
         if x > 0. {
@@ -272,25 +295,101 @@ pub fn sentiment(
             + direction(above as f64 / n as f64 - 0.5));
     (
         if score >= 50 {
-            "Haussier"
+            "Bullish"
         } else if score <= -50 {
-            "Baissier"
+            "Bearish"
         } else {
-            "Partagé"
+            "Mixed"
         },
         Some(score),
     )
 }
+// Fixed membership and timestamp for all lookbacks. Keep this independent
+// of the top-five liquidity and sector caps, just like market breadth.
+fn heatmap(all: &BTreeStock) -> Value {
+    let mut sectors = std::collections::BTreeMap::<&str, Vec<Value>>::new();
+    for s in all.values() {
+        let sector = match s.sector.trim() {
+            "" | "NA" | "Unknown" => "Unclassified",
+            name => name,
+        };
+        let prices = &s.bars;
+        let change = |i: usize| prices[21].mark() / prices[21 - i].mark() - 1.;
+        sectors
+            .entry(sector)
+            .or_default()
+            .push(json!({"symbol":s.symbol,"returns":[change(1),change(5),change(21)]}));
+    }
+    let groups = sectors
+        .into_iter()
+        .map(|(name, members)| {
+            let mean = [0, 1, 2].map(|i| {
+                members
+                    .iter()
+                    .map(|s| s["returns"][i].as_f64().unwrap_or_default())
+                    .sum::<f64>()
+                    / members.len() as f64
+            });
+            json!({"sector":name,"mean":mean,"members":members})
+        })
+        .collect::<Vec<_>>();
+    json!(groups)
+}
+
+fn rates(c: &Connection, area: &str, asof: &str) -> Vec<Value> {
+    let series: &[(&str, &str)] = if area == "fr" {
+        &[("FR10Y.GBOND", "France 10Y")]
+    } else {
+        &[("US10Y.GBOND", "US 10Y"), ("US3M.GBOND", "US 3M")]
+    };
+    let Ok(mut sql) = c.prepare(
+        "SELECT date,value FROM series WHERE name=? AND date<=? ORDER BY date DESC LIMIT 22",
+    ) else {
+        return vec![];
+    };
+    series
+        .iter()
+        .filter_map(|(name, title)| {
+            let mut data = sql
+                .query_map(params![name, asof], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))
+                })
+                .ok()?
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            if data
+                .iter()
+                .any(|(date, v)| !day(date) || !v.is_finite() || v.abs() > 100.)
+            {
+                return None;
+            }
+            data.reverse();
+            let (date, value) = data.last()?;
+            let delta = data
+                .len()
+                .checked_sub(6)
+                .map(|i| (value - data[i].1) * 100.);
+            Some(json!({"name":title,"date":date,"value":value,"delta":delta,
+            "history":data.iter().map(|p|p.1).collect::<Vec<_>>() }))
+        })
+        .collect()
+}
+
 pub fn market(area: &str, date: NaiveDate) -> Check<Value> {
+    selection(area, date, None)
+}
+pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> Check<Value> {
     let (cutoff, mut notes) = calendar(area, date);
     let c = db(area)?;
-    let (days, mut all, total) = rows(&c, &cutoff, area).map_err(|_| NO_DATA)?;
+    let mut audit = std::collections::BTreeMap::new();
+    let (days, mut all, total) = rows(&c, &cutoff, area, &mut audit).map_err(|_| NO_DATA)?;
     let asof = days.last().ok_or(NO_DATA)?;
     if asof != &cutoff {
-        notes.push(format!("Données anciennes. Clôture attendue le {cutoff}"))
+        notes.push(format!("Stale prices. Expected a close for {cutoff}"))
     }
     let (suffix, proxy) = venue(area);
     let benchmark = format!("{proxy}.{suffix}");
+    let headlines = crate::news::local(&benchmark, asof).unwrap_or_else(|_| json!([]));
     let trend = all.remove(&benchmark).map(|s| {
         let b = s.bars;
         (
@@ -301,7 +400,8 @@ pub fn market(area: &str, date: NaiveDate) -> Check<Value> {
     let mut up = 0;
     let mut above = 0;
     let mut candidates: Vec<Pick> = vec![];
-    let rules = Rules::default();
+    let use_board = custom.is_none();
+    let rules = custom.unwrap_or_default();
     let dates: Vec<_> = days.iter().map(String::as_str).collect();
     for s in all.values() {
         let bars = &s.bars;
@@ -311,15 +411,27 @@ pub fn market(area: &str, date: NaiveDate) -> Check<Value> {
         if bars[21].mark() > bars[2..].iter().map(Bar::mark).sum::<f64>() / 20. {
             above += 1
         }
-        if let Ok(p) = screen::ranked(s, &dates, &rules) {
+        let ranked = screen::ranked(s, &dates, &rules);
+        let last = &bars[21];
+        let recent = &bars[2..];
+        let volume = screen::median(recent.iter().map(|b| b.2).collect());
+        let turnover = screen::median(recent.iter().map(|b| b.1 * b.2).collect());
+        audit.insert(s.symbol.clone(),json!({"reason":ranked.as_ref().err().copied().unwrap_or("Outside source shortlist"),
+          "bars":22,"sector":s.sector,"price":last.1,"volume":volume,"turnover":turnover,"latest":last.1*last.2,
+          "largest":bars[22-(rules.days+1).max(20)..].windows(2).map(|p|(p[1].mark()/p[0].mark()-1.).abs()).fold(0.,f64::max),"momentum":last.mark()/bars[21-rules.days].mark()-1.,"week":last.mark()/bars[16].mark()-1.,"sizeLimit":ranked.as_ref().ok().map(|x|x.shares)}));
+        if let Ok(p) = ranked {
             candidates.push(p)
         }
     }
     let (tone, score) = sentiment(trend, up, above, all.len(), total);
     if score.is_none() {
-        notes.push("Couverture ou indice insuffisant".into())
+        notes.push("Insufficient coverage or missing benchmark".into())
     }
-    let original = original(area, asof);
+    let original = if use_board {
+        original(area, asof)
+    } else {
+        None
+    };
     let mut baskets = vec![];
     for long in [true, false] {
         let source = original.as_ref().map(|(l, s)| if long { l } else { s });
@@ -332,11 +444,34 @@ pub fn market(area: &str, date: NaiveDate) -> Check<Value> {
         } else {
             candidates.clone()
         };
-        let mut basket = screen::basket(&picks, &rules, trend, long);
+        let mut basket =
+            screen::traced_basket(&picks, &rules, trend, long, |pick, position, reason| {
+                if let Some(record) = audit.get_mut(&pick.symbol) {
+                    record["reason"] = json!(reason);
+                    record["order"] = json!(position);
+                    record["side"] = json!(if long { "long" } else { "short" });
+                }
+            });
         if let Some(names) = source {
             basket
                 .picks
                 .sort_by_key(|p| names.iter().position(|v| v == &p.symbol))
+        }
+        if let Some(names) = source {
+            for (i, t) in names.iter().enumerate() {
+                if let Some(row) = audit.get_mut(t) {
+                    row["sourceRank"] = json!(i + 1);
+                    if row["reason"] == "Outside source shortlist" {
+                        row["reason"] = json!("Direction differs from source")
+                    }
+                }
+            }
+        }
+        for (i, p) in basket.picks.iter().enumerate() {
+            if let Some(row) = audit.get_mut(&p.symbol) {
+                row["rank"] = json!(i + 1);
+                row["paperShares"] = json!(p.shares);
+            }
         }
         basket.flags.extend(notes.clone());
         baskets.push(basket)
@@ -355,7 +490,8 @@ pub fn market(area: &str, date: NaiveDate) -> Check<Value> {
         .collect();
     Ok(
         json!({"area":area,"date":asof,"expected":cutoff,"benchmark":benchmark,"trend":trend,"tone":tone,"score":score,"paths":paths,
-        "up":up,"above":above,"coverage":all.len(),"total":total,"eligible":candidates.len(),"original":original.is_some(),
+        "up":up,"above":above,"coverage":all.len(),"total":total,"eligible":candidates.len(),"original":original.is_some(),"heatmap":heatmap(&all),"rates":rates(&c,area,asof),
+        "headlines":headlines,"audit":{"version":"3.0","from":days[0],"last":asof,"rules":rules,"minVolume":screen::MIN_VOLUME,"minChange":screen::MIN_CHANGE,"maxMove":screen::MAX_MOVE,"rows":audit},
         "open":trading(area,date),"notes":notes,"baskets":baskets}),
     )
 }
@@ -416,7 +552,7 @@ pub fn save(now: DateTime<Utc>) -> Check<Option<PathBuf>> {
         Err(_) => Err(NO_DATA),
     }
 }
-pub fn latest() -> Value {
+pub(crate) fn archives(limit: usize) -> Vec<String> {
     let dir = root().join("briefs");
     let mut entries: Vec<_> = fs::read_dir(dir)
         .into_iter()
@@ -432,12 +568,22 @@ pub fn latest() -> Value {
         .collect();
     entries.sort();
     entries.reverse();
-    entries.truncate(20);
-    json!(entries)
+    entries.truncate(limit);
+    entries
+}
+pub fn latest() -> Value {
+    json!(archives(20))
+}
+pub(crate) fn archived(name: &str) -> Check<Value> {
+    let path = root().join("briefs").join(name);
+    if !path.symlink_metadata().map_err(|_| NO_DATA)?.is_file() {
+        return Err(NO_DATA);
+    }
+    read(&path)
 }
 pub fn view(name: &str) -> Check<Value> {
     if !latest().as_array().unwrap().iter().any(|e| e == name) {
         return Err(NO_DATA);
     }
-    read(&root().join("briefs").join(name))
+    archived(name)
 }

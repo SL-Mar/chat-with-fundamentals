@@ -1,52 +1,121 @@
-# CWF · Chat with Fundamentals
+# Chat with Fundamentals 3.0
 
-Un assistant local pour préparer une séance de swing trading discrétionnaire. Consultez la participation du marché, ouvrez le graphique d’un candidat et vérifiez si ses comptes confortent votre scénario. Vous choisissez les niveaux, le risque et la décision finale. CWF ne possède aucune connexion à un courtier.
+**Describe your trading desk once. Reopen it every morning.**
 
-Cette version française contient le moteur Rust, le serveur local et son interface intégrée. Elle utilise EODHD APIs pour les données financières et Ollama pour les questions en langage naturel. Le briefing et les calculs fonctionnent sans modèle.
+CWF is a local Rust workspace for discretionary swing research over two to five sessions. Ask for a View, inspect how each stock qualified, then decide which setups deserve a closer look. Prices, rankings, triggers, invalidation levels and sizing come from explicit calculations. A local language model can design the layout and comment on the evidence.
 
-## Premier essai
+![Swing watch with five fictional companies, daily candles, return, price, financial ratios and dated headlines](docs/swing-watch.png)
 
-Construisez le programme avec une version stable de Rust prenant en charge l’édition 2024 et un compilateur C pour SQLite intégré.
+*All screenshots show generated examples. Bring your own data for research.*
+
+## Try it in five minutes
+
+Build with stable Rust supporting edition 2024 and a C compiler for the bundled SQLite. Linux is the tested platform. Python 3.11 or later runs the optional practice workspace. The optional research tools use `/usr/bin/python3` on Linux.
 
 ```sh
+git clone https://github.com/SL-Mar/chat-with-fundamentals.git
+cd chat-with-fundamentals
 cargo build --release --locked
+python3 examples/try_cwf.py
+```
+
+1. Select **Find five swing candidates**. Each row combines daily candles, momentum, the closing price, available financial ratios and a dated headline.
+2. Select **Why these?** and enter a symbol. Compare its actual price, turnover, volume and return with the cutoffs. The same panel explains exclusions.
+3. Right-click the canvas or select **+ Block**. Choose **Candlestick**, leave the ticker blank and choose **Weekly**. Select a different row to update the linked chart.
+4. Drag a grip to reorder blocks. The grip menu also offers move up, move down, edit, duplicate and half width.
+5. Open a stock, switch to **Simulation** and try three sessions. Choose **What would invalidate this trend over the next five sessions?** for a rules-based answer with its source.
+
+The practice folder is temporary. Its records disappear when you stop the process. It uses fictional companies, a separate local database and no personal EODHD key. The template and manual editor work without Ollama.
+
+## Start your own workspace
+
+```sh
 ./target/release/chat-with-fundamentals
 ```
 
-Le navigateur s’ouvre sur une adresse privée de `127.0.0.1`. Gardez le terminal ouvert. Utilisez `--no-browser` pour ouvrir le lien vous-même ou `--port 0` pour sélectionner un port libre. Arrêtez le programme avec Ctrl+C.
+Keep this process running. The app binds to `127.0.0.1:8766` and opens a private session in your browser. Use the complete link printed by the program if needed. Keep that session link private. `--no-browser` prints the link, `--port 0` chooses a free port, and `--desktop` uses an available port when the default is occupied. Ctrl+C stops the process.
 
-1. Dans **Données**, choisissez **Exemple public AAPL.US**. Confirmez le chargement des cours et des comptes avec le [jeton de démonstration EODHD](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis). Une connexion Internet est nécessaire. Aucune clé personnelle n’est utilisée.
-2. Survolez les chandeliers et comparez la dernière clôture, le volume relatif et les moyennes à 20 et 50 séances. Vérifiez la date de la dernière observation.
-3. Passez des comptes annuels aux comptes trimestriels. Avec un modèle local installé, demandez « Les flux de trésorerie confirment-ils le résultat net ? ». Ouvrez **Sources chiffrées** pour contrôler les périodes et les données de départ.
-4. Cliquez sur **Créer un scénario**. Renseignez un déclencheur, une invalidation, un objectif, une perte théorique acceptable et une exposition maximale. Inscrivez ce qui vous ferait changer d’avis.
+**Start with one symbol.** Choose **Try AAPL.US** on a fresh install for [EODHD's public demo](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis). It requires internet access. With a personal subscription, select the EODHD connection in the sidebar, enter symbols like `AAPL.US`, `MSFT.US` and `SPY.US`, then review the quota before loading prices or statements. **Getting started** is also available under **More tools**.
 
-Les données de marché et les conversations ne sont pas incluses dans le dépôt. Au démarrage, seule la détection des modèles locaux et la lecture éventuelle des archives configurées sont automatiques.
+**Ad · [Compare EODHD plans](https://eodhd.com/pricing?via=slmar)**
+This is an affiliate link. I may earn a commission on eligible subscriptions. CWF does not require a purchase to try the practice workspace.
 
-## Deux briefings, une décision humaine
+### Configure the local key once
 
-Les heures indiquées sont celles de **Paris** toute l’année. À chaque créneau, CWF lit les deux marchés. Le tableau correspondant au créneau est prioritaire.
+On Linux, CWF reads the personal token from `~/.config/cwf/eodhd.key`. The file must have no group or other permissions. Symlinks are refused. To set up a new file without putting the value in your command history, use Bash.
 
-| Créneau | Marché principal | Référence |
-| --- | --- | --- |
-| 09 h 30 | Euronext Paris | CAC.PA |
-| 15 h 30 | États-Unis | SPY.US |
+```bash
+install -d -m 700 "$HOME/.config/cwf"
+(
+  set -o noclobber
+  umask 077
+  read -rsp 'EODHD token (hidden) ' cwf_token
+  printf '\n'
+  printf '%s\n' "$cwf_token" > "$HOME/.config/cwf/eodhd.key"
+)
+```
 
-Pendant les semaines de décalage entre les changements d’heure américains et européens, 15 h 30 à Paris correspond à 10 h 30 à New York. CWF conserve l’horaire parisien. Les [jours de fermeture de Paris](https://www.euronext.com/en/trading/trading-hours-holidays) et [du NYSE](https://www.nyse.com/trade/hours-calendars) sont renseignés pour 2026 et 2027. Le calendrier des décisions de la [Fed](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) et de la [BCE](https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html) est un instantané à vérifier, limité à septembre 2027.
+Restart CWF. **EODHD connected** means it found a usable local file. It does not check your subscription until you request data. The local token stays out of the browser and the model. For an isolated workspace with `CWF_HOME` set, CWF looks for `eodhd.key` in that folder. When the file is absent, the import dialog can take a temporary key.
 
-**L’heure est celle de préparation du rapport.** Les prix du briefing proviennent de la dernière clôture disponible avant la séance. Un rapport horodaté 09 h 30 ne décrit pas les trente premières minutes de Paris. Chaque tableau montre la date des cours, la couverture et les avertissements. Le week-end, l’application permet de revoir les derniers chiffres. Elle ne produit aucun nouveau bulletin pour un marché fermé.
+| Explicit request | Estimated API credits |
+| --- | ---: |
+| Daily [prices](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) | 1 per symbol |
+| [Financials](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds) or ETF holdings | 10 per symbol |
+| [Headlines](https://eodhd.com/financial-apis/stock-market-financial-news-api) or sector search | 5 per request |
+| [SPY five-minute history](https://eodhd.com/financial-apis/intraday-historical-data-api) | 5 per request |
 
-### Comment lire la sélection
+Check [current limits](https://eodhd.com/financial-apis/api-limits) and your data rights. Opening a View reads local data. Updating a paid source requires confirmation. Missing news means there is no cached coverage for that symbol. It says nothing about whether an event occurred. A date accompanies each available headline.
 
-- Chaque marché affiche jusqu’à cinq longs et cinq shorts indépendants. Les noms manquants restent manquants. Le filtre retient des séries propres et liquides et écarte les opérations sur titre identifiées dans la fenêtre. La référence est exclue.
-- Le classement utilise le rendement sur 21 séances. Les baisses sur cinq séances sont prioritaires pour les shorts. Un rebond bloque le test papier du panier short. Les règles limitent chaque secteur connu à deux titres par sens.
-- La clôture doit atteindre 5 unités de cotation. Sur 20 séances, les médianes minimales sont 50 000 titres et 5 millions échangés. La dernière séance doit représenter au moins 1 million. Les seuils restent des hypothèses de recherche.
-- Si une sélection SLMar Quant datée de la même clôture est configurée, CWF reprend son ordre et revérifie les candidats avec les cours de la base. Sinon, CWF classe les membres de l’univers mensuel directement. Cette seconde voie ignore les contraintes propres au portefeuille SLMar Quant, notamment les positions existantes et les pondérations cibles. La provenance est affichée.
-- Le **sentiment technique** combine quatre votes de même poids. Chaque vote apporte +25, 0 ou −25 selon le signe de la variation de la référence sur une et cinq séances, la majorité des titres en hausse et la majorité au-dessus de leur moyenne à vingt séances. Un score d’au moins +50 est haussier. À −50 ou moins, il est baissier. Entre les deux, la lecture est partagée. Avec moins de 90 % de séries complètes ou sans référence, le score est indisponible. La barre représente la proportion de hausses.
-- Vérifiez séparément les résultats à venir, les dépêches, les opérations sur titres, le spread, le coût et la disponibilité de l’emprunt. Aucune validation automatique de ces conditions. Un classement ne donne pas une probabilité de réussite.
+### Enable local AI
 
-### Sources locales pour les briefings
+Start Ollama at `127.0.0.1:11434` with an installed local model. We tested `qwen3:8b`. Open **Settings** to refresh the model list. CWF checks for local weights and rejects models advertised as remote. For additional configuration see [Ollama local mode](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features). Use `CWF_NO_MODEL=1` for the rules-only path or `CWF_CPU_ONLY=1` to request CPU inference.
 
-La vue automatique nécessite deux bases de cours SQLite compatibles avec le schéma du lecteur de [marché](src/brief.rs). Le programme les ouvre en lecture seule. La collecte et l’actualisation de ces bases restent indépendantes de CWF. Configurez `~/.local/share/cwf/markets.json` en dehors du dépôt. Les chemins ci-dessous sont fictifs.
+Ask in Chat or select **+ New View**. Try these requests with the corresponding data sources connected.
+
+- “Show me the five strongest US momentum stocks for a swing trade, with candles, financials and news.”
+- “Monitor EUR/USD, GBP/USD and the US and French bond yields.”
+- “Create a weekly SPY chart and attach an AI critique.”
+
+Simple momentum requests, linked daily, weekly or monthly charts and named FX pairs with yields work directly, even when the model is busy. For custom Views the same local model handles two roles. It clarifies your intent, then generates a structured View. Rust accepts only known blocks, bounded settings and valid symbol formats. Inspect the saved program under **•••**. Generated instructions cannot run arbitrary code, change the ranking engine, place orders or spend credits. Inspect the result after each edit. **Undo** restores the preceding layout during that session.
+
+**Attach AI** adds a short appraisal of the source block. Its text can be wrong. Check it against the numbers and dates. The daily narrative uses aggregate market signals. Company questions use selected price and financial records, up to three companies and two recent model exchanges. Journal entries and private note text are excluded.
+
+## Build a View
+
+| Block | What you can do |
+| --- | --- |
+| Long momentum, Short momentum | Choose France or the US, 1 to 10 names, and a 5 or 21 session lookback. Audit every inclusion and exclusion. |
+| Watchlist | Compare a fixed list with the same candles, ratios and news. |
+| Candlestick | Pan and zoom daily, weekly or monthly charts. Saved SPY data also supports 5, 15, 30 and 60 minute bars in UTC. The final calendar period may be incomplete. |
+| Fundamentals, News | Inspect ratios and dated sources. Load statements or update headlines when needed. |
+| Monte Carlo, Risk sizing | Compare scenarios, then size a plan using your own risk budget and exposure ceiling. |
+| Pairs | Inspect the price ratio, its population z-score and Pearson correlation of returns on shared observation dates. This does not test cointegration. |
+| Foreign exchange, Macro | Compare [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html), French and US yields and the US 10Y minus 3M spread. ECB cross rates use EUR and are indicative. OHLC candles require a separate price history. |
+| Market briefing, Sector heatmap | Compare both markets or drill into equal-weight sector returns and their constituents. |
+| SPY hourly study | Replay historical one-hour windows against three simple baselines. |
+| Note | Write down a thesis or an exit condition. |
+
+![Fictional stock with local TradingView candles, price levels and a linked question panel](docs/stock-analysis.png)
+
+The chart uses [TradingView Lightweight Charts™](https://www.tradingview.com/lightweight-charts/) bundled locally. It falls back to closes when genuine OHLC data is unavailable.
+
+## Where the rankings come from
+
+The daily briefing shows five longs and five shorts per market when enough stocks qualify. A custom momentum View always uses its saved market and lookback with the monthly universe. An optional same-date paper shortlist can supply membership and display order for the scheduled briefing. CWF labels that source and shows its rank separately. Earlier portfolio exclusions are not inferred.
+
+1. Read up to 1,500 members of the current monthly universe, excluding the benchmark. Require 22 matching sessions, positive closes and volumes, and no flagged rows or splits. Reinvest cash dividends for ranking.
+2. Require a close of at least 5 in listing currency, median 20-day volume of at least 50,000 shares, median 20-day turnover of at least 5 million and latest turnover of at least 1 million. Reject moves above 40% in the ranking window and absolute momentum of 0.005% or less.
+3. Rank positive returns highest first. Rank negative returns lowest first, giving priority to stocks also down over five sessions. Break ties by ticker. Limit each known sector to two names per side.
+4. Paper sizing must allow at least one share. Cap at 0.1% of the smaller of mean 20-day volume and latest volume, and at the smaller of 3% per name or 15% divided by the requested count from a 100,000-unit paper allocation.
+5. Check the setup separately. The close, 20-day and 50-day averages must align and the 20-day average must slope in the same direction over five sessions. A long trigger uses the latest high and invalidation the three-session low. A short reverses the rule. A raw daily move of 15% or more in the 50-session check puts levels on hold. Tracked plans retain their own rules.
+
+The broader score uses one-day and five-day benchmark direction, the fraction advancing and the fraction above the 20-day average. Each contributes +25, 0 or −25, with half the universe as the breadth threshold. A score of +50 or more is bullish. At −50 or less it is bearish. Coverage below 90% or a missing benchmark leaves the score unavailable.
+
+The Rust [market reader](src/brief.rs), [ranking](src/screen.rs) and [technical levels](src/invalidation.rs) are the reference implementation. The separate **Screener** uses your imported series and editable filters. It requires the benchmark and a 126-session pre-month history.
+
+## Full-market setup and schedule
+
+For your own data, a key allows individual imports. Full-market rankings, breadth and yields require separately maintained local SQLite archives. The [example generator](examples/try_cwf.py) shows the required tables. Place `markets.json` in `~/.local/share/cwf/` with paths to your archives.
 
 ```json
 {
@@ -55,9 +124,16 @@ La vue automatique nécessite deux bases de cours SQLite compatibles avec le sch
 }
 ```
 
-Le champ facultatif `boards` désigne le dossier absolu des sélections préexistantes, avec `evaluation.json` et un sous-dossier daté. Seuls les symboles de la sélection du jour sont repris. Pour un autre emplacement, utilisez `CWF_HOME` pour le dossier de travail ou `CWF_MARKETS` pour le fichier de configuration.
+The archives open read-only. Keep ingestion separate. Optional `boards` points to an existing paper selection folder. `CWF_MARKETS` overrides the configuration file and `CWF_HOME` overrides the private working directory. A compatible private `research.json` can reference an existing local research journal. See [workspace](src/workspace.rs). Keep these files outside the checkout.
 
-Le programme vérifie les horaires toutes les 15 secondes lorsqu’il tourne. Une tâche Linux facultative [cwf-brief.timer](desktop/cwf-brief.timer) appelle [cwf-brief.service](desktop/cwf-brief.service) même si le navigateur est fermé. Le service attend l’exécutable `~/.local/bin/cwf` et la configuration standard. Il ne dispose que de sockets Unix et ne télécharge rien. La notification de bureau dépend de `notify-send` et de votre session graphique.
+| Paris time | Saved snapshot |
+| --- | --- |
+| 09:30 | France with both sentiment readings |
+| 15:30 | US with both sentiment readings |
+
+These are last-close snapshots. Check the displayed trading date, holiday and stale-price warnings. The Paris clock stays fixed through daylight-saving transitions. The built-in [Paris](https://www.euronext.com/en/trading/trading-hours-holidays) and [NYSE](https://www.nyse.com/trade/hours-calendars) closure lists cover 2026 and 2027. Verify the [Fed](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) and [ECB](https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html) schedules after September 2027.
+
+The app checks the clock while running. On Linux, this optional user timer stores the first snapshot during each five-minute slot while the user manager is active. The timer never calls the model or the internet. Opening Chat or the briefing generates commentary from the measured snapshot when Ollama is available.
 
 ```sh
 install -d ~/.local/bin ~/.config/systemd/user
@@ -68,45 +144,31 @@ systemctl --user enable --now cwf-brief.timer
 systemctl --user list-timers cwf-brief.timer
 ```
 
-Pour désactiver la tâche, utilisez `systemctl --user disable --now cwf-brief.timer`. L’ordinateur et le gestionnaire de services utilisateur doivent être actifs. Les séances manquées ne sont pas reconstruites après coup. Le premier bulletin enregistré dans les cinq minutes du créneau est conservé dans `~/.local/share/cwf/briefs`. Les vingt derniers sont disponibles dans le menu du briefing. Ces fichiers privés contiennent des prix et des symboles.
+## What improves over time
 
-## Créer son propre screener
+**Journal → Briefing review** compares the first two names with the whole equal-weight side at two to five later closes. Filter by initial market sentiment. It uses saved snapshots, excludes incomplete paths and shows the sample size. Rules only change through explicit edits.
 
-Le screener personnel fonctionne aussi sans les deux bases locales. Dans **Données**, saisissez vos symboles ou sélectionnez des composantes d’un ETF ou un secteur américain. Utilisez des codes comme `AAPL.US` et `MC.PA`. Ajoutez la référence du marché pour contrôler sa tendance. Le filtre par secteur s’applique quand la classification est disponible. Les séries de cours seules ne fournissent pas toujours cette information.
+**Monte Carlo** resamples historical returns in three-session blocks across 10,000 seeded paths. A barrier test checks which closing level was reached first. Scenario frequencies depend on the input sample. They cannot establish future profitability.
 
-| Requête EODHD APIs | Coût estimé en unités |
-| --- | --- |
-| Historique quotidien | 1 par titre |
-| Comptes et valorisation | 10 par titre |
-| Composition d’un ETF | 10 par recherche |
-| Secteur américain | 5 par recherche |
+**SPY hourly study** fits a ridge model on 60 to 120 earlier sessions. It compares next-hour errors with an unchanged price, the historical mean and continuation. Only complete windows enter the test. The study is historical, has a limited exchange calendar and never feeds the daily ranking.
 
-Vérifiez les [limites officielles](https://eodhd.com/financial-apis/api-limits) et les droits de votre abonnement. Commencez par les cours, puis ajoutez les comptes des titres que vous souhaitez examiner. Chaque lot demande confirmation. Une interruption conserve les réponses déjà reçues. La clé doit être saisie à nouveau.
+## Privacy and limitations
 
-**Publicité · [Comparer les offres EODHD APIs](https://eodhd.com/pricing?via=slmar)**
+- View definitions, private notes and explicitly cached block data are stored on this machine in `views.sqlite`. Briefings and SPY history are under `briefs/` and `studies/`. These are private local files without application-level encryption.
+- Imported datasets can optionally persist in the current browser profile. Browser storage is specific to the port. A configured private journal is separate. Clearing browser storage leaves the View library and saved archives intact.
+- Use only a trusted personal device. Do not expose the loopback server directly to a network, commit provider data or share a session link.
+- CWF does not connect to a broker. Simulations omit costs, borrow availability, gaps at execution and slippage. [A stop price does not guarantee a fill](https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-15).
 
-Lien affilié. Je peux recevoir une commission sur un abonnement éligible. Vous pouvez également utiliser un compte existant.
+## Verify a build
 
-Le screener personnel classe les titres par valeur médiane échangée sur 63 observations positives avant le mois étudié. Il exige 100 observations dans les 126 séances précédentes. La liste active d’un ETF peut introduire un biais de survivance dans un test passé. Les paramètres du screener ne changent pas le briefing automatique.
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --release --locked
+python3 -B desk/tests/swing.py target/release/chat-with-fundamentals
+```
 
-## Interroger les comptes avec Ollama
+The browser check uses Playwright and Chromium. It generates fictional prices, ratios and headlines in a temporary workspace. It checks linked blocks, drag and drop, persistence, the audit, layout, charts, simulation and journal on desktop and phone-sized screens.
 
-Lancez Ollama localement sur `127.0.0.1:11434` avec un modèle déjà installé. Le test de référence utilise `qwen3:8b`. Dans **Réglages**, vérifiez le modèle détecté. CWF exclut les modèles déclarés distants et vérifie la présence des poids locaux. Pour désactiver également les fonctions cloud dans Ollama, consultez la [configuration officielle du mode local](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
-
-Le contexte contient au maximum trois sociétés, trois périodes par société, les ratios actuels, les indicateurs techniques disponibles, la question et les deux derniers échanges. Le modèle sélectionne les champs à citer. Rust vérifie leur présence et restitue les montants, dates et unités à partir de la fiche. Le commentaire du modèle peut rester inexact ou omettre une limite importante. Aucune exécution de code produit par le modèle.
-
-Les comptes proviennent des [états financiers EODHD APIs](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds). Les trois tableaux sont rapprochés par date de clôture. Les taux annuels comparent deux périodes distantes de 350 à 380 jours, avec une base positive. Les dates de publication connues sont distinguées des dates de clôture. Une donnée absente reste indisponible. Le score F est une approximation sur neuf critères, calculée uniquement si les données nécessaires sont présentes. L’absence d’émission est approchée par la variation des actions en circulation. Les ratios actuels ne sont jamais présentés comme une valorisation historique.
-
-## Risque, confidentialité et tests
-
-La taille théorique est la plus petite des deux quantités entières permises par le budget de risque et l’exposition maximale. La distance entre l’entrée et l’invalidation détermine le risque par titre. Le mouvement visé divisé par cette distance donne le multiple R. [Un stop ne garantit pas le prix d’exécution](https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-15).
-
-Les paniers sont des expériences indépendantes. Les tests comparent les clôtures brutes à l’horizon fixé. Ils excluent les coûts, l’emprunt, les dividendes, le glissement, la fiscalité et les effets de change. Les résultats restent hypothétiques. La fenêtre de prix importée est limitée. Une séance manquante ou une révision peut interrompre le calcul.
-
-- **Par défaut**, cours importés, scénarios et notes restent en mémoire. Activez leur conservation dans **Réglages** pour les retrouver dans le même profil et sur le même port. La base du navigateur ne chiffre pas ces données.
-- **Ne partagez pas** l’adresse de session, les clés, les traces réseau, les notes ou les bulletins privés. La clé passe par le serveur local puis par HTTPS vers EODHD. Le programme ne l’enregistre pas. Les conversations restent dans l’onglet.
-- **Tests hors ligne** avec `cargo test --locked`. Les données de test sont fictives. Les scénarios couvrent le calendrier, les deux horaires, les garde-fous du screener, les unités, les profils d’entreprise, la confidentialité et les simulations.
-
-La [v2 historique](legacy/v2/README.md) reste disponible à titre de référence. Elle ne fait pas partie du programme exécuté. La v3 se concentre sur la préparation de séance et le suivi discrétionnaire. Elle ne reprend pas l’exécution libre de Python, les modèles hébergés, l’entraînement ML ou le stockage intrajournalier de la v2.
-
-[Licence Apache 2.0](LICENSE.md)
+The application is licensed under [Apache 2.0](LICENSE.md). See [NOTICE](NOTICE) for bundled components. The old web stack in [legacy/v2](legacy/v2/) is retained for reference and is outside the Rust build.

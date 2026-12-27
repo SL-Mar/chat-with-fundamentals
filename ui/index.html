@@ -1,50 +1,70 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0a1119" />
+    <meta name="theme-color" content="#101010" />
     <title>CWF · Chat with Fundamentals</title>
-    <link rel="icon" href="data:," />
+    <link rel="icon" href="/assets/icon.svg" />
+    <link rel="manifest" href="/assets/manifest.webmanifest" />
     <link rel="stylesheet" href="/style.css" />
+    <script defer src="/assets/charts.js"></script>
+    <script defer src="/assets/chart.js"></script>
+    <link rel="stylesheet" href="/assets/views.css" />
+    <script defer src="/assets/views.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
-    <header>
-      <div class="shell top">
-        <button class="brand" data-act="brief" aria-label="Chat with Fundamentals">
-          <svg
-            viewBox="0 0 42 42"
-            width="38"
-            height="38"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="3"
-          >
+    <header id="rail">
+      <div class="rail-logo">
+        <button class="brand" data-act="home" aria-label="Chat with Fundamentals">
+          <svg viewBox="0 0 42 42" width="38" height="38" fill="none" stroke="currentColor" stroke-width="3">
             <path d="M32 29A16 16 0 1 1 34 12" />
             <path d="M14 26V17M21 28V12M28 24V16M35 32V21" /></svg
-          >CWF
+          ><span>Chat with<br />Fundamentals</span></button
+        ><button data-act="rail" class="ghost" title="Collapse sidebar" aria-label="Collapse sidebar">
+          ◧
         </button>
-        <nav aria-label="Navigation">
-          <button data-nav="brief" data-act="brief">Briefing</button>
-          <button data-nav="company" data-act="company">Analyse</button>
-          <button data-nav="screen" data-act="screen">Screener</button>
-          <button data-nav="journal" data-act="journal">Journal</button>
-        </nav>
-        <div class="actions">
-          <button id="status" data-act="settings" class="ghost">Ollama</button
-          ><button class="primary" data-act="data">+ Données</button>
-        </div>
+      </div>
+      <nav aria-label="Workspace">
+        <button data-nav="home" data-act="home"><i>✧</i> Chat</button>
+        <button data-nav="brief" data-act="brief"><i>◫</i> Market briefing</button>
+        <button data-nav="journal" data-act="journal"><i>▤</i> Journal</button>
+      </nav>
+      <div class="side-label">
+        Views<button data-act="newView" title="New View" aria-label="New View">+</button>
+      </div>
+      <div id="viewList"></div>
+      <div class="rail-end">
+        <details id="extras">
+          <summary aria-label="Research tools">••• &nbsp; More tools</summary>
+          <div class="toolmenu">
+            <button data-act="watchlist">Watchlist</button>
+            <button data-nav="screen" data-act="screen">Screener</button>
+            <button data-nav="trends" data-act="trends" hidden>Trends</button>
+            <button data-nav="desk" data-act="desk" hidden>Decisions</button>
+            <button data-nav="shipping" data-act="shipping" hidden>Shipping</button>
+            <button data-act="study">SPY hourly study</button>
+            <button data-act="guide">Getting started</button>
+            <button data-act="fullscreen">Full screen</button>
+          </div>
+        </details>
+        <button data-act="data" id="connection">+ Connect EODHD</button>
+        <button id="status" data-act="settings" title="Settings and privacy">Settings</button>
       </div>
     </header>
+    <button id="railShow" data-act="rail" aria-label="Open sidebar">☰</button>
+    <button id="backdrop" data-act="rail" aria-label="Dismiss sidebar"></button>
+    <div id="blockMenu" hidden></div>
     <main class="shell">
       <div id="alert" role="alert" hidden></div>
-      <div id="main"><p>Lecture des marchés locaux…</p></div>
-      <noscript>Activez JavaScript dans votre navigateur.</noscript>
+      <div id="main"><p>Reading local markets…</p></div>
+      <noscript>Enable JavaScript in your browser.</noscript>
     </main>
+    <section id="research" aria-label="Market tracking" hidden></section>
     <footer class="shell">
-      <span>Chat with Fundamentals · Recherche personnelle · Aucun ordre transmis</span
-      ><button data-act="settings" class="link">Réglages et confidentialité</button>
+      <span>Chat with Fundamentals · Personal research · No orders sent</span
+      ><button data-act="settings" class="link">Settings and privacy</button>
     </footer>
     <dialog id="modal" aria-labelledby="modalHeading"></dialog>
     <div id="notice" role="status" hidden></div>

@@ -1,0 +1,38 @@
+# Euronext Paris sleeve. Paper money only. Changing this file changes the fund: its hash is in every book.
+name = "fr"
+market = "fr"
+capital = 100000 # USD scenario budget. Convert to EUR before simulation.
+benchmark = "CAC"        # Amundi CAC 40 index fund
+restricted = []
+
+[universe]
+top = 150                # the most traded shares only: smaller Paris names cannot absorb the orders
+min_price = 5.0
+
+[pods]                   # no earnings pod: estimate coverage on Paris is not verified
+momentum = 1.0
+earnings_drift = 0.0
+
+[overlay]
+long_yield = "FR10Y.GBOND"
+short_yield = ""
+
+[limits]
+name = 0.035             # thirty names share the book: 3.3 % each
+sector = 0.25
+gross = 0.98
+adv = 0.05
+band = 0.0025
+drawdown_half = 0.05
+drawdown_flat = 0.10
+
+[costs]
+bps = 10
+thin_bps = 20
+buy_tax = 0.004          # French financial transaction tax on purchases
+buy_tax_top = 120        # stand-in for "market value above 1 billion EUR": the 120 most traded shares
+borrow = 0.005
+
+[gates]
+coverage = 0.98
+max_jump = 0.40

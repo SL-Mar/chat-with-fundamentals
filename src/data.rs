@@ -12,21 +12,21 @@ pub async fn receive(req: RequestBuilder, max: usize) -> Check<Value> {
     let mut res = req
         .send()
         .await
-        .map_err(|_| "Service indisponible ou délai dépassé.")?;
+        .map_err(|_| "Service unavailable or timed out.")?;
     match res.status().as_u16() {
         200 => (),
-        401 | 403 => return Err("Accès refusé. Vérifiez la clé et votre abonnement."),
-        402 | 429 => return Err("Quota ou accès au service insuffisant."),
-        _ => return Err("Requête refusée. Vérifiez le symbole, le modèle et la couverture."),
+        401 | 403 => return Err("Access denied. Check the key and your subscription."),
+        402 | 429 => return Err("Insufficient quota or service access."),
+        _ => return Err("Request rejected. Check the symbol, model and data coverage."),
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = res.chunk().await.map_err(|_| "Réponse interrompue.")? {
+    while let Some(chunk) = res.chunk().await.map_err(|_| "Response interrupted.")? {
         if bytes.len() + chunk.len() > max {
-            return Err("Réponse trop volumineuse.");
+            return Err("Response too large.");
         }
         bytes.extend(chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| "Format de réponse inattendu.")
+    serde_json::from_slice(&bytes).map_err(|_| "Unexpected response format.")
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,16 +39,18 @@ pub struct Request {
 }
 pub fn validate(r: &Request) -> Check<()> {
     if !r.confirmed {
-        return Err("Confirmation requise.");
+        return Err("Confirmation required.");
     }
     let units = match r.action.as_str() {
         "prices" => 1,
+        "news" => 5,
+        "spy_hour" if r.target == "SPY.US" => 5,
         "accounts" | "etf" => 10,
         "sector" => 5,
-        _ => return Err("Source inconnue."),
+        _ => return Err("Unknown source."),
     };
     if units != r.units {
-        return Err("Le quota confirmé ne correspond pas à la demande.");
+        return Err("The request exceeds or differs from the confirmed quota.");
     }
     if r.action == "sector" {
         if !matches!(
@@ -65,15 +67,15 @@ pub fn validate(r: &Request) -> Check<()> {
                 | "Communication Services"
                 | "Real Estate"
         ) {
-            return Err("Secteur non reconnu.");
+            return Err("Unknown sector.");
         }
     } else if !symbol(&r.target) {
-        return Err("Utilisez le format AAPL.US ou MC.PA.");
+        return Err("Use a symbol such as AAPL.US or MC.PA.");
     }
     if r.key == "demo"
         && (r.target != "AAPL.US" || !matches!(r.action.as_str(), "accounts" | "prices"))
     {
-        return Err("La démonstration utilise AAPL.US.");
+        return Err("The demo uses AAPL.US.");
     }
     if !(3..=160).contains(&r.key.len())
         || !r
@@ -81,10 +83,10 @@ pub fn validate(r: &Request) -> Check<()> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
     {
-        return Err("Clé EODHD invalide.");
+        return Err("Invalid EODHD key.");
     }
     if r.key.len() > 7 && r.target.contains(&r.key) {
-        return Err("Ne saisissez pas une clé dans le champ symbole.");
+        return Err("Keep the API key out of the symbol field.");
     }
     Ok(())
 }
@@ -128,15 +130,41 @@ pub fn discovery(v: &Value, etf: bool) -> Check<Value> {
     rows.retain(|row| seen.insert(row.0.clone()));
     rows.truncate(50);
     if rows.is_empty() {
-        return Err("Aucun titre compatible dans cette sélection.");
+        return Err("No supported symbols in this selection.");
     }
     Ok(json!(rows))
 }
 pub async fn load(client: &Client, mut r: Request) -> Check<Value> {
-    validate(&r)?;
+    if !r.confirmed {
+        return Err("Confirmation required.");
+    }
+    if r.key.is_empty() {
+        r.key = crate::credential::local()
+            .ok_or("Connect EODHD to load this data.")?
+            .to_string();
+    }
+    let valid = validate(&r);
     let secret = Zeroizing::new(std::mem::take(&mut r.key));
+    valid?;
     let name = &r.target;
     let req = match r.action.as_str() {
+        "news" => client
+            .get(format!("{API}/news"))
+            .query(&[("s", name.as_str()), ("limit", "15")]),
+        "spy_hour" => {
+            let end = Utc::now()
+                .date_naive()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp()
+                - 1;
+            client.get(format!("{API}/intraday/SPY.US")).query(&[
+                ("from", (end - 540 * 86400).to_string()),
+                ("to", end.to_string()),
+                ("interval", "5m".into()),
+            ])
+        }
         "accounts" => client.get(format!("{API}/v1.1/fundamentals/{name}")),
         "prices" => {
             let now = Utc::now().date_naive();
@@ -159,24 +187,72 @@ pub async fn load(client: &Client, mut r: Request) -> Check<Value> {
                 ("sort", "market_capitalization.desc"),
             ])
         }
-        _ => return Err("Source inconnue."),
+        _ => return Err("Unknown source."),
     };
     let res = receive(
         req.timeout(Duration::from_secs(30))
             .query(&[("api_token", secret.as_str()), ("fmt", "json")]),
-        12_000_000,
+        if r.action == "spy_hour" {
+            24_000_000
+        } else {
+            12_000_000
+        },
     )
     .await?;
     let out = match r.action.as_str() {
+        "news" => json!(crate::news::clean(
+            &res,
+            &Utc::now().date_naive().to_string()
+        )),
+        "spy_hour" => {
+            if res.to_string().contains(secret.as_str()) {
+                return Err("Response hidden to protect the API key.");
+            }
+            let mut bars = res;
+            let list = bars.as_array_mut().ok_or("Expected an intraday series.")?;
+            list.retain(|b| {
+                ["timestamp", "open", "high", "low", "close", "volume"]
+                    .iter()
+                    .all(|k| b[k].is_number())
+            });
+            return tokio::task::spawn_blocking(move || crate::hourly::study("download", bars))
+                .await
+                .map_err(|_| "Study interrupted.")?;
+        }
         "accounts" => json!(accounts::profile(name, &res)?),
         "prices" => {
             let rows = accounts::bars(&res)?;
-            json!({"tape":crate::swing::tape(&rows)?,"bars":rows})
+            json!({"tape":crate::swing::tape(&rows)?,"bars":rows,
+              "review":crate::invalidation::standalone(&r.target,&rows).unwrap_or_else(|e|json!({"problem":e}))})
         }
         _ => discovery(&res, r.action == "etf")?,
     };
     if secret.len() >= 8 && out.to_string().contains(secret.as_str()) {
-        return Err("Réponse masquée pour protéger la clé.");
+        return Err("Response hidden to protect the API key.");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hourly_requires_exact_consent_and_symbol() {
+        let mut req = Request {
+            action: "spy_hour".into(),
+            target: "SPY.US".into(),
+            units: 5,
+            key: "fixture".into(),
+            confirmed: true,
+        };
+        assert!(validate(&req).is_ok());
+        req.confirmed = false;
+        assert!(validate(&req).is_err());
+        req.confirmed = true;
+        req.units = 1;
+        assert!(validate(&req).is_err());
+        req.units = 5;
+        req.target = "QQQ.US".into();
+        assert!(validate(&req).is_err());
+    }
 }

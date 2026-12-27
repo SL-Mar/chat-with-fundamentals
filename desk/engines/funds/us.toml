@@ -1,0 +1,38 @@
+# United States sleeve. Paper money only. Changing this file changes the fund: its hash is in every book.
+name = "us"
+market = "us"            # eodhd-lean-lake market key
+capital = 100000
+benchmark = "SPY"        # index fund used for the trend condition and the hedge
+restricted = []          # codes the fund never trades
+
+[universe]
+top = 1000               # shares kept, ranked by value traded, decided month by month
+min_price = 5.0
+
+[pods]                   # share of the long book given to each strategy
+momentum = 0.6
+earnings_drift = 0.4
+
+[overlay]                # yield series for the curve condition and the return on cash ("" = not used)
+long_yield = "US10Y.GBOND"
+short_yield = "US3M.GBOND"
+
+[limits]
+name = 0.03              # one share, as a part of the fund
+sector = 0.25
+gross = 0.98             # long book; the rest covers costs
+adv = 0.05               # one order, as a part of the 20-day average volume
+band = 0.0025            # no trade for a difference smaller than this part of the fund
+drawdown_half = 0.05
+drawdown_flat = 0.10
+
+[costs]
+bps = 10                 # one way, upper half of the universe by value traded
+thin_bps = 20            # lower half
+buy_tax = 0.0
+buy_tax_top = 0          # the tax applies to the first N shares of the universe
+borrow = 0.005           # a year, on the hedge
+
+[gates]
+coverage = 0.98          # share of the last session's value traded that must have a bar today
+max_jump = 0.40          # close-to-close move allowed without a corporate action

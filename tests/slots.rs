@@ -52,6 +52,8 @@ fn fixtures(dir: &Path, area: &str) {
             .unwrap();
         }
     }
+    tx.execute("UPDATE bars SET volume=100 WHERE code='MOCK14'", [])
+        .unwrap();
     tx.commit().unwrap()
 }
 #[test]
@@ -85,8 +87,35 @@ fn scheduled_publications_are_private_and_not_replaced() {
         assert_eq!(report[area]["total"], 14);
         assert!(report[area]["score"].is_number());
         assert_eq!(report[area]["original"], false);
+        let audit = &report[area]["audit"]["rows"];
+        let excluded = if area == "fr" {
+            "MOCK14.PA"
+        } else {
+            "MOCK14.US"
+        };
+        assert_eq!(audit[excluded]["reason"], "Median volume below 50,000");
+        assert_eq!(audit[excluded]["volume"], 100.);
+        assert!(audit[excluded]["rank"].is_null());
+        assert_eq!(
+            audit
+                .as_object()
+                .unwrap()
+                .values()
+                .filter(|x| x["reason"] == "Below selection cutoff")
+                .count(),
+            3
+        );
         for b in report[area]["baskets"].as_array().unwrap() {
-            assert_eq!(b["picks"].as_array().unwrap().len(), 5)
+            assert_eq!(b["picks"].as_array().unwrap().len(), 5);
+            for (i, p) in b["picks"].as_array().unwrap().iter().enumerate() {
+                let audit = &report[area]["audit"]["rows"][p["symbol"].as_str().unwrap()];
+                assert_eq!(audit["rank"], i + 1);
+                assert_eq!(audit["reason"], "Selected");
+                assert_eq!(audit["side"], b["side"]);
+                assert_eq!(audit["volume"], 300000.);
+                assert_eq!(audit["turnover"], p["turnover"]);
+                assert_eq!(audit["momentum"], p["momentum"]);
+            }
         }
         assert!(brief::save(at(hour, 31)).unwrap().is_none());
         assert_eq!(fs::read(&path).unwrap(), old);
@@ -97,6 +126,14 @@ fn scheduled_publications_are_private_and_not_replaced() {
         }
     }
     assert_eq!(brief::latest().as_array().unwrap().len(), 2);
+    let review = chat_with_fundamentals::review::review(3, at(14, 32).date_naive()).unwrap();
+    let rows = review["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(
+        rows.iter()
+            .all(|r| r["pending"] == 1 && r["count"] == 0 && r["all"].is_null())
+    );
+    assert_eq!(review["rejected"], 0);
     assert!(brief::view("../markets.json").is_err());
     let stale = brief::market("us", NaiveDate::from_ymd_opt(2026, 12, 29).unwrap()).unwrap();
     assert_ne!(stale["date"], stale["expected"]);

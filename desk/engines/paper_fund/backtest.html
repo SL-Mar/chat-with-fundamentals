@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>SLMar Quant · Backtesting desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a111b;color:#e9f1fb;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1160px,94%);margin:auto;padding-bottom:48px}header,.row,.keys{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:21px 0;border-bottom:1px solid #293849}header strong{font-size:19px;letter-spacing:-.6px}header b{color:#56e0bf}
+small,.cap,th{font:600 11px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1.2px;color:#99aec4}
+small{color:#ffcb78;background:#332b21;padding:6px 12px;border-radius:4px}h1{font-size:clamp(25px,4vw,36px);letter-spacing:-1.3px;margin:20px 0 0}
+h2{font-size:17px;margin:0}p{margin:5px 0;color:#a6bad0}.intro{margin:3px 0 20px}
+section,article{background:#101d2b;border:1px solid #26384a;border-radius:12px;margin:14px 0;padding:19px 22px}
+select{background:#192c40;border:1px solid #40607e;border-radius:6px;color:white;font:inherit;padding:8px;max-width:100%}
+.keys{justify-content:flex-start;font-size:13px;margin:15px 0 0;gap:20px;color:#c5d6e5}
+i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}
+svg{display:block;width:100%;height:265px}svg text{font:12px ui-monospace,monospace;fill:#9eb3c9}
+input{width:100%;accent-color:#58dec3;cursor:pointer;margin:0}output{color:#dae9f9;font:13px/1.6 ui-monospace,monospace}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}article{margin:0;min-width:0}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;margin-top:12px}th,td{padding:10px;text-align:right;border-top:1px solid #23384a}td:first-child,th:first-child{text-align:left}
+tr.active{background:#1b3245}button{background:none;font:inherit;color:inherit;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#578098}
+.pos{color:#5ce1c4}.neg{color:#ff968a}.sub{color:#98b0c9;font-size:13px}.split{display:flex;justify-content:space-between;gap:12px;margin-top:8px}
+details{margin-top:20px;font-size:14px;overflow-wrap:anywhere}summary{cursor:pointer;color:#a6c3e3}code{color:#a6bad0}
+@media(max-width:720px){.grid{grid-template-columns:1fr}section,article{padding:14px}svg{height:215px}.keys{gap:9px}thead{display:none}tr{display:grid;grid-template-columns:1fr 1fr;padding:10px;border-top:1px solid #293849}td{border:none;text-align:left;padding:5px}td:first-child{grid-column:span 2;font-weight:600}td[data-title]::before{content:attr(data-title);display:block;text-transform:uppercase;letter-spacing:1px;font-size:10px;color:#99aec4}}
+
+#segments{display:flex;height:13px;border-radius:4px;overflow:hidden;margin:13px 0}
+#budget{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:14px}
+#regime{font-weight:700;color:#61dcc4;text-transform:capitalize}
+#signals{margin:8px 0}
+#exposure{font-size:14px;color:#c2d5ec}
+</style></head>
+<body><main>
+<header><strong><b>▥</b> SLMar Quant &nbsp; <span class="cap">Research floor</span></strong><small id="mode"></small></header>
+<h1>Backtesting desk</h1><p class="intro" id="period"></p>
+<section><div class="row"><h2>Return after costs</h2><select id="choice" aria-label="Strategy to compare"></select></div>
+<p id="finding"></p><div class="keys" id="keys"></div>
+<svg id="plot" role="img" aria-label="Cumulative returns from the scoring date"></svg>
+<input type="range" id="cursor" aria-label="Inspect close"><output id="readout" for="cursor"></output></section>
+<section id="allocation" hidden>
+<div class="row"><h2>Capital allocation &nbsp; <span class="cap" id="decision"></span></h2><span id="regime"></span></div>
+<p id="signals"></p><div id="segments"></div><div id="budget"></div>
+<p id="exposure"></p>
+<p class="sub">Budgets precede the fund’s long limit and risk checks. The breakout reserve stays in cash.
+No earnings or ETF hedge trades in these portfolios. The projected orders can first fill at the next open.</p></section>
+<section><h2>Portfolio comparison</h2>
+<div class="scroll"><table><thead><tr><th>Portfolio</th><th>Return</th><th>vs control</th><th>vs proxy</th><th>Drawdown</th><th>Volatility¹</th><th>Traded²</th></tr></thead><tbody id="results"></tbody></table></div>
+<p class="sub">¹ Annualised daily volatility. &nbsp; ² Purchases plus sales divided by opening portfolio value. Gaps are in percentage points.</p></section>
+<div class="grid"><article><h2 id="attrib"></h2><p class="sub">Contributions to return in percentage points</p><div id="flows"></div></article>
+<article><h2>Does the difference persist?</h2><p class="sub" id="control"></p><div id="blocks"></div><p id="committee"></p></article></div>
+<details><summary>Method and reproducibility</summary><p id="method"></p><div id="hashes"></div></details>
+</main><script id="payload" type="application/json">__REPORT__</script>
+<script>
+"use strict"
+const el=id=>document.getElementById(id), d=JSON.parse(el("payload").textContent), books=d.books
+const names=Object.keys(books), offset=d.days.indexOf(d.score), days=d.days.slice(offset)
+const signed=x=>(x>0?"+":"")+(100*x).toFixed(2), pct=x=>x==null?"n/a":signed(x)+"%", gap=x=>signed(x)+" pp"
+const color=x=>x<0?"neg":x>0?"pos":""
+function add(parent,tag,text,cls=""){const n=document.createElement(tag); n.textContent=text;n.className=cls;parent.append(n);return n}
+function pair(id,label,x){const row=add(el(id),"div","","split");add(row,"span",label);add(row,"b",gap(x),color(x))}
+el("mode").textContent=d.synthetic?"Synthetic market · Simulation":"Historical simulation · Paper only"
+el("period").textContent=d.market.toUpperCase()+"  /  "+d.score+" to "+days.at(-1)+"  /  "+(days.length-1)+" daily returns  /  "+names.length+" portfolios"
+const choice=el("choice"), cursor=el("cursor"), svg=el("plot")
+cursor.min=0;cursor.max=days.length-1;cursor.value=cursor.max
+for(const name of names){
+ const b=books[name],s=b.stats, row=add(el("results"),"tr","");row.id="row-"+name
+ if(name==="rules")add(row,"td",b.label)
+ else {choice.add(new Option(b.label,name));add(add(row,"td",""),"button",b.label).onclick=()=>{choice.value=name;render()}}
+ add(row,"td",pct(s.return),color(s.return));const relative=add(row,"td",name==="rules"?"·":gap(s.delta),color(s.delta))
+ if(name!=="rules"&&Object.values(books).some(x=>x.allocation))add(relative,"div","vs "+books[s.control].label,"sub")
+ add(row,"td",gap(s.vs_proxy),color(s.vs_proxy));add(row,"td",pct(s.max_drawdown))
+ add(row,"td",s.annual_volatility==null?"n/a":(s.annual_volatility*100).toFixed(2)+"%")
+ add(row,"td",s.traded_to_initial_nav.toFixed(2)+"×")
+}
+for(const row of el("results").rows)for(const cell of Array.from(row.cells).slice(1))cell.dataset.title=document.querySelectorAll("th")[cell.cellIndex].textContent
+choice.value=names.at(-1)
+const normalize=a=>a.slice(offset).map(v=>v/a[offset]-1)
+function allocation(b,day){
+ const a=b.allocation?.[day]
+ el("allocation").hidden=!a
+ if(!a)return
+ el("decision").textContent=day
+ el("regime").textContent=a.regime+"  /  Risk brake "+a.brake
+ const s=a.signals, pc=x=>(100*x).toFixed(1)+"%"
+ if(a.raw)el("regime").textContent+="  /  Signal "+a.raw+" · "+a.streak+"/3"
+ el("signals").textContent=s.observed?
+  "US close "+s.observed+"   ·   VIX "+s.vix.toFixed(2)+"   ·   Monthly futures "+s.vx1[1].toFixed(2)+" → "+s.vx2[1].toFixed(2)+"   ·   "+pct(s.vx_slope)+(s.vx_slope<0?" backwardation":s.vx_slope===0?" flat":" contango")+
+  (s.rate?"   ·   "+s.rate+" slopes "+s.slopes_bp.join(" / ")+" bp   ·   Five-session changes "+s.changes_bp.join(" / ")+" bp"+(s.shock?"   ·   Rate shock":""):"   ·   VIX only"):
+  "Fixed neutral weights throughout the replay"
+ el("segments").replaceChildren();el("budget").replaceChildren()
+ for(const [label,n,col] of [["Low beta",a.low_beta,"#56e0bf"],["Momentum",a.momentum,"#80adff"],["Breakout reserve",a.breakout_reserve,"#f6bf72"],["Cash",a.cash,"#9f9cbf"]]){
+   const segment=add(el("segments"),"div","")
+   segment.style.width=pc(n);segment.style.background=col
+   const item=add(el("budget"),"span","");add(item,"i","").style.background=col
+   add(item,"span",label+"  "+pc(n))
+ }
+ el("exposure").textContent="Equities held at close "+pc(a.held)+"   ·   Target after risk "+pc(a.target)+"   ·   Projected after orders "+pc(a.projected)
+}
+function draw(){
+ const b=books[choice.value], c=books[b.stats.control], k=+cursor.value
+ allocation(b,days[k])
+ const lines=[[b.label,normalize(b.path.map(p=>p[1])),"#56e0bf"],[c.label,normalize(c.path.map(p=>p[1])),"#80adff"],[d.proxy+" proxy",normalize(d.index),"#f6bf72"]]
+ const vals=lines.flatMap(a=>a[1]), lo=Math.min(...vals), hi=Math.max(...vals), span=hi-lo||.001
+ const w=svg.clientWidth,h=svg.clientHeight,x=i=>65+(w-80)*i/(days.length-1),y=v=>19+(hi-v)*(h-55)/span
+ function shape(tag,attrs,t=""){const n=document.createElementNS("http://www.w3.org/2000/svg",tag)
+ for(const [a,v] of Object.entries(attrs))n.setAttribute(a,v);n.textContent=t;svg.append(n)}
+ svg.replaceChildren();el("keys").replaceChildren()
+ for(let i=0;i<5;i++){const v=hi-span*i/4
+ shape("line",{x1:65,x2:w-15,y1:y(v),y2:y(v),stroke:"#293e53"})
+ shape("text",{x:1,y:y(v)+4},(100*v).toFixed(2)+"%")}
+ for(const i of [0,days.length-1])shape("text",{x:x(i),y:h-9,"text-anchor":i?"end":"start"},days[i])
+ shape("line",{x1:x(k),x2:x(k),y1:10,y2:h-33,stroke:"#72879e","stroke-dasharray":"3 4"})
+ for(const [label,a,col] of lines){
+ const key=add(el("keys"),"span","");add(key,"i","").style.background=col;add(key,"span",label)
+ shape("polyline",{points:a.map((v,i)=>[x(i),y(v)].join(",")).join(" "),stroke:col,fill:"none","stroke-width":2.4})
+ shape("circle",{cx:x(k),cy:y(a[k]),r:4,fill:col})}
+ el("readout").textContent=days[k]+"  ·  "+lines.map(([label,a])=>label+" "+pct(a[k])).join("   /   ")
+}
+function render(){
+ const name=choice.value,b=books[name],s=b.stats,target=books[s.control].label
+ for(const n of names)el("row-"+n).classList.toggle("active",name===n)
+ el("finding").textContent=b.finding
+ el("attrib").textContent=b.label;el("flows").replaceChildren()
+ for(const [key,v] of Object.entries(s.contribution))pair("flows",key[0].toUpperCase()+key.slice(1),v)
+ el("control").textContent="Against "+target+" over consecutive periods of up to 63 sessions. Positions carry forward."
+ el("blocks").replaceChildren()
+ for(const p of b.blocks)pair("blocks",p.from+" to "+p.to+" ("+p.sessions+")",p.delta)
+ const m=b.committee
+ el("committee").textContent=m?m.model+" · "+m.calls+" CIO forecasts, "+m.active_sessions+" sessions with a stance, "+m.changed_sessions+" differing from rules.":s.same_orders?"Order lists matched the control on every date.":"Order lists differed from the control. This comparison alone cannot establish a lasting advantage."
+ draw()
+}
+el("method").textContent="Replay starts "+d.days[0]+". Portfolios share one input snapshot. Decisions use closing data and orders fill at the next open. The proxy includes distributions recorded in the lake. "+(d.synthetic?"All prices and companies are invented.":"Historical data can include later revisions.")+" Fixed comparisons are exploratory. Models can remember past events. Committee trials omit headline data."
+for(const key of ["engine","config","snapshot"])add(el("hashes"),"p",key+" · "+d[key])
+for(const b of Object.values(books))add(el("hashes"),"p",b.label+" orders · "+b.order_hash)
+if(Object.values(books).some(x=>x.allocation)){
+ add(el("hashes"),"p","Allocation uses the prior US session available by the local decision. VIX thresholds are 18, 25 and 35. A futures slope below zero raises stress. A slope at or below −10% signals crisis. Risk-on requires at least 3% contango and VIX below 18. With rates enabled a 15 bp move in either matched slope raises stress one level. These are exploratory thresholds.")
+ if(books["vix-confirmed"])add(el("hashes"),"p","Confirmed portfolios start with the first signal. Ordinary changes require three matching observations from distinct US closes. A crisis is applied immediately. The risk manager can cut exposure at every close. The streak display stops at three.")
+ for(const b of Object.values(books))if(b.allocation)add(el("hashes"),"p",b.label+" configuration and signal inputs · "+b.config)
+}
+cursor.oninput=draw;choice.onchange=render;window.onresize=draw;render()
+</script></body></html>

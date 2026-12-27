@@ -44,3 +44,26 @@ Thumbs.db
 *.key
 .env.*
 /private/
+*.sqlite
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+*.pem
+*.enc
+*.jsonl
+*.parquet
+markets.json
+research.json
+phone.json
+/briefs/
+/research/
+/snapshots/
+
+# Local market workspaces and study inputs
+/studies/
+/raw/
+spy-5m.json
+*.sqlite-wal
+*.sqlite-shm
+*.json.gz
+*.token

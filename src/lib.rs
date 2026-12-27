@@ -1,9 +1,21 @@
 pub mod accounts;
+mod assets;
 pub mod brief;
 pub mod chat;
+mod credential;
 pub mod data;
+mod fx;
+mod hourly;
+mod invalidation;
+mod narrative;
+mod news;
+pub mod phone;
+pub mod review;
+mod scenarios;
 pub mod screen;
 pub mod swing;
+mod views;
+mod workspace;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Request, State, rejection::JsonRejection},
@@ -23,7 +35,11 @@ struct App {
     client: reqwest::Client,
     host: String,
     session: String,
+    phone: Option<phone::Phone>,
+    workspace: Option<Arc<workspace::Workspace>>,
+    archive_error: bool,
     generation: Arc<Semaphore>,
+    outlook: Arc<tokio::sync::Mutex<Option<Value>>>,
     downloads: Arc<Semaphore>,
 }
 fn fail(code: StatusCode, text: &'static str) -> Response {
@@ -37,21 +53,29 @@ async fn boundary(State(state): State<App>, req: Request, next: Next) -> Respons
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
     };
+    let remote = state.phone.is_some();
+    let scheme = if remote { "https" } else { "http" };
     let good_post = req.method() == "POST"
-        && value("origin") == format!("http://{}", state.host)
+        && value("origin") == format!("{scheme}://{}", state.host)
         && value("content-type").split(';').next() == Some("application/json")
-        && bool::from(
-            value("x-cwf-session")
-                .as_bytes()
-                .ct_eq(state.session.as_bytes()),
-        );
+        && ((remote && req.uri().path() == "/api/init")
+            || bool::from(
+                value("x-cwf-session")
+                    .as_bytes()
+                    .ct_eq(state.session.as_bytes()),
+            ));
     let mut res = if value("host") != state.host
+        || state.phone.as_ref().is_some_and(|p| !p.accepts(headers))
+        || (remote
+            && !value("origin").is_empty()
+            && value("origin") != format!("https://{}", state.host))
+        || (remote && value("sec-fetch-site") == "cross-site" && req.uri().path() != "/")
         || req.uri().query().is_some()
         || (req.uri().path().starts_with("/api/") && !good_post)
     {
         fail(
             StatusCode::FORBIDDEN,
-            "Ouvrez l’adresse fournie par le programme.",
+            "Open the address provided by the application.",
         )
     } else {
         next.run(req).await
@@ -61,9 +85,10 @@ async fn boundary(State(state): State<App>, req: Request, next: Next) -> Respons
         ("referrer-policy", "no-referrer"),
         ("cross-origin-resource-policy", "same-origin"),
         ("x-content-type-options", "nosniff"),
+        // Permit only the bundled chart attribution stylesheet.
         (
             "content-security-policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-3pRED1tOXas1FXFoPb9TGCjmYe9XQsmO9OV23khV2nY='; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
         ),
     ] {
         res.headers_mut().insert(name, HeaderValue::from_static(v));
@@ -71,47 +96,182 @@ async fn boundary(State(state): State<App>, req: Request, next: Next) -> Respons
     res
 }
 fn decode<T: DeserializeOwned>(v: Value) -> accounts::Check<T> {
-    serde_json::from_value(v).map_err(|_| "Paramètres manquants ou invalides.")
+    serde_json::from_value(v).map_err(|_| "Missing or invalid parameters.")
 }
 async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
     match op {
-        "models" => Ok(json!(chat::models(&state.client).await?)),
+        "data"|"fx" if std::env::var_os("CWF_EXAMPLE").is_some()=>Err("External data is disabled in this practice session."),
+        "views" | "records" | "rank" | "intraday" => {
+            let cmd=op.to_owned();
+            tokio::task::spawn_blocking(move||match cmd.as_str(){
+              "views"=>views::views(input),
+              "records"=>views::records(input,state.workspace.as_deref()),
+              "rank"=>views::rank(input),
+              _=>hourly::study("bars",Value::Null)
+            }).await.map_err(|_|"View loading interrupted.")?
+        }
+        "design"|"appraise"=>{
+           let _slot=state.generation.acquire().await.map_err(|_|"Model unavailable.")?;
+           if op=="design"{views::design(&state.client,input).await}else{views::appraise(&state.client,input).await}
+        }
+        "fx"=>fx::rates(&state.client,input).await,
+        "models" => Ok(json!(chat::models(&state.client).await.unwrap_or_default())),
         "brief" => tokio::task::spawn_blocking(move || {
             let report = match input["name"].as_str() {
                 Some(s) if !s.is_empty() => brief::view(s)?,
                 _ => brief::build(chrono::Utc::now()),
             };
-            Ok(json!({"report":report,"saved":brief::latest()}))
+            Ok(json!({"basis":narrative::basis(&report).to_string(),"report":report,"saved":brief::latest()}))
         })
         .await
-        .map_err(|_| "Lecture interrompue.")?,
+        .map_err(|_| "Read interrupted.")?,
+        "outlook" => {
+            let model=input["model"].as_str().ok_or("Choose a local model.")?;
+            let name=input["name"].as_str().unwrap_or_default().to_owned();
+            let inputs=tokio::task::spawn_blocking(move || {
+                let report=if name.is_empty(){brief::build(chrono::Utc::now())}else{brief::view(&name)?};
+                Ok::<_, &'static str>(narrative::basis(&report))
+            }).await.map_err(|_|"Read interrupted.")??;
+            let basis=inputs.to_string();
+            if input["basis"]!=basis {return Err("The market data changed. Refresh the briefing.");}
+            let mut cache=state.outlook.lock().await;
+            if let Some(item)=cache.as_ref().filter(|v|v["basis"]==basis && v["model"]==model){
+                return Ok(item.clone());
+            }
+            let _slot=state.generation.try_acquire().map_err(|_|"The model is busy.")?;
+            let summary=narrative::write(&state.client,model,&inputs).await?;
+            let response=json!({"model":model,"summary":summary,"basis":basis});
+            *cache=Some(response.clone());
+            Ok(response)
+        }
         "chart" => tokio::task::spawn_blocking(move || {
             brief::chart(input["symbol"].as_str().unwrap_or_default())
         })
         .await
-        .map_err(|_| "Cours indisponibles.")?,
+        .map_err(|_| "Price data unavailable.")?,
+        "news" => tokio::task::spawn_blocking(move || {
+            news::local(
+                input["symbol"].as_str().unwrap_or_default(),
+                input["date"].as_str().unwrap_or_default(),
+            )
+        })
+        .await
+        .map_err(|_| "Headline lookup failed.")?,
+        "hourly" => {
+            let mode = match input["mode"].as_str() {
+                Some(s @ ("sample" | "saved" | "file")) => s.to_owned(),
+                _ => return Err("Unknown study source."),
+            };
+            let _slot = state
+                .downloads
+                .try_acquire()
+                .map_err(|_| "Study in progress.")?;
+            tokio::task::spawn_blocking(move || {
+                let mut input = input;
+                hourly::study(&mode, input["bars"].take())
+            })
+            .await
+            .map_err(|_| "Study interrupted.")?
+        }
+        "review" => {
+            let days = input["days"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("Invalid horizon.")?;
+            tokio::task::spawn_blocking(move || {
+                review::filtered(
+                    days,
+                    chrono::Utc::now().date_naive(),
+                    input["regime"].as_str().unwrap_or("all"),
+                )
+            })
+            .await
+            .map_err(|_| "Review interrupted.")?
+        }
+        "simulation" => {
+            let req = decode(input)?;
+            tokio::task::spawn_blocking(move || scenarios::simulate(req))
+                .await
+                .map_err(|_| "Simulation interrupted.")?
+        }
         "plan" => Ok(json!(swing::size(&decode(input)?)?)),
-        "init" => Ok(json!({"rules":screen::Rules::default(),"version":env!("CARGO_PKG_VERSION")})),
+        "init" => Ok(
+            json!({"rules":screen::Rules::default(),"version":env!("CARGO_PKG_VERSION"),
+            "example":std::env::var_os("CWF_EXAMPLE").is_some(),"eodhd":credential::local().is_some(),"research":state.workspace.is_some(),"archiveError":state.archive_error,
+            "shipping":state.workspace.as_ref().is_some_and(|w|w.shipping()),
+            "pairedSession":state.phone.is_some().then_some(&state.session)}),
+        ),
+        "journal" => {
+            let ws = state.workspace.ok_or("No shared journal configured.")?;
+            tokio::task::spawn_blocking(move || ws.journal(input))
+                .await
+                .map_err(|_| "Journal read interrupted.")?
+        }
+        #[cfg(unix)]
+        "dialog" => {
+            let ws = state
+                .workspace
+                .ok_or("Research workspace not configured.")?;
+            tokio::task::spawn_blocking(move || {
+                let compact = input["op"] == "trend_batch";
+                let mut packet = ws.dialog(input)?;
+                if let Some(rows) = packet["rows"].as_array_mut() {
+                    for row in rows {
+                        if let Some(levels) = invalidation::levels(row) {
+                            row["levels"] = levels;
+                        }
+                        if compact && let Some(map) = row.as_object_mut() {
+                            map.remove("bars");
+                            map.remove("stamp");
+                            if let Some(plan) = map.get_mut("plan").and_then(Value::as_object_mut) {
+                                plan.retain(|k, _| {
+                                    matches!(k.as_str(), "trigger" | "side" | "dates" | "days")
+                                });
+                            }
+                        }
+                    }
+                }
+                Ok(packet)
+            })
+            .await
+            .map_err(|_| "Research interrupted.")?
+        }
         "data" => {
             let _slot = state
                 .downloads
                 .try_acquire()
-                .map_err(|_| "Import en cours.")?;
-            data::load(&state.client, decode(input)?).await
+                .map_err(|_| "Import in progress.")?;
+            let save=input.get("cache")==Some(&Value::Bool(true));
+            let mut input=input;
+            if let Some(map)=input.as_object_mut(){map.remove("cache");}
+            let req:data::Request=decode(input)?;
+            let source=req.action.clone();
+            let ticker=req.target.clone();
+            let out=data::load(&state.client,req).await?;
+            if save && matches!(source.as_str(),"prices"|"accounts"|"news"){
+                views::store(&source,&ticker,&out)?;
+            }
+            Ok(out)
         }
         "chat" => {
-            let _slot = state
-                .generation
-                .try_acquire()
-                .map_err(|_| "Le modèle traite déjà une question.")?;
-            chat::ask(&state.client, decode(input)?).await
+            let request: chat::Ask = decode(input)?;
+            if invalidation::requested(&request.question) {
+                chat::evidence(&request)?;
+                return tokio::task::spawn_blocking(move || {
+                    invalidation::explain(&request, state.workspace)
+                })
+                .await
+                .map_err(|_| "Technical calculation interrupted.")?;
+            }
+            let _slot = state.generation.acquire().await.map_err(|_|"Local model unavailable.")?;
+            chat::ask(&state.client, request).await
         }
         "screen" => {
             tokio::task::spawn_blocking(move || Ok(json!(screen::screen(&decode(input)?)?)))
                 .await
-                .map_err(|_| "Calcul interrompu.")?
+                .map_err(|_| "Calculation interrupted.")?
         }
-        _ => Err("Commande inconnue."),
+        _ => Err("Unknown command."),
     }
 }
 async fn api(
@@ -120,10 +280,7 @@ async fn api(
     body: Result<Json<Value>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
-        return fail(
-            StatusCode::BAD_REQUEST,
-            "Données invalides ou trop volumineuses.",
-        );
+        return fail(StatusCode::BAD_REQUEST, "Invalid or oversized input.");
     };
     match run(state, &op, body).await {
         Ok(answer) => Json(answer).into_response(),
@@ -131,6 +288,13 @@ async fn api(
     }
 }
 pub fn app(port: u16, session: String) -> Result<Router, reqwest::Error> {
+    router(port, session, None)
+}
+pub fn router(
+    port: u16,
+    session: String,
+    phone: Option<phone::Phone>,
+) -> Result<Router, reqwest::Error> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -138,10 +302,17 @@ pub fn app(port: u16, session: String) -> Result<Router, reqwest::Error> {
         .connect_timeout(std::time::Duration::from_secs(8))
         .user_agent("ChatWithFundamentals/3")
         .build()?;
+    let ws = workspace::Workspace::configured();
     let state = App {
+        phone: phone.clone(),
+        archive_error: ws.is_err(),
+        workspace: ws.ok().flatten().map(Arc::new),
         client,
-        host: format!("127.0.0.1:{port}"),
+        host: phone
+            .map(|p| p.host)
+            .unwrap_or_else(|| format!("127.0.0.1:{port}")),
         session,
+        outlook: Default::default(),
         generation: Arc::new(Semaphore::new(1)),
         downloads: Arc::new(Semaphore::new(2)),
     };
@@ -168,6 +339,7 @@ pub fn app(port: u16, session: String) -> Result<Router, reqwest::Error> {
                 )
             }),
         )
+        .route("/assets/{name}", get(assets::asset))
         .route("/api/{op}", post(api))
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), boundary))

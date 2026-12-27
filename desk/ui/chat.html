@@ -1,0 +1,147 @@
+<link href="/assets/desk.css" rel="stylesheet">
+
+    <div id="shell">
+      <button id="shade" hidden aria-label="Close history"></button>
+      <aside id="rail">
+        <div class="brand">
+          <img width="40" height="40" alt="" src="/assets/icon.svg" /><b>CWF <span>Research</span></b>
+        </div>
+        <div id="fund-value"></div>
+        <div id="market-sidebar">
+          <div class="universe-head"><strong>Universe</strong></div>
+          <div id="coverage" aria-label="Market data status" aria-live="polite"></div>
+          <div class="universe-head">
+            <strong>Watchlist</strong>
+            <button
+              type="button"
+              class="watch-action"
+              id="watch-add"
+              aria-label="Add ticker"
+              aria-expanded="false"
+            >
+              +
+            </button>
+          </div>
+          <div id="ticker-picker" hidden>
+            <input
+              id="search"
+              type="search"
+              placeholder="Ticker or company"
+              autocomplete="off"
+              aria-label="Find a ticker"
+            />
+            <div id="listings"></div>
+          </div>
+          <nav id="watchlist" aria-label="Watchlist"></nav>
+        </div>
+        <div class="rail-end">
+          <button id="spend">Model costs <strong id="cost">$0.00</strong></button>
+          <button id="model" title="Change model">
+            <i></i><span>Local</span><span aria-hidden="true">⌄</span>
+          </button>
+          <a
+            class="provider"
+            href="https://eodhd.com/pricing?via=slmar"
+            target="_blank"
+            rel="noopener noreferrer sponsored"
+            >Ad · EODHD APIs ↗ <span>Affiliate link. I may earn a commission.</span></a
+          >
+        </div>
+      </aside>
+      <main>
+        <header>
+          <button class="icon" id="menu" aria-label="Toggle universe" title="Universe and tools">
+            <svg viewBox="0 0 24 24">
+              <rect x="3" y="4" width="18" height="16" rx="3" />
+              <path d="M9 4v16" />
+            </svg>
+          </button>
+          <div id="areas" role="group" aria-label="Desks">
+            <button data-page="us">United States</button>
+            <button data-page="fr">France</button>
+            <button data-page="shipping">Shipping</button>
+          </div>
+          <button
+            id="help"
+            type="button"
+            aria-label="Help and commands"
+            title="Help and commands (Ctrl K)"
+            aria-haspopup="dialog"
+          >
+            <span aria-hidden="true">?</span> Help
+          </button>
+        </header>
+        <div id="scroll">
+          <div id="panel"></div>
+          <div id="feed" hidden></div>
+        </div>
+        <footer>
+          <div id="busy" hidden role="status"></div>
+          <form id="composer">
+            <button type="button" id="commands" aria-label="Commands" title="Commands">/</button>
+
+            <label id="news-option" hidden title="Uses your EODHD data quota"
+              ><input id="include-news" type="checkbox" /> News</label
+            >
+            <textarea
+              id="question"
+              rows="1"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="2000"
+              aria-label="Message CWF"
+              placeholder="Ask CWF…"
+            ></textarea>
+            <button type="submit" id="send" class="icon" title="Send" aria-label="Send">
+              <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+            </button>
+          </form>
+          <div class="caption">
+            <span id="sim" hidden>Simulation</span
+            ><span id="context">Research only · Manual orders</span
+            ><span id="safety">Check dates and model commentary</span>
+          </div>
+        </footer>
+      </main>
+    </div>
+    <dialog id="guide" aria-labelledby="guide-title">
+      <div class="dialogtop">
+        <h2 id="guide-title">Help &amp; commands</h2>
+        <button class="icon" aria-label="Close help" id="close-guide">×</button>
+      </div>
+      <p id="guide-status" class="muted"></p>
+      <input
+        id="lookup"
+        type="search"
+        autocomplete="off"
+        placeholder="Search tools or questions…"
+        aria-label="Search tools or questions"
+      />
+      <div id="catalogue"></div>
+      <div class="guide-foot">
+        Choose an example to edit before sending. <span><kbd>Esc</kbd> Close</span>
+      </div>
+    </dialog>
+    <dialog id="settings">
+      <div class="dialogtop">
+        <h2>Choose a model</h2>
+        <button class="icon" aria-label="Close" id="close-settings">×</button>
+      </div>
+      <div id="options"></div>
+      <p id="privacy" class="muted">
+        Ollama runs locally. Rules-only mode turns off model replies.
+      </p>
+      <button id="enable" class="primary" hidden>Enable paid fallback</button>
+    </dialog>
+    <dialog id="confirm">
+      <form id="confirm-form">
+        <h2 id="prompt-title"></h2>
+        <pre id="preview"></pre>
+        <label id="prompt-label" for="value"></label>
+        <input id="value" autocomplete="off" maxlength="2048" />
+        <div class="dialogactions">
+          <button type="button" id="cancel">Cancel</button
+          ><button type="submit" class="primary">Continue</button>
+        </div>
+      </form>
+    </dialog>
