@@ -14,7 +14,7 @@ window.cwfLive = (() => {
   });
   const qty = (n) => n.toLocaleString("en-US");
   const price = (n) =>
-    n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 5 : 4 });
+    n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 6 : 5 });
   const messages = {
     connecting: "Connecting to EODHD…",
     reconnecting: "Reconnecting · Volume and VWAP will restart",
@@ -202,15 +202,43 @@ window.cwfLive = (() => {
       strip.classList.toggle("quiet", error);
       strip.textContent = s;
     }
+    const field = (s, strong = false) => {
+      const el = document.createElement(strong ? "b" : "span");
+      el.textContent = s;
+      return el;
+    };
+    function midpointQuote(d) {
+      const age = Math.max(0, Math.floor((Date.now() - d.t) / 1000));
+      const late = age >= 60;
+      const side = (name, value, size) => {
+        const el = field(name + " " + price(value) + (size == null ? "" : " × " + qty(size)), true);
+        el.className = name === "Bid" ? "bid" : "ask";
+        return el;
+      };
+      strip.hidden = false;
+      strip.classList.toggle("quiet", late);
+      strip.replaceChildren(
+        field((late ? "Last mid " : "Mid ") + price(d.mid), true),
+        side("Bid", d.bid, d.bidSize),
+        side("Ask", d.ask, d.askSize),
+        field("Spread " + price(d.ask - d.bid)),
+        field(
+          time.format(d.t) +
+            "." +
+            String(d.t % 1000).padStart(3, "0") +
+            (late ? " · " + Math.floor(age / 60) + "m ago" : "") +
+            " · " +
+            venue,
+        ),
+      );
+      strip.title =
+        "Local quote time. Bid and ask show price × displayed size. Midpoint candles are indicative. The original chart uses saved executions.";
+      minutes.update(d, late);
+    }
     function trade(d) {
       const age = Math.max(0, Math.floor((Date.now() - d.t) / 1000));
       const late = age >= 60 || d.session === "closed";
       const label = late ? "Last trade" : d.session === "extended" ? "Extended" : "Live";
-      const field = (s, strong = false) => {
-        const el = document.createElement(strong ? "b" : "span");
-        el.textContent = s;
-        return el;
-      };
       const shown = pendingBar.update(d.bar);
       minutes.update(d);
       const n = d.bar?.trades;
@@ -253,23 +281,23 @@ window.cwfLive = (() => {
           axisLabelTextColor: "#b5efff",
         });
     }
-    function conflictAction(id, useDemo, withHistory) {
+    function conflictAction(id, useDemo, withHistory, midpoint) {
       const action = document.createElement("button");
       action.type = "button";
       action.className = "live-retry";
       action.textContent = id ? (useDemo ? "Move demo here" : "Move live here") : "Try again";
       action.onclick = () => {
-        if (node.isConnected && !handle && !current) void run(useDemo, withHistory, id);
+        if (node.isConnected && !handle && !current) void run(useDemo, withHistory, id, midpoint);
         else if (node.isConnected && !handle) start.click();
       };
       strip.append(action);
     }
-    async function run(useDemo, withHistory, moveFrom) {
+    async function run(useDemo, withHistory, moveFrom, midpoint) {
       current?.();
       current = stop;
       handle = new AbortController();
       const session = handle;
-      minutes = window.cwfMinutes(node, start, strip, symbol, interval, request, session.signal);
+      minutes = window.cwfMinutes(node, start, strip, symbol, interval, request, session.signal, midpoint);
       start.textContent = "Stop live";
       start.setAttribute("aria-pressed", "true");
       show(messages.connecting);
@@ -279,7 +307,14 @@ window.cwfLive = (() => {
       try {
         const res = await request(
           "live",
-          { symbol, confirmed: true, demo: useDemo, interval, move_from: moveFrom || undefined },
+          {
+            symbol,
+            confirmed: true,
+            demo: useDemo,
+            interval,
+            move_from: moveFrom || undefined,
+            midpoint: midpoint || undefined,
+          },
           session.signal,
         );
         if (!res.ok) {
@@ -304,8 +339,10 @@ window.cwfLive = (() => {
             if (!row) continue;
             const d = JSON.parse(row);
             clearTimeout(timeoutId);
-            if (d.state === "waiting" || d.state === "trade") minutes.ready(useDemo, withHistory);
-            if (d.state === "trade") trade(d);
+            if (!midpoint && (d.state === "waiting" || d.state === "trade"))
+              minutes.ready(useDemo, withHistory);
+            if (midpoint && d.state === "quote") midpointQuote(d);
+            else if (!midpoint && d.state === "trade") trade(d);
             else {
               erase();
               pendingBar.clear();
@@ -316,17 +353,22 @@ window.cwfLive = (() => {
                   venue +
                     " connected · " +
                     symbol +
-                    " · No trades received yet (" +
+                    (midpoint ? " · Waiting for bid and ask (" : " · No trades received yet (") +
                     seconds +
                     "s). " +
                     (seconds >= 30 ? "Activity or venue coverage may be limited. " : "") +
-                    "The candle starts with the first trade.",
+                    (midpoint
+                      ? "Both prices are needed to draw the midpoint."
+                      : "The candle starts with the first trade."),
                   seconds >= 30,
                 );
               } else {
                 waitingSince = 0;
                 minutes.reset();
-                end = messages[d.state] || messages.unavailable;
+                end =
+                  midpoint && d.state === "reconnecting"
+                    ? "Reconnecting · Midpoint candles will restart"
+                    : messages[d.state] || messages.unavailable;
                 show(end);
               }
             }
@@ -344,7 +386,7 @@ window.cwfLive = (() => {
         if (handle === session) {
           stop();
           show(end, end !== messages.moved);
-          if (conflict) conflictAction(conflict.move_from, useDemo, withHistory);
+          if (conflict) conflictAction(conflict.move_from, useDemo, withHistory, midpoint);
         }
       }
     }
@@ -355,16 +397,34 @@ window.cwfLive = (() => {
       }
       const canDemo = demo.test(symbol);
       popup(
-        "Live trades · " + symbol,
+        "Live · " + symbol + " · " + venue,
         `<div class="live-transfer" hidden></div>
-      <p>Watch the <b>1m</b> candle form on each ${venue} trade. Switch back to your chart without disconnecting.</p>
-      <small>Only this venue is covered. The first minute is partial. Volume and VWAP start with the first trade and reset on reconnect. Alerts use saved closes.</small>
-      ${connected ? '<label class="check"><input type="checkbox" data-minute-history> Include up to 120 recent 1-minute bars</label><small>One extra history request to EODHD. Your plan’s limits apply.</small>' : ""}
-      ${canDemo ? "<small>The free demo includes recent minute bars when available.</small>" : ""}
+      <div class="live-basis" role="group" aria-label="One-minute candle source">
+        <button type="button" aria-pressed="true" data-basis="trades">Trades<small>Last execution</small></button>
+        <button type="button" aria-pressed="false" data-basis="midpoint">Midpoint<small>Between bid and ask</small></button>
+      </div>
+      <div class="live-detail" data-about="trades">
+        <p>Each trade updates the 1m candle. Volume and VWAP start with the first trade and reset on reconnect.</p>
+        ${connected ? '<label class="check"><input type="checkbox" data-minute-history> Include up to 120 recent 1-minute bars</label><small>One extra history request to EODHD. Your plan’s limits apply.</small>' : ""}
+        ${canDemo ? "<small>The free trade demo includes recent minute bars when available.</small>" : ""}
+      </div>
+      <div class="live-detail" data-about="midpoint" hidden>
+        <p>Watch the 1m candle move between trades as bids and asks change. Each price is the average of the two.</p>
+        <small>Indicative quotes from this venue only. Candles begin on connection. The saved chart, volume, VWAP and alerts stay unchanged.</small>
+      </div>
       <small>${connected ? "Uses your local EODHD key and one streaming slot. A live subscription and symbol coverage are required." : "A local EODHD key with live access is needed for subscriber streams."}</small>
       <div class="line">${connected ? '<button class="primary" data-start-live>Start live</button>' : ""}${canDemo ? "<button data-start-demo>Free demo stream</button>" : ""}</div>`,
       );
       const notice = document.querySelector("dialog .live-transfer");
+      const sourceButtons = document.querySelectorAll("dialog [data-basis]");
+      let midpoint = false;
+      for (const source of sourceButtons)
+        source.onclick = () => {
+          midpoint = source.dataset.basis === "midpoint";
+          for (const other of sourceButtons) other.setAttribute("aria-pressed", String(source === other));
+          for (const about of document.querySelectorAll("dialog [data-about]"))
+            about.hidden = about.dataset.about !== source.dataset.basis;
+        };
       const buttons = [...document.querySelectorAll("[data-start-live],[data-start-demo]")];
       let moveFrom, busy;
       if (!current && buttons.length) {
@@ -389,9 +449,9 @@ window.cwfLive = (() => {
         b.onclick = () => {
           const demo = b.hasAttribute("data-start-demo");
           const dialog = b.closest("dialog");
-          const history = demo || !!dialog.querySelector("[data-minute-history]")?.checked;
+          const history = !midpoint && (demo || !!dialog.querySelector("[data-minute-history]")?.checked);
           dialog.close();
-          if (node.isConnected) void run(demo, history, moveFrom);
+          if (node.isConnected) void run(demo, history, moveFrom, midpoint);
         };
       }
     };

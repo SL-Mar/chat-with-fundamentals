@@ -1,5 +1,6 @@
 //! One explicit, transient trade subscription per local CWF workspace.
 //! Local clients receive chart values, feed status and an opaque transfer ID.
+mod quotes;
 mod slot;
 use crate::{
     accounts::{Check, symbol},
@@ -36,12 +37,15 @@ pub(crate) struct Request {
     interval: Option<String>,
     #[serde(default)]
     move_from: Option<String>,
+    #[serde(default)]
+    midpoint: bool,
 }
 
 struct Feed {
     market: &'static str,
     ticker: String,
     seconds: Option<i64>,
+    midpoint: bool,
 }
 impl Feed {
     fn new(name: &str) -> Option<Self> {
@@ -59,7 +63,34 @@ impl Feed {
             market,
             ticker: ticker.to_owned(),
             seconds: None,
+            midpoint: false,
         })
+    }
+    fn endpoint(&self) -> &'static str {
+        match (self.market, self.midpoint) {
+            ("eu", true) => "eu-quote",
+            ("us", true) => "us-quote",
+            _ => self.market,
+        }
+    }
+
+    fn stamp(&self, v: &Value, now: i64) -> Option<(i64, chrono::NaiveDate)> {
+        if !self.matches(v["s"].as_str()?) {
+            return None;
+        }
+        let t = v["t"].as_i64()?;
+        if t < 1_000_000_000_000 || t > now + 60_000 {
+            return None;
+        }
+        let zone = if self.market == "us" {
+            chrono_tz::America::New_York
+        } else {
+            chrono_tz::Europe::Paris
+        };
+        let date = chrono::DateTime::from_timestamp_millis(t)?
+            .with_timezone(&zone)
+            .date_naive();
+        Some((t, date))
     }
     fn matches(&self, s: &str) -> bool {
         self.ticker == s
@@ -98,6 +129,9 @@ impl Feed {
 // One optional HTTPS request. Closed minutes are display context only. They
 // never enter the trade accumulator, scanner, alerts or persistent history.
 pub(crate) async fn history(client: &reqwest::Client, req: Request) -> Check<Value> {
+    if req.midpoint {
+        return Err("Minute history contains executions only.");
+    }
     if !req.confirmed
         || req.interval.as_deref() != Some("1m")
         || std::env::var_os("CWF_EXAMPLE").is_some()
@@ -155,7 +189,7 @@ fn closed_minutes(feed: &Feed, raw: &Value, now: i64) -> Check<Value> {
     Ok(Value::Array(bars.into_values().collect()))
 }
 
-// Aggregate trades before throttling HTTP updates. A client reading one
+// Aggregate ticks before throttling HTTP updates. A client reading one
 // snapshot per frame must see the highs, lows and sizes between those frames.
 #[derive(Default)]
 struct PartialBar {
@@ -167,7 +201,7 @@ struct PartialBar {
     high: f64,
     low: f64,
     volume: u64,
-    trades: u64,
+    samples: u64,
 }
 impl PartialBar {
     fn record(&mut self, time: i64, price: f64, size: u64, seconds: Option<i64>) {
@@ -177,7 +211,7 @@ impl PartialBar {
         if slot < self.slot {
             return;
         }
-        if self.trades == 0 || slot > self.slot {
+        if self.samples == 0 || slot > self.slot {
             *self = Self {
                 slot,
                 first: time,
@@ -187,7 +221,7 @@ impl PartialBar {
                 high: price,
                 low: price,
                 volume: size,
-                trades: 1,
+                samples: 1,
             };
             return;
         }
@@ -203,14 +237,47 @@ impl PartialBar {
         self.low = self.low.min(price);
         // Both totals are bounded by the checked daily volume.
         self.volume += size;
-        self.trades += 1;
+        self.samples += 1;
+    }
+}
+
+#[derive(Default)]
+struct Minutes(BTreeMap<i64, PartialBar>);
+impl Minutes {
+    fn record(&mut self, t: i64, price: f64, size: u64) {
+        self.0
+            .entry(t / 60_000 * 60)
+            .or_default()
+            .record(t, price, size, None);
+        if self.0.len() > HISTORY_LIMIT {
+            self.0.pop_first();
+        }
+    }
+
+    // Always send the bounded window so a missed browser frame cannot lose
+    // intraminute highs and lows or a correction to an earlier bar.
+    fn snapshot(&self, midpoint: bool) -> Vec<Value> {
+        self.0
+            .iter()
+            .map(|(time, m)| {
+                let mut row =
+                    json!({"time":time,"open":m.open,"high":m.high,"low":m.low,"close":m.close});
+                if midpoint {
+                    row["updates"] = json!(m.samples);
+                } else {
+                    row["trades"] = json!(m.samples);
+                    row["volume"] = json!(m.volume);
+                }
+                row
+            })
+            .collect()
     }
 }
 
 #[derive(Default)]
 struct Tape {
     bar: PartialBar,
-    minutes: BTreeMap<i64, PartialBar>,
+    minutes: Minutes,
     first: i64,
     last: i64,
     price: f64,
@@ -222,28 +289,12 @@ struct Tape {
 }
 impl Tape {
     fn add(&mut self, feed: &Feed, v: &Value, now: i64) -> Option<()> {
-        if !feed.matches(v["s"].as_str()?) {
-            return None;
-        }
-        let t = v["t"].as_i64()?;
+        let (t, date) = feed.stamp(v, now)?;
         let size = v["v"].as_u64()?;
         let price = v["p"].as_f64()?;
-        if t < 1_000_000_000_000
-            || t > now + 60_000
-            || size == 0
-            || !price.is_finite()
-            || price <= 0.0
-        {
+        if size == 0 || !price.is_finite() || price <= 0.0 {
             return None;
         }
-        let zone = if feed.market == "us" {
-            chrono_tz::America::New_York
-        } else {
-            chrono_tz::Europe::Paris
-        };
-        let date = chrono::DateTime::from_timestamp_millis(t)?
-            .with_timezone(&zone)
-            .date_naive();
         if self.session_date.is_some_and(|d| date < d) {
             return None;
         }
@@ -260,15 +311,7 @@ impl Tape {
             return None;
         }
         self.bar.record(t, price, size, feed.seconds);
-        // Keep a bounded window. A late execution may revise an earlier
-        // minute. Replacing the whole window also tolerates skipped frames.
-        self.minutes
-            .entry(t / 60_000 * 60)
-            .or_default()
-            .record(t, price, size, None);
-        if self.minutes.len() > HISTORY_LIMIT {
-            self.minutes.pop_first();
-        }
+        self.minutes.record(t, price, size);
         self.volume = volume;
         self.value = value;
         self.first = self.first.min(t);
@@ -289,16 +332,7 @@ impl Tape {
         if self.volume == 0 {
             return json!({"state":"waiting"});
         }
-        let minutes: Vec<_> = self
-            .minutes
-            .iter()
-            .map(|(time, m)| {
-                json!({
-                    "time":time,"open":m.open,"high":m.high,"low":m.low,"close":m.close,
-                    "volume":m.volume,"trades":m.trades
-                })
-            })
-            .collect();
+        let minutes = self.minutes.snapshot(false);
         let b = &self.bar;
         let time = b.slot.map_or_else(
             || json!(self.session_date.map(|d| d.to_string())),
@@ -309,7 +343,7 @@ impl Tape {
             "size":self.size, "volume":self.volume, "vwap":self.value/self.volume as f64,
             "session":self.market, "minutes":minutes,
             "bar":{"time":time,"open":b.open,"high":b.high,"low":b.low,"close":self.price,
-                   "volume":b.volume,"trades":b.trades}
+                   "volume":b.volume,"trades":b.samples}
         })
     }
 }
@@ -339,6 +373,7 @@ where
 {
     let mut subscribed = false;
     let mut tape = Tape::default();
+    let mut book = quotes::Book::default();
     let mut flush = interval(Duration::from_millis(250));
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = false;
@@ -353,7 +388,7 @@ where
                 if quiet>=240{return "disconnect";}
                 if quiet==100 && socket.send(Message::Ping(Bytes::new())).await.is_err(){return "disconnect";}
                 if subscribed && (dirty || ticks%16==0) {
-                    send(out,tape.snapshot());
+                    send(out,if feed.midpoint {book.snapshot()} else {tape.snapshot()});
                     dirty=false;
                 }
             }
@@ -377,8 +412,10 @@ where
                                 subscribed=true;
                                 status(out,"waiting");
                             }
-                        } else if subscribed && tape.add(feed,&v,chrono::Utc::now().timestamp_millis()).is_some() {
-                            dirty=true;
+                        } else if subscribed {
+                            let now=chrono::Utc::now().timestamp_millis();
+                            let tick=if feed.midpoint {book.add(feed,&v,now)} else {tape.add(feed,&v,now)};
+                            dirty |= tick.is_some();
                         }
                     }
                     _=>{}
@@ -393,7 +430,8 @@ async fn connect(feed: &Feed, key: &str, out: &Out) -> &'static str {
     // or the URL, as these may contain the API token.
     let url = Zeroizing::new(format!(
         "wss://ws.eodhistoricaldata.com/ws/{}?api_token={}",
-        feed.market, key
+        feed.endpoint(),
+        key
     ));
     let config = WebSocketConfig::default()
         .max_message_size(Some(65536))
@@ -464,6 +502,7 @@ pub(crate) async fn start(req: Request) -> Response {
     let Some(mut feed) = Feed::new(&req.symbol) else {
         return fail(StatusCode::BAD_REQUEST, "Choose a US or Paris stock.");
     };
+    feed.midpoint = req.midpoint;
     feed.seconds = match req.interval.as_deref().unwrap_or("1D") {
         "1D" | "1W" | "1M" => None,
         "1m" => Some(60),
@@ -561,9 +600,22 @@ mod tests {
             demo: true,
             interval: None,
             move_from: None,
+            midpoint: false,
         };
         assert_eq!(start(request).await.status(), StatusCode::FORBIDDEN);
     }
+    #[tokio::test]
+    async fn midpoint_never_requests_execution_history() {
+        let request: Request = serde_json::from_value(json!({
+            "symbol":"EXENS.PA","confirmed":true,"midpoint":true,"interval":"1m"
+        }))
+        .unwrap();
+        assert_eq!(
+            history(&reqwest::Client::new(), request).await.unwrap_err(),
+            "Minute history contains executions only."
+        );
+    }
+
     #[test]
     fn observed_trade_volume_and_vwap() {
         let mut tape = Tape::default();

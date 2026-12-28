@@ -720,6 +720,64 @@ button.live-trigger:hover {
 .alert-host:has(.sr-pop, .placing) .volume-tip {
   display: none;
 }
+.live-basis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.live-basis button {
+  text-align: left;
+  border: 1px solid #333739;
+  padding: 10px 12px;
+  background: #191c1e;
+  color: #b7c3c6;
+  font-weight: 600;
+  min-width: 0;
+  white-space: normal;
+}
+.live-basis button small {
+  display: block;
+  margin-top: 3px;
+  color: #a4afb2;
+  font-weight: 400;
+  font-size: 12px;
+}
+.live-basis button[aria-pressed="true"] {
+  border-color: #3c96ae;
+  background: #122e36;
+  color: #a1e9fa;
+}
+.live-basis button[aria-pressed="true"] small {
+  color: #b4cad2;
+}
+.live-basis button:hover {
+  border-color: #5bacbd;
+}
+.live-detail:not([hidden]) {
+  display: grid;
+  gap: 8px;
+}
+.live-detail p {
+  margin: 0;
+}
+.midpoint-label {
+  display: none;
+}
+.price-panel.midpoint-mode.show-minutes .price-head :is(.quote, [data-close-move]) {
+  display: none;
+}
+.price-panel.midpoint-mode.show-minutes .midpoint-label {
+  display: inline;
+  font-size: clamp(16px, 1.55vw, 26px);
+  color: #90e3fa;
+  font-variant-numeric: tabular-nums;
+}
+.midpoint-mode .live-strip .bid {
+  color: #59ddba;
+}
+.midpoint-mode .live-strip .ask {
+  color: #ff9aa6;
+}
 button.live-trigger {
   gap: 6px;
   color: #97dbe9;

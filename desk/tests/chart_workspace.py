@@ -552,6 +552,57 @@ def check_live(page, url):
     assert len(page.evaluate("window.subs")) == stream_count
     trigger.click()
     print("PASS quiet feed history on demand without restarting or double counting", flush=True)
+    # Quote candles stay independent of trades and history, even if a
+    # subscriber previously selected the optional trade history checkbox.
+    trigger.click()
+    node("[data-minute-history]").check()
+    node('[data-basis="midpoint"]').click()
+    expect(node("[data-minute-history]")).to_be_hidden()
+    node("[data-start-live]").click()
+    expect(trigger).to_have_text("Stop live")
+    assert page.evaluate("window.subs.at(-1).midpoint === true")
+    page.evaluate("emit({state:'waiting'})")
+    expect(strip).to_contain_text("Waiting for bid and ask")
+    expect(node(".minute-recent")).to_be_hidden()
+    page.evaluate("""() => {
+        const t=Date.now();
+        window.quote={state:'quote',t,bid:100,ask:100.02,bidSize:8,askSize:9,
+            updates:1,mid:100.01,minutes:[{time:Math.floor(t/60000)*60,
+            open:100.01,high:100.01,low:100.01,close:100.01,updates:1}]};
+        emit(quote);
+    }""")
+    expect(node(".minute-caption")).to_contain_text("Indicative midpoint")
+    expect(node(".midpoint-label")).to_have_text("Mid 100.01")
+    expect(strip).to_contain_text("Bid 100.00 × 8")
+    expect(strip).to_contain_text("Ask 100.02 × 9")
+    expect(strip).to_contain_text("Spread 0.02")
+    page.evaluate("""() => {
+        Object.assign(quote,{t:quote.t+10,bid:100.03,ask:100.04,mid:100.035,updates:5});
+        Object.assign(quote.minutes[0],{high:100.05,low:99.98,close:100.035,updates:5});
+        emit(quote);emit(quote);
+    }""")
+    expect(node(".minute-values")).to_contain_text("H 100.05")
+    expect(node(".minute-values")).to_contain_text("L 99.98")
+    expect(node(".minute-values")).to_contain_text("C 100.035")
+    expect(node(".minute-values")).to_contain_text("Quotes 5")
+    expect(node(".minute-values")).not_to_contain_text("Vol")
+    expect(strip).not_to_contain_text("VWAP")
+    assert page.evaluate("window.historyCalls.length===2")
+    assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
+    node("[data-scale=base]").click()
+    expect(node(".midpoint-label")).to_be_hidden()
+    expect(node(".price-head .quote")).to_have_text(saved_quote)
+    node("[data-scale=minute]").click()
+    page.evaluate("emit({...quote,t:Date.now()-96000})")
+    expect(node(".midpoint-label")).to_contain_text("Last mid")
+    page.evaluate("emit({state:'reconnecting'})")
+    expect(strip).to_contain_text("Midpoint candles will restart")
+    expect(node(".minute-values")).to_contain_text("Waiting for bid and ask")
+    trigger.click()
+    expect(node(".midpoint-label")).to_have_count(0)
+    expect(node(".price-head .quote")).to_have_text(saved_quote)
+    assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
+    print("PASS midpoint candle, spread, no trade history, stale quote and restore", flush=True)
     trigger.click()
     node("[data-start-live]").click()
     page.evaluate("window.stopped=false;emit({state:'denied'})")
