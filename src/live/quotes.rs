@@ -37,6 +37,10 @@ impl Quote {
     }
 }
 
+pub(super) fn prior_midpoint(v: &Value, t: i64) -> Option<f64> {
+    Some(Quote::from_message(v, t)?.mid())
+}
+
 #[derive(Default)]
 pub(super) struct Book {
     latest: Option<Quote>,

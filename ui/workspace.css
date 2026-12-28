@@ -925,6 +925,47 @@ button.live-trigger {
 .minute-layer {
   overflow: hidden;
 }
+.minute-idle:not([hidden]) {
+  position: absolute;
+  z-index: 2;
+  inset: 34px 12px 14px;
+  pointer-events: none;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 6px;
+  color: #b5c3c8;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.minute-idle strong {
+  font-size: clamp(14px, 1.3vw, 18px);
+  color: #ebeeee;
+}
+.minute-idle span {
+  max-width: 54ch;
+  text-wrap: balance;
+}
+.minute-idle .minute-recent {
+  margin-top: 6px;
+}
+.live-strip .event-age {
+  color: #ffd39d;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.awaiting-price.show-minutes .minute-info:has(.minute-values[data-time=""]) {
+  display: none;
+}
+.price-panel.awaiting-price.show-minutes:not(.midpoint-mode) .price-head .quote:before {
+  content: "Saved close";
+  margin-right: 7px;
+  letter-spacing: normal;
+  color: #aab8bf;
+  font-size: 12px;
+  font-weight: 500;
+}
 .minute-pulse {
   pointer-events: none;
   position: absolute;
@@ -952,7 +993,7 @@ button.live-trigger {
   gap: 5px;
   pointer-events: none;
 }
-.minute-context button.minute-recent {
+.minute-layer button.minute-recent {
   border: 1px solid #326475;
   background: #112e38;
   color: #a4e7fc;
@@ -963,10 +1004,10 @@ button.live-trigger {
   white-space: normal;
   pointer-events: auto;
 }
-.minute-context button.minute-recent:hover {
+.minute-layer button.minute-recent:hover {
   background: #194556;
 }
-.minute-context button.minute-recent[hidden] {
+.minute-layer button.minute-recent[hidden] {
   display: none;
 }
 .minute-caption {

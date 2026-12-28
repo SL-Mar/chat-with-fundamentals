@@ -274,6 +274,12 @@ impl Minutes {
     }
 }
 
+fn trade_values(v: &Value) -> Option<(f64, u64)> {
+    let size = v["v"].as_u64()?;
+    let price = v["p"].as_f64()?;
+    (size > 0 && price.is_finite() && price > 0.0).then_some((price, size))
+}
+
 #[derive(Default)]
 struct Tape {
     bar: PartialBar,
@@ -290,11 +296,7 @@ struct Tape {
 impl Tape {
     fn add(&mut self, feed: &Feed, v: &Value, now: i64) -> Option<()> {
         let (t, date) = feed.stamp(v, now)?;
-        let size = v["v"].as_u64()?;
-        let price = v["p"].as_f64()?;
-        if size == 0 || !price.is_finite() || price <= 0.0 {
-            return None;
-        }
+        let (price, size) = trade_values(v)?;
         if self.session_date.is_some_and(|d| date < d) {
             return None;
         }
@@ -347,6 +349,78 @@ impl Tape {
         })
     }
 }
+// The venue can send its last known event immediately on subscribe. An
+// earlier minute is context only. It cannot establish OHLC for that minute,
+// contribute to observed volume or be mistaken for a just-executed trade.
+#[derive(Default)]
+struct StreamWindow {
+    since: i64,
+    tape: Tape,
+    book: quotes::Book,
+    reference: Option<Value>,
+    latest: i64,
+    received: i64,
+}
+
+impl StreamWindow {
+    fn new(now: i64) -> Self {
+        Self {
+            since: now.div_euclid(60_000) * 60_000,
+            ..Default::default()
+        }
+    }
+
+    fn record(&mut self, feed: &Feed, v: &Value, now: i64) -> Option<()> {
+        let t = v["t"].as_i64()?;
+        let started = self.latest != 0 && self.reference.is_none();
+        if t < self.since || (!started && now.saturating_sub(t) >= 60_000) {
+            if started || t <= self.latest {
+                return None;
+            }
+            feed.stamp(v, now)?;
+            let value = if feed.midpoint {
+                quotes::prior_midpoint(v, t)?
+            } else {
+                trade_values(v)?.0
+            };
+            let count = self
+                .reference
+                .as_ref()
+                .and_then(|r| r["samples"].as_u64())
+                .unwrap_or_default();
+            self.reference =
+                Some(json!({"state":"reference","value":value,"t":t,"samples":count+1}));
+        } else {
+            if feed.midpoint {
+                self.book.add(feed, v, now)?;
+            } else {
+                self.tape.add(feed, v, now)?;
+            }
+            self.reference = None;
+        }
+        // A heartbeat repeats the last payload. Neither that nor a late
+        // correction to an earlier bar should reset the price's age.
+        if t >= self.latest {
+            self.latest = t;
+            self.received = now;
+        }
+        Some(())
+    }
+
+    fn snapshot(&self, feed: &Feed) -> Value {
+        let mut frame = if let Some(previous) = &self.reference {
+            previous.clone()
+        } else if feed.midpoint {
+            self.book.snapshot()
+        } else {
+            self.tape.snapshot()
+        };
+        if self.received > 0 {
+            frame["received"] = json!(self.received);
+        }
+        frame
+    }
+}
 type Out = watch::Sender<Bytes>;
 fn send(out: &Out, v: Value) {
     out.send_replace(Bytes::from(format!("{v}\n")));
@@ -372,8 +446,7 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let mut subscribed = false;
-    let mut tape = Tape::default();
-    let mut book = quotes::Book::default();
+    let mut window = StreamWindow::default();
     let mut flush = interval(Duration::from_millis(250));
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = false;
@@ -388,7 +461,7 @@ where
                 if quiet>=240{return "disconnect";}
                 if quiet==100 && socket.send(Message::Ping(Bytes::new())).await.is_err(){return "disconnect";}
                 if subscribed && (dirty || ticks%16==0) {
-                    send(out,if feed.midpoint {book.snapshot()} else {tape.snapshot()});
+                    send(out,window.snapshot(feed));
                     dirty=false;
                 }
             }
@@ -408,13 +481,14 @@ where
                             }
                             if code!=200 {return refusal(code);}
                             if !subscribed {
+                                window=StreamWindow::new(chrono::Utc::now().timestamp_millis());
                                 if socket.send(feed.subscribe()).await.is_err(){return "disconnect";}
                                 subscribed=true;
                                 status(out,"waiting");
                             }
                         } else if subscribed {
                             let now=chrono::Utc::now().timestamp_millis();
-                            let tick=if feed.midpoint {book.add(feed,&v,now)} else {tape.add(feed,&v,now)};
+                            let tick=window.record(feed,&v,now);
                             dirty |= tick.is_some();
                         }
                     }
@@ -766,6 +840,72 @@ mod tests {
                    "low":70.0,"close":74.0,"volume":12,"trades":2})
         );
     }
+    #[test]
+    fn old_first_print_is_a_reference_until_a_current_af_trade() {
+        let feed = Feed::new("AF.PA").unwrap();
+        let now = 1_798_452_000_000_i64 + 2000;
+        let mut window = StreamWindow::new(now);
+        let print = |t, p| json!({"s":"AF.PA","p":p,"v":15,"t":t});
+        window
+            .record(&feed, &print(now - 900_000, 10), now)
+            .unwrap();
+        let reference = window.snapshot(&feed);
+        assert_eq!(
+            reference,
+            json!({"state":"reference","t":now-900_000,"received":now,"samples":1,"value":10.0})
+        );
+        assert!(
+            window
+                .record(&feed, &print(now - 900_000, 10), now + 3000)
+                .is_none()
+        );
+        assert_eq!(window.snapshot(&feed), reference);
+        window
+            .record(&feed, &print(now - 895_000, 12), now + 5000)
+            .unwrap();
+        let later = window.snapshot(&feed);
+        assert_eq!(later["samples"], 2);
+        assert_eq!(later["received"], now + 5000);
+        assert_eq!(later["t"], now - 895_000);
+        window
+            .record(&feed, &print(now + 5500, 9), now + 5570)
+            .unwrap();
+        assert!(
+            window
+                .record(&feed, &print(now - 900_000, 7), now + 5600)
+                .is_none()
+        );
+        let tick = window.snapshot(&feed);
+        assert_eq!(tick["state"], "trade");
+        assert_eq!(tick["volume"], 15);
+        assert_eq!(tick["vwap"], 9.0);
+        assert_eq!(tick["bar"]["open"], 9.0);
+        assert_eq!(tick["minutes"].as_array().unwrap().len(), 1);
+        assert_eq!(tick["received"], now + 5570);
+    }
+
+    #[test]
+    fn old_quote_never_seeds_a_midpoint_bar() {
+        let mut feed = Feed::new("AF.PA").unwrap();
+        feed.midpoint = true;
+        let now = 1_798_452_000_000_i64;
+        let mut window = StreamWindow::new(now);
+        let quote = |t, b| json!({"s":"AF.PA","bp":b,"ap":12.0,"t":t});
+        window
+            .record(&feed, &quote(now - 900_000, 10), now)
+            .unwrap();
+        let r = window.snapshot(&feed);
+        assert_eq!(r["value"], 11.);
+        assert!(r.get("minutes").is_none());
+        assert!(window.record(&feed, &quote(now + 1, 13), now + 2).is_none());
+        window.record(&feed, &quote(now + 1, 11), now + 3).unwrap();
+        let fresh = window.snapshot(&feed);
+        assert_eq!(fresh["updates"], 1);
+        assert_eq!(fresh["minutes"][0]["low"], 11.5);
+        assert_eq!(fresh["mid"], 11.5);
+        assert_eq!(fresh["received"], now + 3);
+    }
+
     #[tokio::test]
     async fn local_socket_authorization_subscription_and_refusal() {
         let (a, b) = tokio::io::duplex(8192);
@@ -793,7 +933,7 @@ mod tests {
             "waiting"
         );
         for (price, vol) in [(7, 100), (9, 300)] {
-            let tick = json!({"s":"AAPL","p":price,"t":1_684_115_291_977i64,"v":vol,"ms":"extended-hours"});
+            let tick = json!({"s":"AAPL","p":price,"t":chrono::Utc::now().timestamp_millis(),"v":vol,"ms":"extended-hours"});
             server
                 .send(Message::Text(tick.to_string().into()))
                 .await

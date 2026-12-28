@@ -60,6 +60,15 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
   context.append(recent, caption);
   layer.append(context);
   let connectedAt = Date.now();
+  const idle = document.createElement("div");
+  idle.className = "minute-idle";
+  idle.hidden = true;
+  const idleTitle = document.createElement("strong");
+  idleTitle.textContent = midpoint ? "Waiting for a fresh quote" : "Waiting for a new trade";
+  const idleText = document.createElement("span");
+  idle.append(idleTitle, idleText);
+  layer.append(idle);
+  let referenceText = "";
   const pulse = document.createElement("span");
   pulse.className = "minute-pulse";
   layer.append(pulse);
@@ -283,6 +292,12 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
     read();
   });
   const timer = setInterval(updateClock, 1000);
+  function reference(message) {
+    if (referenceText === message) return;
+    referenceText = message;
+    idleText.textContent = message;
+    repaint();
+  }
   function repaint(fit = false) {
     // A subscription can open with a single older trade. Keep the entire
     // closed candle for that minute if available. Never sum overlapping bars.
@@ -295,6 +310,10 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
     const old = bars;
     bars = new Map(sorted.map((b) => [b.time, b]));
     latest = sorted.at(-1);
+    idle.hidden = !!latest || !referenceText;
+    if (!idle.hidden && recent.parentNode !== idle) idle.append(recent);
+    else if (idle.hidden && recent.parentNode === idle) context.prepend(recent);
+    host.classList.toggle("awaiting-price", !!referenceText);
     const closedCount = sorted.filter((b) => !ticks(b)).length;
     const seen = sorted.length - closedCount;
     const priorOnly = ticks(latest) && (latest.time + 60) * 1000 <= connectedAt;
@@ -312,7 +331,7 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
             : "",
       ]
         .filter(Boolean)
-        .join(" · ") || "Waiting for first trade";
+        .join(" · ") || (referenceText ? "" : "Waiting for first trade");
     caption.title = midpoint
       ? "Each candle shows the midpoint of the bid and ask. Blank minutes have no two-sided quotes."
       : "Local time. Blank minutes have no reported trades. Long gaps are compressed. The first minute includes only trades received after connection.";
@@ -414,6 +433,7 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
   }
   function update(d, late = false) {
     if (!d.minutes?.length) return;
+    referenceText = "";
     const count = midpoint ? d.updates : d.volume;
     const same = previousCount === count && observed.at(-1)?.time === d.minutes.at(-1).time;
     if (midpoint) {
@@ -430,6 +450,7 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
   }
   function reset() {
     connectedAt = Date.now();
+    referenceText = "";
     recent.hidden = true;
     previousCount = 0;
     if (midpoint) {
@@ -442,7 +463,7 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
   }
   function remove() {
     clearInterval(timer);
-    host.classList.remove("midpoint-mode");
+    host.classList.remove("midpoint-mode", "awaiting-price");
     midLabel.remove();
     mode(false);
     chart.remove();
@@ -452,5 +473,5 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
     controls.remove();
   }
   repaint();
-  return { update, ready, reset, remove };
+  return { update, reference, ready, reset, remove };
 };

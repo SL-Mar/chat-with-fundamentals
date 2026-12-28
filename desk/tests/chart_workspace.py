@@ -528,12 +528,18 @@ def check_live(page, url):
     trigger.click()
     node("[data-start-live]").click()
     page.evaluate("""() => {
-        window.priorTime = Math.floor(Date.now()/60000)*60-900;
-        window.prior={...tick,t:priorTime*1000,volume:14,vwap:98,price:98,
-          minutes:[{time:priorTime,open:98,high:98,low:98,close:98,volume:14,trades:1}]};
-        emit(prior)
+        const received = Date.now();
+        window.priorTime = Math.floor(received/60000)*60-900;
+        window.prior={state:'reference',t:received-900000,received,value:98,samples:1};
+        emit(prior);emit(prior)
     }""")
-    expect(node(".minute-caption")).to_contain_text("predates connection")
+    expect(node(".minute-idle")).to_contain_text("already 15m 00s old")
+    expect(node(".event-age")).to_contain_text("15m")
+    expect(strip).to_contain_text("Last trade 98.00")
+    expect(node(".switch-feed")).to_contain_text("Switch to midpoint")
+    expect(node(".minute-values")).to_have_attribute("data-time", "")
+    expect(node(".price-head .quote")).to_have_text(saved_quote)
+    assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
     expect(node(".minute-recent")).to_contain_text("1 EODHD request")
     assert page.evaluate("window.historyCalls.length") == 1
     stream_count = len(page.evaluate("window.subs"))
@@ -547,11 +553,32 @@ def check_live(page, url):
     expect(node(".minute-caption")).to_contain_text("1 recent bar")
     expect(node(".minute-values")).to_contain_text("H 101.00")
     expect(node(".minute-values")).to_contain_text("Vol 1,600")
-    expect(strip).to_contain_text("Vol 14")
+    expect(strip).not_to_contain_text("Vol")
+    expect(strip).not_to_contain_text("VWAP")
+    expect(node(".minute-idle")).to_be_hidden()
     assert page.evaluate("window.historyCalls.length") == 2
     assert len(page.evaluate("window.subs")) == stream_count
+    page.evaluate("emit({...tick,t:Date.now(),received:Date.now()})")
+    expect(strip).to_contain_text("Vol 102")
+    expect(node(".minute-values")).to_contain_text("C 97.00")
+    expect(node(".switch-feed")).to_have_count(0)
     trigger.click()
     print("PASS quiet feed history on demand without restarting or double counting", flush=True)
+    trigger.click()
+    node("[data-start-live]").click()
+    page.evaluate("window.stopped=false;emit(prior)")
+    node(".switch-feed").click()
+    expect(strip).to_contain_text("Connecting")
+    assert page.evaluate("window.stopped && window.subs.at(-1).midpoint")
+    page.evaluate("emit({...prior,samples:2})")
+    expect(node(".minute-idle")).to_contain_text("2 older updates")
+    expect(strip).to_contain_text("Last midpoint 98.00")
+    expect(node(".switch-feed")).to_contain_text("Switch to trades")
+    node(".switch-feed").click()
+    expect(strip).to_contain_text("Connecting")
+    assert page.evaluate("!window.subs.at(-1).midpoint && window.historyCalls.length===2")
+    trigger.click()
+    print("PASS old snapshot, age, fresh start and explicit feed switch", flush=True)
     # Quote candles stay independent of trades and history, even if a
     # subscriber previously selected the optional trade history checkbox.
     trigger.click()

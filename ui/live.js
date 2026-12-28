@@ -15,6 +15,13 @@ window.cwfLive = (() => {
   const qty = (n) => n.toLocaleString("en-US");
   const price = (n) =>
     n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 6 : 5 });
+  const elapsed = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    if (s < 60) return s + "s";
+    if (s < 3600) return Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s";
+    if (s < 86400) return Math.floor(s / 3600) + "h " + (Math.floor(s / 60) % 60) + "m";
+    return Math.floor(s / 86400) + "d " + (Math.floor(s / 3600) % 24) + "h";
+  };
   const messages = {
     connecting: "Connecting to EODHD…",
     reconnecting: "Reconnecting · Volume and VWAP will restart",
@@ -30,7 +37,7 @@ window.cwfLive = (() => {
   }
   function button(symbol) {
     return !practice && /\.(US|PA)$/.test(symbol)
-      ? '<button type="button" class="live-trigger" aria-pressed="false" title="EODHD · Live trades for this symbol">Live</button>'
+      ? '<button type="button" class="live-trigger" aria-pressed="false" title="EODHD · Live trades or bid/ask midpoint for this symbol">Live</button>'
       : "";
   }
   // The pending candle lives only on the chart. The saved rows remain
@@ -179,7 +186,8 @@ window.cwfLive = (() => {
     let handle = null,
       minutes = null,
       quote = null,
-      timeoutId;
+      timeoutId,
+      ageTimer;
     function erase() {
       if (quote) series.removePriceLine(quote);
       quote = null;
@@ -188,6 +196,7 @@ window.cwfLive = (() => {
       if (current === stop) current = null;
       handle?.abort();
       handle = null;
+      clearInterval(ageTimer);
       clearTimeout(timeoutId);
       start.textContent = "Live";
       start.setAttribute("aria-pressed", "false");
@@ -207,6 +216,41 @@ window.cwfLive = (() => {
       el.textContent = s;
       return el;
     };
+    function updateAge() {
+      const age = strip.querySelector("[data-price-time]");
+      if (age) age.textContent = elapsed(Date.now() - Number(age.dataset.priceTime)) + " ago";
+    }
+    function ageLabel(d) {
+      const age = field("");
+      age.dataset.priceTime = String(d.t);
+      age.className = "event-age";
+      if (d.received)
+        age.title =
+          "Received at " +
+          time.format(d.received) +
+          " local time · Already " +
+          elapsed(d.received - d.t) +
+          " old on arrival";
+      return age;
+    }
+    function reference(d, midpoint) {
+      const delay = elapsed(d.received - d.t);
+      const event = midpoint ? "quote" : "trade";
+      const comment =
+        d.samples > 1
+          ? "The latest of " + qty(d.samples) + " older updates arrived " + delay + " after its timestamp."
+          : "The last " + event + " was already " + delay + " old when it arrived.";
+      strip.hidden = false;
+      strip.classList.add("quiet");
+      strip.replaceChildren(
+        field(venue + " connected"),
+        field((midpoint ? "Last midpoint " : "Last trade ") + price(d.value), true),
+        field(time.format(d.t)),
+        ageLabel(d),
+      );
+      strip.title = comment + " Waiting for a fresh " + event + ".";
+      minutes.reference(comment);
+    }
     function midpointQuote(d) {
       const age = Math.max(0, Math.floor((Date.now() - d.t) / 1000));
       const late = age >= 60;
@@ -222,15 +266,9 @@ window.cwfLive = (() => {
         side("Bid", d.bid, d.bidSize),
         side("Ask", d.ask, d.askSize),
         field("Spread " + price(d.ask - d.bid)),
-        field(
-          time.format(d.t) +
-            "." +
-            String(d.t % 1000).padStart(3, "0") +
-            (late ? " · " + Math.floor(age / 60) + "m ago" : "") +
-            " · " +
-            venue,
-        ),
+        field(time.format(d.t) + "." + String(d.t % 1000).padStart(3, "0") + " · " + venue),
       );
+      if (late) strip.append(ageLabel(d));
       strip.title =
         "Local quote time. Bid and ask show price × displayed size. Midpoint candles are indicative. The original chart uses saved executions.";
       minutes.update(d, late);
@@ -251,17 +289,13 @@ window.cwfLive = (() => {
       else observed.textContent = "Trade predates chart";
       strip.replaceChildren(
         field(label + " " + price(d.price), true),
-        field(
-          qty(d.size) +
-            (d.size === 1 ? " share · " : " shares · ") +
-            time.format(d.t) +
-            (age >= 60 ? " · " + Math.floor(age / 60) + "m ago" : ""),
-        ),
+        field(qty(d.size) + (d.size === 1 ? " share · " : " shares · ") + time.format(d.t)),
         observed,
         field("Vol " + qty(d.volume)),
         field("VWAP " + price(d.vwap), true),
         field("since " + time.format(d.start) + " · " + venue),
       );
+      if (late) strip.append(ageLabel(d));
       strip.title =
         "Local time. Trade count, volume and VWAP cover the connected feed. Recent history is separate. Daily indicators and alerts use saved data.";
       if (late || !shown) {
@@ -301,6 +335,18 @@ window.cwfLive = (() => {
       start.textContent = "Stop live";
       start.setAttribute("aria-pressed", "true");
       show(messages.connecting);
+      const switchFeed = document.createElement("button");
+      switchFeed.type = "button";
+      switchFeed.className = "live-retry switch-feed";
+      switchFeed.textContent = midpoint ? "Switch to trades" : "Switch to midpoint";
+      switchFeed.title = midpoint
+        ? "Replace quotes with actual trades on this connection."
+        : "Replace trades with indicative bid and ask midpoints. Uses one streaming slot.";
+      switchFeed.onclick = () => {
+        if (node.isConnected && handle === session)
+          void run(useDemo, useDemo && midpoint, undefined, !midpoint);
+      };
+      ageTimer = setInterval(updateAge, 1000);
       let end = messages.disconnected,
         conflict = null,
         waitingSince = 0;
@@ -339,9 +385,10 @@ window.cwfLive = (() => {
             if (!row) continue;
             const d = JSON.parse(row);
             clearTimeout(timeoutId);
-            if (!midpoint && (d.state === "waiting" || d.state === "trade"))
+            if (!midpoint && ["waiting", "reference", "trade"].includes(d.state))
               minutes.ready(useDemo, withHistory);
-            if (midpoint && d.state === "quote") midpointQuote(d);
+            if (d.state === "reference") reference(d, midpoint);
+            else if (midpoint && d.state === "quote") midpointQuote(d);
             else if (!midpoint && d.state === "trade") trade(d);
             else {
               erase();
@@ -371,6 +418,14 @@ window.cwfLive = (() => {
                     : messages[d.state] || messages.unavailable;
                 show(end);
               }
+            }
+            if (
+              d.state === "reference" ||
+              (d.state === "waiting" && Date.now() - waitingSince >= 30000) ||
+              (["trade", "quote"].includes(d.state) && Date.now() - d.t >= 60000)
+            ) {
+              strip.append(switchFeed);
+              updateAge();
             }
             timeoutId = setTimeout(() => {
               if (handle === session) {
