@@ -244,8 +244,8 @@
       redirect: "error",
     });
   }
-  async function api(name, body = {}) {
-    const res = await request(name, body);
+  async function api(name, body = {}, signal) {
+    const res = await request(name, body, signal);
     const data = await res.json();
     if (!res.ok) throw Error(data.error || "Request interrupted.");
     return data;

@@ -52,6 +52,7 @@ def run(browser, exe, folder, photos):
         calls = []
         data = []
         reads = []
+        local_models = []
         page.on("pageerror", lambda e: errors.append(type(e).__name__))
 
         def isolate(route):
@@ -60,7 +61,7 @@ def run(browser, exe, folder, photos):
                 errors.append("Unexpected off-device request")
                 return route.abort()
             if r.url.endswith("/api/models"):
-                return route.fulfill(json=[])
+                return route.fulfill(json=local_models)
             if r.url.endswith("/api/market_read"):
                 reads.append(r.post_data_json)
                 return route.fulfill(
@@ -309,6 +310,64 @@ def run(browser, exe, folder, photos):
         assert not data and not errors and len(reads) == 2
         print(
             "PASS save screener response as linked watchlist without a data purchase",
+            flush=True,
+        )
+        # Hold a single simulated Ollama request. The status route must
+        # only update the progress label, never submit the question again.
+        local_models.append("queue-test:8b")
+        page.reload()
+        expect(prompt).to_be_visible()
+        page.evaluate("""() => {
+          const real = window.fetch;
+          const state = window.waitTest = {sent: 0, aborted: 0, polling: 0, ahead: 1};
+          window.fetch = (url, opts) => {
+            if (url === "/api/model_status") {
+              state.polling++;
+              if (JSON.parse(opts.body).ticket !== state.ticket) throw Error("wrong ticket");
+              return Promise.resolve(Response.json({ahead:state.ahead,active:"the market summary"}));
+            }
+            if (url === "/api/market_plan" && JSON.parse(opts.body).model === "queue-test:8b") {
+              state.sent++;
+              state.ticket = JSON.parse(opts.body).ticket;
+              return new Promise((ok, no) => {
+                const cancel = () => {
+                  document.documentElement.dataset.aborted = String(++state.aborted);
+                  no(new DOMException("Cancelled","AbortError"));
+                };
+                opts.signal.addEventListener("abort", cancel, {once:true});
+                state.finish = () => {
+                  opts.signal.removeEventListener("abort", cancel);
+                  ok(Response.json({name:"get_macro_indicator",title:"Inflation",scope:"FRA",
+                    query:{tool:"macro",subject:"FRA"},args:{country:"FRA"},units:10}));
+                };
+              });
+            }
+            return real(url,opts);
+          };
+        }""")
+        question = "What was French inflation in 2023?"
+        prompt.fill(question)
+        prompt.press("Enter")
+        expect(el("#market-planning")).to_contain_text("next after the market summary")
+        shot("waiting")
+        page.keyboard.press("Escape")
+        expect(el("html")).to_have_attribute("data-aborted", "1")
+        expect(prompt).to_have_value(question)
+        prompt.press("Enter")
+        expect(el("#market-planning")).to_contain_text("Queued")
+        page.evaluate("waitTest.ahead=0")
+        expect(el("#market-planning")).to_contain_text(
+            "Preparing your lookup with queue-test:8b"
+        )
+        page.evaluate("waitTest.finish()")
+        expect(el("#market-run")).to_be_visible()
+        assert page.evaluate(
+            "waitTest.sent === 2 && waitTest.aborted === 1 && waitTest.polling >= 3"
+        )
+        assert len(reads) == 2 and len(calls) == 2 and not data and not errors
+        button("close").click()
+        print(
+            "PASS waiting, cancellation, draft retention and one submission per user action without billing",
             flush=True,
         )
         el("#status").click()

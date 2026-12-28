@@ -65,7 +65,7 @@ window.cwfMarket = (env, makeView) => {
       ) || /\bnews (?:for|about|on)\b/.test(t)
     );
   }
-  let busy = false;
+  let planning = null;
   const click = (id, fn) => {
     const b = $(id);
     if (b) b.onclick = () => safely(fn);
@@ -217,7 +217,7 @@ window.cwfMarket = (env, makeView) => {
   async function ask(q, focus = "", explicit = false, company = false) {
     const providers = env.setup.state();
     if (!providers.canConfigure || (!explicit && !wanted(q, company))) return false;
-    if (busy) return true;
+    if (planning && !planning.signal.aborted) return true;
     if (!q) {
       popup(
         "Ask market data",
@@ -243,14 +243,48 @@ window.cwfMarket = (env, makeView) => {
       );
       return true;
     }
-    busy = true;
-    popup("Market data", '<p id="market-planning">Preparing a lookup…</p>');
+    const controller = new AbortController();
+    const ticket = crypto.getRandomValues(new Uint32Array(1))[0];
+    const { signal } = controller;
+    planning = controller;
+    popup(
+      "Market data",
+      `<p id="market-planning" role="status">Preparing a lookup…</p>
+      ${draft ? "" : '<small id="market-cancel-hint">Close to cancel. Your question stays in Chat.</small>'}`,
+    );
     const marker = $("#market-planning");
+    const cancel = () => {
+      if (!modal.open) controller.abort();
+    };
+    modal.addEventListener("close", cancel);
+    let timer;
+    const valid = () => !signal.aborted && marker.isConnected && modal.open;
+    async function progress() {
+      if (!valid()) return;
+      try {
+        const s = await api("model_status", { ticket }, signal);
+        if (!s || !valid()) return;
+        if (s.ahead > 0) {
+          marker.textContent =
+            s.ahead === 1
+              ? `Queued · Your question is next after ${s.active}.`
+              : `Queued · ${s.ahead} tasks ahead. Finishing ${s.active}.`;
+        } else {
+          marker.textContent = `Preparing your lookup with ${model}…`;
+        }
+      } catch {
+        // A missing progress update must never resubmit or fail the lookup.
+      } finally {
+        if (valid()) timer = setTimeout(progress, 900);
+      }
+    }
+    if (!draft) timer = setTimeout(progress, 350);
     try {
-      const p = await api("market_plan", draft ? { query: draft } : { ...input, model });
-      if (marker.isConnected && modal.open) await reviewPlan(p, q, draft ? "Direct lookup" : model);
+      const p = await api("market_plan", draft ? { query: draft } : { ...input, model, ticket }, signal);
+      if (valid()) await reviewPlan(p, q, draft ? "Direct lookup" : model);
     } catch (e) {
-      if (marker.isConnected && modal.open) {
+      if (valid()) {
+        $("#market-cancel-hint")?.remove();
         marker.textContent = "No market data requested.";
         if (!draft && providers.openrouter) {
           marker.insertAdjacentHTML(
@@ -262,7 +296,10 @@ window.cwfMarket = (env, makeView) => {
         throw e;
       }
     } finally {
-      busy = false;
+      clearTimeout(timer);
+      modal.removeEventListener("close", cancel);
+      controller.abort();
+      if (planning === controller) planning = null;
     }
     return true;
   }

@@ -278,7 +278,11 @@ const DAILY: &str = "Choose exactly five distinct long candidates and five disti
 
 /// One pass for both sides of a single market. The model sees only the
 /// supplied, eligible table. Saved briefings and their reviews are untouched.
-pub async fn daily(c: &Client, input: Value) -> Check<Value> {
+pub(crate) async fn daily(
+    c: &Client,
+    input: Value,
+    queue: &crate::local_queue::Queue,
+) -> Check<Value> {
     let model = input["model"].as_str().ok_or(BAD)?;
     let area = input["area"]
         .as_str()
@@ -341,10 +345,18 @@ pub async fn daily(c: &Client, input: Value) -> Check<Value> {
     let table = json!({"area":area,"date":b["date"],"lookback":21,"rows":compact});
     let key = if area == "fr" { "FR" } else { "US" };
     let signature = json!([model, DAILY, table]);
-    if let Some(mut item) = views::cached(&views::db()?, "daily", key)
-        && item["value"]["inputs"] == signature
-    {
-        return Ok(item["value"]["result"].take());
+    let cached = || -> Check<Option<Value>> {
+        Ok(views::cached(&views::db()?, "daily", key)
+            .filter(|item| item["value"]["inputs"] == signature)
+            .map(|mut item| item["value"]["result"].take()))
+    };
+    if let Some(result) = cached()? {
+        return Ok(result);
+    }
+    let _slot = queue.enter(crate::local_queue::Job::Ideas).await;
+    // Another tab may have populated the cache while this task waited.
+    if let Some(result) = cached()? {
+        return Ok(result);
     }
     chat::verify(c, model).await?;
     let choices = |side: &str| {

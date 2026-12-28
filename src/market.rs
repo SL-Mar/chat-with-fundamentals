@@ -75,6 +75,7 @@ struct Query {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
+    pub(crate) ticket: Option<u32>,
     #[serde(default)]
     model: String,
     #[serde(default)]

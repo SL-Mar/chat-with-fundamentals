@@ -8,6 +8,8 @@ pub mod data;
 mod fx;
 mod hourly;
 mod invalidation;
+mod local_queue;
+use local_queue::{Job, Queue};
 mod market;
 mod narrative;
 mod news;
@@ -45,7 +47,7 @@ struct App {
     workspace: Option<Arc<workspace::Workspace>>,
     archive_error: bool,
     quit: Option<Arc<tokio::sync::Notify>>,
-    generation: Arc<Semaphore>,
+    generation: Arc<Queue>,
     coding: Arc<Semaphore>,
     outlook: Arc<tokio::sync::Mutex<Option<Value>>>,
     downloads: Arc<Semaphore>,
@@ -132,14 +134,24 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             change.apply()?;
             Ok(providers(&state))
         }
+        "model_status" => {
+            if !desktop_access(&state) {return Err("Use the desktop app.");}
+            let ticket=decode::<u32>(input["ticket"].clone())?;
+            Ok(state.generation.status(ticket).map(|(ahead,active)|json!({"ahead":ahead,"active":active})).unwrap_or_default())
+        }
         "market_plan" => {
             if !desktop_access(&state) {return Err("Ask market questions in your desktop session.");}
             let hosted=input["hosted"]==true;
             if hosted&&!coder_access(&state) {return Err("OpenRouter is disabled in this session.");}
-            let _slot=if input.get("query").is_some_and(|q|q.is_object()){None}
-                else if hosted{Some(state.coding.try_acquire().map_err(|_|"Another planner request is in progress.")?)}
-                else{Some(state.generation.try_acquire().map_err(|_|"The local model is busy.")?)};
-            market::plan(&state.client,decode(input)?).await
+            let direct=input.get("query").is_some_and(|q|q.is_object());
+            let request:market::Request=decode(input)?;
+            if direct {return market::plan(&state.client,request).await;}
+            if hosted {
+                let _slot=state.coding.try_acquire().map_err(|_|"Another planner request is in progress.")?;
+                return market::plan(&state.client,request).await;
+            }
+            let _slot=state.generation.acquire(Job::Lookup,request.ticket).await;
+            market::plan(&state.client,request).await
         }
         "market_read" => {
             if !desktop_access(&state) {return Err("Market data requests are disabled here.");}
@@ -168,11 +180,10 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         }
         "flows" => tokio::task::spawn_blocking(views::flows).await.map_err(|_|"Data status unavailable.")?,
         "daily" => {
-            let _slot=state.generation.try_acquire().map_err(|_|"The local model is busy.")?;
-            scanner::daily(&state.client,input).await
+            scanner::daily(&state.client,input,&state.generation).await
         }
         "scan" => {
-            let _slot=state.generation.acquire().await.map_err(|_|"The local model is busy. Try again shortly.")?;
+            let _slot=state.generation.enter(Job::Scan).await;
             scanner::select(&state.client,decode(input)?).await
         }
         "pair" => pairs::study(decode(input)?),
@@ -188,7 +199,8 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             }).await.map_err(|_|"View loading interrupted.")?
         }
         "design"|"appraise"=>{
-           let _slot=state.generation.acquire().await.map_err(|_|"Model unavailable.")?;
+           let job=if op=="design"{Job::Design}else if input["kind"]=="market"{Job::Explain}else{Job::Annotation};
+           let _slot=state.generation.enter(job).await;
            if op=="design"{views::design(&state.client,input).await}else{views::appraise(&state.client,input).await}
         }
         "fx"=>fx::rates(&state.client,input).await,
@@ -219,7 +231,7 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             if let Some(item)=cache.as_ref().filter(|v|v["basis"]==basis && v["model"]==model){
                 return Ok(item.clone());
             }
-            let _slot=state.generation.try_acquire().map_err(|_|"The model is busy.")?;
+            let _slot=state.generation.enter(Job::Briefing).await;
             let summary=narrative::write(&state.client,model,&inputs).await?;
             let response=json!({"model":model,"summary":summary,"basis":basis});
             *cache=Some(response.clone());
@@ -347,7 +359,7 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
                 .await
                 .map_err(|_| "Technical calculation interrupted.")?;
             }
-            let _slot = state.generation.acquire().await.map_err(|_|"Local model unavailable.")?;
+            let _slot=state.generation.enter(Job::Chat).await;
             chat::ask(&state.client, request).await
         }
         "screen" => {
@@ -413,7 +425,7 @@ fn build_router(
             .unwrap_or_else(|| format!("127.0.0.1:{port}")),
         session,
         outlook: Default::default(),
-        generation: Arc::new(Semaphore::new(1)),
+        generation: Arc::new(Queue::default()),
         coding: Arc::new(Semaphore::new(1)),
         downloads: Arc::new(Semaphore::new(2)),
     };
