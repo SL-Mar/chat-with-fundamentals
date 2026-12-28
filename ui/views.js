@@ -1042,17 +1042,23 @@ window.cwfViews = function (env) {
       complete ? { time, open, high, low, close } : { time, value: close },
     );
     s.setData(data);
-    const unvolume = window.cwfVolume.mount(node, c, s, bars, priceFormat, ticker, interval);
-    const unlive = window.cwfLive.bind(node, s, ticker);
+    const volumeStudy = window.cwfVolume.mount(node, c, s, bars, priceFormat, ticker, interval);
+    const partials = new Map();
+    let liveBar, hovered;
     const volumes = new Map(bars.map((r) => [r[0], r[2]]));
     const compactVol = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
-    c.timeScale().setVisibleLogicalRange({ from: Math.max(-1, bars.length - 90), to: bars.length + 1 });
+    const length = Math.min(90, bars.length);
+    const gap = Math.max(2, (length * 54) / Math.max(100, node.clientWidth - 128));
+    c.timeScale().setVisibleLogicalRange({ from: Math.max(-1, bars.length - 90), to: bars.length + gap });
     const text = node.parentNode.querySelector(".ohlc");
-    function read(bar) {
+    function read() {
+      const bar = partials.get(hovered?.time) || hovered || liveBar || data.at(-1);
+      const partial = partials.has(bar.time);
       const d = timed
         ? new Date(bar.time * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC"
         : bar.time;
       text.textContent =
+        (partial ? "Partial · " : "") +
         d +
         "    " +
         (complete
@@ -1060,11 +1066,33 @@ window.cwfViews = function (env) {
               .map((k) => k[0].toUpperCase() + " " + fmt(bar[k], precision))
               .join("    ")
           : "Close " + fmt(bar.value, precision));
-      const volume = volumes.get(bar.time);
+      const volume = partial ? bar.volume : volumes.get(bar.time);
       if (Number.isFinite(volume) && volume > 0) text.textContent += "    Vol " + compactVol.format(volume);
     }
-    c.subscribeCrosshairMove((p) => read(p.seriesData.get(s) || data.at(-1)));
-    read(data.at(-1));
+    c.subscribeCrosshairMove((p) => {
+      hovered = p.seriesData.get(s);
+      read();
+    });
+    read();
+    const unlive = window.cwfLive.bind(node, s, ticker, {
+      chart: c,
+      rows: bars,
+      interval,
+      volume: volumeStudy,
+      complete,
+      through: tape?.date,
+      onBar(bar) {
+        if (!bar) {
+          partials.clear();
+          hovered = null;
+          liveBar = null;
+        } else {
+          liveBar = { ...bar, value: bar.close };
+          partials.set(bar.time, liveBar);
+        }
+        read();
+      },
+    });
     const detach = env.alerts.bind(
       node,
       c,
@@ -1079,7 +1107,7 @@ window.cwfViews = function (env) {
       remove() {
         detach();
         unlive();
-        unvolume();
+        volumeStudy.remove();
         c.remove();
       },
     });

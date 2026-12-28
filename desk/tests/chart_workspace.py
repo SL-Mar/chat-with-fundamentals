@@ -319,6 +319,19 @@ def check_live(page, url):
     page.route("**/*", isolate)
     page.add_init_script("""(() => {
         const real = window.fetch;
+        let api;
+        Object.defineProperty(window,"cwfLive",{get:()=>api,set(module){
+            const bind=module.bind;
+            module.bind=(node,series,symbol,opts)=>{
+                window.prices=series;
+                window.scale=opts.chart.timeScale();
+                window.hist=opts.chart.panes()[0].getSeries().find(s=>s.seriesType()==="Histogram");
+                window.saved=JSON.stringify([series.data(),window.hist.data()]);
+                window.newDay=new Date(Date.parse(opts.rows.at(-1)[0])+86400000).toISOString().slice(0,10);
+                return bind(node,series,symbol,opts);
+            };
+            api=module;
+        }});
         window.subs = [];
         window.fetch = (url, opts) => {
             if (url !== "/api/live") return real(url, opts);
@@ -348,22 +361,65 @@ def check_live(page, url):
             symbol=node(".brief-row.current").get_attribute("data-brief-stock"),
             confirmed=True,
             demo=False,
+            interval="1D",
         )
     ]
+    saved_quote = node(".price-head .quote").inner_text()
+    page.evaluate("emit({state:'waiting'})")
+    expect(strip).to_contain_text("No trades received")
+    assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
     page.evaluate("""() => {
         window.tick = {state:'trade',start:Date.now()-4000,price:98,size:23,
-                       t:Date.now(),volume:100,vwap:96.5,session:'open'};
+                       t:Date.now(),volume:23,vwap:98,session:'open',
+                       bar:{time:newDay,open:98,high:98,low:98,close:98,volume:23,trades:1}};
         emit(tick)
     }""")
+    expect(strip).to_contain_text("1 trade · Waiting for next")
+    expect(node("#reading")).to_contain_text("Partial")
+    expect(node(".price-head .quote")).to_have_text("98.00")
+    page.wait_for_function("""() => {
+        const x=scale.timeToCoordinate(newDay);
+        return x!==null && x>0 && x<scale.width()-40;
+    }""")
+    assert page.evaluate("""() => {
+        const [p,h]=JSON.parse(saved);
+        return prices.data().length===p.length+1 && hist.data().length===h.length+1 &&
+            hist.data().at(-1).value===23 && prices.data().at(-1).close===98;
+    }""")
+    page.evaluate("""() => {
+        tick={...tick,price:95,volume:100,vwap:96.5,
+              bar:{time:newDay,open:98,high:102,low:91,close:95,volume:100,trades:4}};
+        emit(tick); emit(tick);
+    }""")
     expect(strip).to_contain_text("VWAP 96.50")
+    expect(strip).to_contain_text("4 trades")
     expect(strip).to_contain_text("Vol 100")
+    expect(node("#reading")).to_contain_text("H 102.00")
+    expect(node("#reading")).to_contain_text("L 91.00")
+    expect(node(".price-head .quote")).to_have_text("95.00")
+    assert page.evaluate("""() => {
+        const last=prices.data().at(-1);
+        return prices.data().length===JSON.parse(saved)[0].length+1 &&
+             last.open===98 && last.high===102 && last.low===91 && last.close===95 &&
+             hist.data().at(-1).value===100;
+    }""")
     page.evaluate("emit({...tick,t:Date.now()-90000})")
     expect(strip).to_contain_text("Last trade")
+    expect(node("#reading")).to_contain_text("Partial")
     page.evaluate("emit({state:'reconnecting'})")
     expect(strip).to_contain_text("will restart")
+    expect(node(".price-head .quote")).to_have_text(saved_quote)
+    assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
+    page.evaluate("emit({...tick,t:Date.now()})")
+    expect(strip).to_contain_text("4 trades")
     trigger.click()
     expect(strip).to_be_hidden()
     assert page.evaluate("window.stopped")
+    assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
+    print(
+        "PASS single trade, candle OHLC, volume, heartbeat and exact restore",
+        flush=True,
+    )
     trigger.click()
     node("[data-start-live]").click()
     page.evaluate("window.stopped=false;emit({state:'denied'})")

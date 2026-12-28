@@ -325,7 +325,7 @@ async fn api(
     };
     if op == "live" {
         return match decode(body) {
-            Ok(req) => live::start(req, state.live),
+            Ok(req) => live::start(req, state.live).await,
             Err(e) => fail(StatusCode::BAD_REQUEST, e),
         };
     }

@@ -750,6 +750,9 @@ button.live-trigger {
   font-size: 12px;
   line-height: 1.45;
 }
+.price-head .quote.stream-price {
+  color: #81e8ff;
+}
 .live-strip b {
   color: #81e8ff;
   font-weight: 600;

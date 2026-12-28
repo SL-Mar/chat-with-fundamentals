@@ -93,7 +93,7 @@ window.cwfVolume = (() => {
         press(b, false);
         b.title = "No reported volume in this history.";
       }
-      return () => {};
+      return { remove() {}, live() {} };
     }
     const hist = chart.addSeries(tv.HistogramSeries, {
       priceScaleId: "volume",
@@ -102,17 +102,25 @@ window.cwfVolume = (() => {
       lastValueVisible: false,
     });
     hist.priceScale().applyOptions({ scaleMargins: { top: 0.83, bottom: 0.02 } });
-    hist.setData(
-      bars.map((r, i) =>
-        valid(r)
-          ? {
-              time: r[0],
-              value: r[2],
-              color: r[1] >= (r[4] ?? bars[Math.max(i - 1, 0)][1]) ? "#28675a" : "#783f4f",
-            }
-          : { time: r[0] },
-      ),
+    const baseline = bars.map((r, i) =>
+      valid(r)
+        ? {
+            time: r[0],
+            value: r[2],
+            color: r[1] >= (r[4] ?? bars[Math.max(i - 1, 0)][1]) ? "#28675a" : "#783f4f",
+          }
+        : { time: r[0] },
     );
+    hist.setData(baseline);
+    function live(bar) {
+      if (!bar) hist.setData(baseline);
+      else
+        hist.update({
+          time: bar.time,
+          value: bar.volume,
+          color: bar.close >= bar.open ? "#3bb3c9" : "#c15e6a",
+        });
+    }
     const showTime = (on) => {
       node.classList.toggle("time-volume", on);
       hist.applyOptions({ visible: on });
@@ -332,7 +340,7 @@ window.cwfVolume = (() => {
       tip.style.top = Math.max(1, p.point.y < 38 ? p.point.y + 9 : p.point.y - 35) + "px";
     }
     chart.subscribeCrosshairMove(inspect);
-    return () => {
+    function remove() {
       chart.unsubscribeClick(choose);
       chart.unsubscribeCrosshairMove(inspect);
       document.removeEventListener("keydown", cancel);
@@ -342,7 +350,8 @@ window.cwfVolume = (() => {
       tip.remove();
       help.remove();
       node.classList.remove("time-volume", "anchoring");
-    };
+    }
+    return { remove, live };
   }
   return { mount, controls, profile, weighted };
 })();

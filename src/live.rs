@@ -1,4 +1,4 @@
-//! One explicit, transient trade subscription per CWF process. Only derived
+//! One explicit, transient trade subscription per local CWF workspace. Only derived
 //! values and fixed status codes cross the authenticated local HTTP boundary.
 use crate::{accounts::symbol, credential, fail};
 use axum::{
@@ -27,11 +27,14 @@ pub(crate) struct Request {
     confirmed: bool,
     #[serde(default)]
     demo: bool,
+    #[serde(default)]
+    interval: Option<String>,
 }
 
 struct Feed {
     market: &'static str,
     ticker: String,
+    seconds: Option<i64>,
 }
 impl Feed {
     fn new(name: &str) -> Option<Self> {
@@ -48,6 +51,7 @@ impl Feed {
         Some(Self {
             market,
             ticker: ticker.to_owned(),
+            seconds: None,
         })
     }
     fn matches(&self, s: &str) -> bool {
@@ -70,8 +74,53 @@ impl Feed {
     }
 }
 
+// Aggregate trades before throttling HTTP updates. A client reading one
+// snapshot per frame must see the highs, lows and sizes between those frames.
+#[derive(Default)]
+struct PartialBar {
+    slot: Option<i64>,
+    first: i64,
+    open: f64,
+    high: f64,
+    low: f64,
+    volume: u64,
+    trades: u64,
+}
+impl PartialBar {
+    fn record(&mut self, time: i64, price: f64, size: u64, seconds: Option<i64>) {
+        // Match the half-hour alignment of the saved SPY chart. Daily bars
+        // get their date from the venue's calendar, never from UTC midnight.
+        let slot = seconds.map(|span| (time / 1000 - 1800).div_euclid(span) * span + 1800);
+        if slot < self.slot {
+            return;
+        }
+        if self.trades == 0 || slot > self.slot {
+            *self = Self {
+                slot,
+                first: time,
+                open: price,
+                high: price,
+                low: price,
+                volume: size,
+                trades: 1,
+            };
+            return;
+        }
+        if time < self.first {
+            self.first = time;
+            self.open = price;
+        }
+        self.high = self.high.max(price);
+        self.low = self.low.min(price);
+        // Both totals are bounded by the checked daily volume.
+        self.volume += size;
+        self.trades += 1;
+    }
+}
+
 #[derive(Default)]
 struct Tape {
+    bar: PartialBar,
     first: i64,
     last: i64,
     price: f64,
@@ -120,6 +169,7 @@ impl Tape {
         if !value.is_finite() {
             return None;
         }
+        self.bar.record(t, price, size, feed.seconds);
         self.volume = volume;
         self.value = value;
         self.first = self.first.min(t);
@@ -140,8 +190,18 @@ impl Tape {
         if self.volume == 0 {
             return json!({"state":"waiting"});
         }
-        json!({"state":"trade","t":self.last,"start":self.first,"price":self.price,
-        "size":self.size,"volume":self.volume,"vwap":self.value/self.volume as f64,"session":self.market})
+        let b = &self.bar;
+        let time = b.slot.map_or_else(
+            || json!(self.session_date.map(|d| d.to_string())),
+            |slot| json!(slot),
+        );
+        json!({
+            "state":"trade", "t":self.last, "start":self.first, "price":self.price,
+            "size":self.size, "volume":self.volume, "vwap":self.value/self.volume as f64,
+            "session":self.market,
+            "bar":{"time":time,"open":b.open,"high":b.high,"low":b.low,"close":self.price,
+                   "volume":b.volume,"trades":b.trades}
+        })
     }
 }
 type Out = watch::Sender<Bytes>;
@@ -244,15 +304,59 @@ async fn connect(feed: &Feed, key: &str, out: &Out) -> &'static str {
     }
 }
 
-pub(crate) fn start(req: Request, slot: Arc<Semaphore>) -> Response {
+// Desktop windows can launch different Rust processes. The OS lock is
+// released when a stream ends or a process exits, including on a crash.
+// Never unlink the shared inode or store symbols or account data in it.
+fn shared_slot(root: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::{
+        fs::{OpenOptions, TryLockError},
+        io::{Error, ErrorKind},
+    };
+    let path = root.join("live.lock");
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.read(true).write(true);
+    let file = match options.create_new(true).open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            if !path.symlink_metadata()?.is_file() {
+                return Err(ErrorKind::InvalidInput.into());
+            }
+            OpenOptions::new().read(true).write(true).open(&path)?
+        }
+        Err(e) => return Err(e),
+    };
+    file.try_lock().map_err(|e| match e {
+        TryLockError::WouldBlock => Error::from(ErrorKind::WouldBlock),
+        TryLockError::Error(e) => e,
+    })?;
+    Ok(file)
+}
+
+const OCCUPIED: &str =
+    "One live chart is already active. Select Stop live in the other CWF window, then try again.";
+
+pub(crate) async fn start(req: Request, slot: Arc<Semaphore>) -> Response {
     if !req.confirmed || std::env::var_os("CWF_EXAMPLE").is_some() {
         return fail(
             StatusCode::FORBIDDEN,
             "Live data requires confirmation outside practice mode.",
         );
     }
-    let Some(feed) = Feed::new(&req.symbol) else {
+    let Some(mut feed) = Feed::new(&req.symbol) else {
         return fail(StatusCode::BAD_REQUEST, "Choose a US or Paris stock.");
+    };
+    feed.seconds = match req.interval.as_deref().unwrap_or("1D") {
+        "1D" | "1W" | "1M" => None,
+        "5m" => Some(300),
+        "15m" => Some(900),
+        "30m" => Some(1800),
+        "1h" => Some(3600),
+        _ => return fail(StatusCode::BAD_REQUEST, "Unsupported chart interval."),
     };
     let key = if req.demo && feed.demo() {
         Zeroizing::new("demo".to_owned())
@@ -269,15 +373,26 @@ pub(crate) fn start(req: Request, slot: Arc<Semaphore>) -> Response {
             "Connect your local EODHD key first.",
         );
     };
-    let Ok(permit) = slot.try_acquire_owned() else {
-        return fail(
-            StatusCode::CONFLICT,
-            "Stop the current live chart before starting another.",
-        );
+    // Allow a just-cancelled local stream to release its socket on a symbol switch.
+    let Ok(Ok(permit)) = timeout(Duration::from_millis(500), slot.acquire_owned()).await else {
+        return fail(StatusCode::CONFLICT, OCCUPIED);
+    };
+    let guard = match shared_slot(&crate::brief::root()) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            return fail(StatusCode::CONFLICT, OCCUPIED);
+        }
+        Err(_) => {
+            return fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Cannot reserve the live slot. Check CWF workspace permissions.",
+            );
+        }
     };
     let (out, rx) = watch::channel(Bytes::new());
     tokio::spawn(async move {
         let _hold = permit;
+        let _guard = guard;
         tokio::select! {
             _=out.closed()=>(),
             _=async{
@@ -310,7 +425,24 @@ mod tests {
     use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
 
     #[test]
-    fn market_names_and_opt_in() {
+    fn one_stream_per_workspace_until_the_handle_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let lease = shared_slot(dir.path()).unwrap();
+        assert_eq!(
+            shared_slot(dir.path()).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            std::fs::metadata(dir.path().join("live.lock"))
+                .unwrap()
+                .len(),
+            0
+        );
+        drop(lease);
+        assert!(shared_slot(dir.path()).is_ok());
+    }
+    #[tokio::test]
+    async fn market_names_and_opt_in() {
         let us = Feed::new("MSFT.US").unwrap();
         assert_eq!(us.ticker, "MSFT");
         assert!(us.demo());
@@ -324,9 +456,10 @@ mod tests {
             symbol: "AAPL.US".into(),
             confirmed: false,
             demo: true,
+            interval: None,
         };
         assert_eq!(
-            start(request, Arc::new(Semaphore::new(1))).status(),
+            start(request, Arc::new(Semaphore::new(1))).await.status(),
             StatusCode::FORBIDDEN
         );
     }
@@ -361,6 +494,64 @@ mod tests {
         .unwrap();
         assert_eq!(tape.volume, 3);
         assert_eq!(tape.snapshot()["vwap"], 90.);
+    }
+    #[test]
+    fn current_candle_keeps_every_execution_between_snapshots() {
+        let feed = Feed::new("EXENS.PA").unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-28T11:10:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+        let mut tape = Tape::default();
+        for (price, offset) in [(70, 0), (74, 45), (66, 60), (71, 80), (69, -10)] {
+            tape.add(
+                &feed,
+                &json!({"s":"EXENS.PA","p":price,"v":6,"t":now+offset}),
+                now + 100,
+            )
+            .unwrap();
+        }
+        let v = tape.snapshot();
+        assert_eq!(
+            v["bar"],
+            json!({"time":"2026-12-28","open":69.0,"high":74.0,
+                    "low":66.0,"close":71.0,"volume":30,"trades":5})
+        );
+        assert_eq!(v, tape.snapshot());
+        let next = chrono::DateTime::parse_from_rfc3339("2026-12-29T00:01:00+01:00")
+            .unwrap()
+            .timestamp_millis();
+        tape.add(&feed, &json!({"s":"EXENS.PA","p":72,"v":1,"t":next}), next)
+            .unwrap();
+        assert_eq!(
+            tape.snapshot()["bar"],
+            json!({"time":"2026-12-29","open":72.0,
+                   "high":72.0,"low":72.0,"close":72.0,"volume":1,"trades":1})
+        );
+    }
+
+    #[test]
+    fn spy_current_hour_is_separate_from_observed_daily_totals() {
+        let mut feed = Feed::new("SPY.US").unwrap();
+        feed.seconds = Some(3600);
+        let mut tape = Tape::default();
+        let boundary = chrono::DateTime::parse_from_rfc3339("2026-12-28T10:30:00-05:00")
+            .unwrap()
+            .timestamp_millis();
+        for (price, offset) in [(80, -15), (70, 0), (74, 45), (69, -10)] {
+            tape.add(
+                &feed,
+                &json!({"s":"SPY","p":price,"v":6,"t":boundary+offset}),
+                boundary + 100,
+            )
+            .unwrap();
+        }
+        let v = tape.snapshot();
+        assert_eq!(v["volume"], 24);
+        assert_eq!(
+            v["bar"],
+            json!({"time":boundary/1000,"open":70.0,"high":74.0,
+                   "low":70.0,"close":74.0,"volume":12,"trades":2})
+        );
     }
     #[tokio::test]
     async fn local_socket_authorization_subscription_and_refusal() {

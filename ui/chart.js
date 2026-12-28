@@ -90,8 +90,7 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
       complete ? { time: r[0], open: r[4], high: r[5], low: r[6], close: r[1] } : { time: r[0], value: r[1] },
     ),
   );
-  const unvolume = window.cwfVolume.mount(node, chart, candles, rows, priceFormat, ticker);
-  const unlive = window.cwfLive.bind(node, candles, ticker);
+  const volume = window.cwfVolume.mount(node, chart, candles, rows, priceFormat, ticker);
   const toggle = (id, change) => {
     const b = box.querySelector('[data-study="' + id + '"]');
     if (!b) return;
@@ -147,10 +146,14 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
   }
   const reading = box.querySelector("#reading");
   const indices = new Map(rows.map((r, i) => [r[0], i]));
-  const inspected = (i) => {
-    const row = rows[i] || rows[last];
+  let cursorTime, liveBar;
+  const inspected = () => {
+    const partial = liveBar && (cursorTime == null || liveBar.time === cursorTime);
+    const row = partial
+      ? [liveBar.time, liveBar.close, liveBar.volume, null, liveBar.open, liveBar.high, liveBar.low]
+      : rows[indices.get(cursorTime) ?? last];
     const fields = [
-      ["", row[0]],
+      ["", (partial ? "Partial · " : "") + row[0]],
       ...(complete
         ? [
             ["O", money.format(row[4])],
@@ -173,18 +176,33 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
       }),
     );
   };
-  inspected(last);
-  chart.subscribeCrosshairMove((p) => inspected(indices.get(p.time) ?? last));
+  inspected();
+  chart.subscribeCrosshairMove((p) => {
+    cursorTime = p.time;
+    inspected();
+  });
+  const unlive = window.cwfLive.bind(node, candles, ticker, {
+    chart,
+    rows,
+    complete,
+    volume,
+    interval: "1D",
+    through: rows[last][0],
+    onBar(bar) {
+      liveBar = bar;
+      inspected();
+    },
+  });
   const select = (n) => {
     days = n;
     setRange(n);
     const length = Math.min(n, rows.length);
     // Keep the newest candles clear of the two price labels on narrow displays.
-    const inset = plan ? 58 : 14;
+    const inset = plan ? 72 : 54;
     const plot = Math.max(100, node.clientWidth - (digits === 4 ? 72 : 61) - inset);
     chart.timeScale().setVisibleLogicalRange({
       from: Math.max(-0.5, last - length + 0.5),
-      to: last + Math.max(2, (length * inset) / plot),
+      to: last + 1 + Math.max(2, (length * inset) / plot),
     });
     candles.priceScale().applyOptions({ autoScale: true });
     for (const button of box.querySelectorAll("[data-period]")) {
@@ -220,7 +238,7 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
   return () => {
     unbind?.();
     unlive();
-    unvolume();
+    volume.remove();
     document.removeEventListener("keydown", escape);
     enlarge(false);
     chart.remove();

@@ -686,7 +686,7 @@
     const n = t.close < 1 ? 4 : 2;
     const study = (k, label) => `<button data-study="${k}" aria-pressed="true">${label}</button>`;
     return `<article class="panel price-panel">
-      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span>${gain(t.day)}${window.cwfLive.button(symbol)}${alerts.button()}</div>
+      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span><span data-close-move class="${sign(t.day)}">${pct(t.day)}</span>${window.cwfLive.button(symbol)}${alerts.button()}</div>
       <div class="periods">${[22, 63, 120, 252].map((v, i) => `<button data-period="${v}">${["1M", "3M", "6M", "1Y"][i]}</button>`).join("")}
       <button data-expand title="Expand chart" aria-label="Expand chart" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="16" height="16" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
       <div class="studies">

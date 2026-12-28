@@ -17,7 +17,6 @@ window.cwfLive = (() => {
     n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 5 : 4 });
   const messages = {
     connecting: "Connecting to EODHD…",
-    waiting: "Connected · Waiting for a trade. The venue may be closed or this symbol may have no coverage.",
     reconnecting: "Reconnecting · Volume and VWAP will restart",
     denied: "EODHD denied live access. Check your key and stream entitlement.",
     unsupported: "This symbol is unavailable on the selected feed.",
@@ -33,10 +32,144 @@ window.cwfLive = (() => {
       ? '<button type="button" class="live-trigger" aria-pressed="false" title="EODHD · Live trades for this symbol">Live</button>'
       : "";
   }
-  function bind(node, series, symbol) {
+  // The pending candle lives only on the chart. The saved rows remain
+  // the source for studies, rankings, alert checks and the trading journal.
+  function preview(node, series, options) {
+    const { rows, interval, complete, volume, onBar, through } = options;
+    const saved = rows.at(-1);
+    const head = node.closest(".price-panel")?.querySelector(".price-head");
+    const quote = head?.querySelector(".quote");
+    const move = head?.querySelector("[data-close-move]");
+    const original = quote
+      ? { price: quote.textContent, change: move.textContent, tone: move.className }
+      : null;
+    let history = null,
+      labels,
+      last = null;
+    // A single execution has zero range. Outline its exact price rather
+    // than inventing a wick or using the previous close as an open.
+    const marker = {
+      draw(target) {
+        if (!last || last.high !== last.low) return;
+        const x = options.chart.timeScale().timeToCoordinate(last.time);
+        const y = series.priceToCoordinate(last.close);
+        if (x == null || y == null) return;
+        target.useMediaCoordinateSpace(({ context: ctx }) => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, 5, 0, Math.PI * 2);
+          ctx.fillStyle = "#11374ada";
+          ctx.fill();
+          ctx.strokeStyle = "#81e8ff";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+          ctx.fillStyle = "#81e8ff";
+          ctx.fill();
+          ctx.restore();
+        });
+      },
+    };
+    const panes = [{ zOrder: () => "top", renderer: () => marker }];
+    const primitive = { paneViews: () => panes };
+
+    const group = (date) => {
+      if (interval === "1M") return date.slice(0, 7);
+      if (interval !== "1W") return date;
+      const d = new Date(date + "T00:00:00Z");
+      d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+      return d.toISOString().slice(0, 10);
+    };
+    function update(b) {
+      if (!b || typeof b.time !== typeof saved[0] || b.time < saved[0]) return false;
+      if (typeof b.time === "string" && through && b.time < through) return false;
+      const bar = { ...b };
+      if ((interval === "1W" || interval === "1M") && group(b.time) === group(saved[0])) {
+        bar.time = saved[0];
+        // Add only non-overlapping completed days from this week/month.
+        if (through && through < b.time) {
+          bar.open = saved[4] ?? saved[1];
+          bar.high = Math.max(saved[5] ?? saved[1], b.high);
+          bar.low = Math.min(saved[6] ?? saved[1], b.low);
+          bar.volume += saved[2] ?? 0;
+        }
+      }
+      if (last && bar.time < last.time) return false;
+      if (
+        last &&
+        last.time === bar.time &&
+        last.trades === bar.trades &&
+        last.volume === bar.volume &&
+        last.close === bar.close
+      )
+        return true;
+      const starting = !history;
+      if (starting) {
+        history = series.data();
+        series.attachPrimitive(primitive);
+        const { lastValueVisible, priceLineVisible } = series.options();
+        labels = { lastValueVisible, priceLineVisible };
+        series.applyOptions({ lastValueVisible: false, priceLineVisible: false });
+      }
+      last = bar;
+      const { time, open, high, low, close } = bar;
+      const color = close >= open ? "#52e1fa" : "#ff8b99";
+      series.update(
+        complete
+          ? { time, open, high, low, close, color, wickColor: color, borderColor: color }
+          : { time, value: close },
+      );
+      volume.live(bar);
+      // First trade should also be visible if the chart was panned into
+      // history. Later updates respect the user's zoom and pan.
+      if (starting) {
+        const scale = options.chart.timeScale();
+        const range = scale.getVisibleLogicalRange();
+        const latest = series.data().length - 1;
+        if (range && (range.to < latest + 1 || range.from > latest)) {
+          const size = range.to - range.from;
+          const margin = Math.max(2, size * 0.1);
+          scale.setVisibleLogicalRange({ from: latest + margin - size, to: latest + margin });
+        }
+      }
+      if (quote) {
+        const reference = rows[rows.length - (time === saved[0] ? 2 : 1)]?.[1];
+        const delta = 100 * (close / reference - 1);
+        quote.textContent = price(close);
+        quote.classList.add("stream-price");
+        move.textContent = Number.isFinite(delta) ? (delta > 0 ? "+" : "") + delta.toFixed(2) + " %" : "";
+        move.className = delta > 0 ? "pos" : delta < 0 ? "neg" : "muted";
+        move.title = "Change from the previous saved close";
+      }
+      onBar(bar);
+      return true;
+    }
+    function clear() {
+      if (!history) return;
+      last = null;
+      series.detachPrimitive(primitive);
+      series.setData(history);
+      series.applyOptions(labels);
+      history = null;
+      volume.live(null);
+      if (quote) {
+        quote.textContent = original.price;
+        quote.classList.remove("stream-price");
+        move.textContent = original.change;
+        move.className = original.tone;
+        move.removeAttribute("title");
+      }
+      onBar(null);
+    }
+    return { update, clear };
+  }
+  function bind(node, series, symbol, options) {
     const host = node.closest(".price-panel,.view-block");
     const start = host.querySelector(".live-trigger");
     if (!start) return () => {};
+    const pendingBar = preview(node, series, options);
+    const interval = options.interval;
     const venue = symbol.endsWith(".PA") ? "Cboe Europe" : "Cboe EDGX";
     const strip = document.createElement("div");
     strip.className = "live-strip";
@@ -58,6 +191,7 @@ window.cwfLive = (() => {
       start.setAttribute("aria-pressed", "false");
       strip.hidden = true;
       erase();
+      pendingBar.clear();
     }
     function show(s, error = false) {
       strip.hidden = false;
@@ -65,25 +199,38 @@ window.cwfLive = (() => {
       strip.textContent = s;
     }
     function trade(d) {
-      const late = Date.now() - d.t > 60000 || d.session === "closed";
+      const age = Math.max(0, Math.floor((Date.now() - d.t) / 1000));
+      const late = age >= 60 || d.session === "closed";
       const label = late ? "Last trade" : d.session === "extended" ? "Extended" : "Live";
       const field = (s, strong = false) => {
         const el = document.createElement(strong ? "b" : "span");
         el.textContent = s;
         return el;
       };
+      const shown = pendingBar.update(d.bar);
+      const n = d.bar?.trades;
       strip.hidden = false;
       strip.classList.toggle("quiet", late);
       strip.replaceChildren(
         field(label + " " + price(d.price), true),
-        field(qty(d.size) + " shares · " + time.format(d.t)),
+        field(
+          qty(d.size) +
+            (d.size === 1 ? " share · " : " shares · ") +
+            time.format(d.t) +
+            (age >= 60 ? " · " + Math.floor(age / 60) + "m ago" : ""),
+        ),
+        field(
+          shown
+            ? "Partial " + interval + " · " + qty(n) + (n === 1 ? " trade · Waiting for next" : " trades")
+            : "Trade predates chart",
+        ),
         field("Vol " + qty(d.volume)),
         field("VWAP " + price(d.vwap), true),
         field("since " + time.format(d.start) + " · " + venue),
       );
       strip.title =
-        "Local time. Trade size, volume and trade-weighted VWAP from this connection only. A reconnect or new trading date resets totals.";
-      if (late) {
+        "Local time. Candles include only observed trades for today. Total volume and VWAP start at connection or the new trading date. Indicators and alerts use saved data.";
+      if (late || !shown) {
         erase();
         return;
       }
@@ -91,7 +238,7 @@ window.cwfLive = (() => {
       else
         quote = series.createPriceLine({
           price: d.price,
-          title: "Live",
+          title: label,
           color: "#55d9f9",
           lineWidth: 1,
           lineStyle: 2,
@@ -108,9 +255,14 @@ window.cwfLive = (() => {
       start.textContent = "Stop live";
       start.setAttribute("aria-pressed", "true");
       show(messages.connecting);
-      let end = messages.disconnected;
+      let end = messages.disconnected,
+        waitingSince = 0;
       try {
-        const res = await request("live", { symbol, confirmed: true, demo: useDemo }, session.signal);
+        const res = await request(
+          "live",
+          { symbol, confirmed: true, demo: useDemo, interval },
+          session.signal,
+        );
         if (!res.ok) {
           end = (await res.json()).error || messages.unavailable;
           return;
@@ -131,8 +283,26 @@ window.cwfLive = (() => {
             if (d.state === "trade") trade(d);
             else {
               erase();
-              end = messages[d.state] || messages.unavailable;
-              show(end);
+              pendingBar.clear();
+              if (d.state === "waiting") {
+                waitingSince ||= Date.now();
+                const seconds = Math.floor((Date.now() - waitingSince) / 1000);
+                show(
+                  venue +
+                    " connected · " +
+                    symbol +
+                    " · No trades received yet (" +
+                    seconds +
+                    "s). " +
+                    (seconds >= 30 ? "Activity or venue coverage may be limited. " : "") +
+                    "The candle starts with the first trade.",
+                  seconds >= 30,
+                );
+              } else {
+                waitingSince = 0;
+                end = messages[d.state] || messages.unavailable;
+                show(end);
+              }
             }
             timeoutId = setTimeout(() => {
               if (handle === session) {
@@ -159,8 +329,8 @@ window.cwfLive = (() => {
       const canDemo = demo.test(symbol);
       popup(
         "Live trades · " + symbol,
-        `<p>Stream one symbol from EODHD via ${venue}. This feed covers only this venue’s executions. Volume and VWAP begin with the first received trade and reset on reconnect.</p>
-      <p>Prices update separately from your saved candles. The scanner, levels and alerts still use completed bars. Leaving the chart stops the stream.</p>
+        `<p>Stream one symbol from EODHD via ${venue}. One live chart is available across CWF windows. This feed covers only this venue’s executions. Volume and VWAP begin with the first received trade and reset on reconnect.</p>
+      <p>The first trade starts a partial candle. Today’s open, high, low and volume only cover trades received here. Studies and alerts use saved bars. Stop live or leave the chart to restore saved prices.</p>
       <small>${connected ? "Uses your local EODHD key and one streaming slot. A live subscription and symbol coverage are required." : "A local EODHD key with live access is needed for subscriber streams."}</small>
       <div class="line">${connected ? '<button class="primary" data-start-live>Start live</button>' : ""}${canDemo ? "<button data-start-demo>Free demo stream</button>" : ""}</div>`,
       );

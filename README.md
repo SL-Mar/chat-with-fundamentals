@@ -12,7 +12,7 @@ Switch from **21 sessions** to **5 sessions**. See which names entered the list.
 
 ## Try it in five minutes
 
-For the full local app, build with stable Rust supporting edition 2024 and a C compiler for the bundled SQLite. Linux is the tested platform.
+For the full local app, build with Rust 1.89 or newer and a C compiler for the bundled SQLite. Linux is the tested platform.
 
 ```sh
 git clone https://github.com/SL-Mar/chat-with-fundamentals.git
@@ -119,9 +119,11 @@ The **Database status** panel shows the estimated EODHD cost for each instrument
 
 Open **AAPL.US → Live → Free demo stream** outside practice mode to test the connection. For your own subscription, choose **Live → Start live** on a US or Paris stock. The Rust app sends your local key directly to EODHD over a secure WebSocket. The browser only receives the resulting figures and connection status. Check [EODHD streaming access and symbol coverage](https://eodhd.com/financial-apis/new-real-time-data-api-websockets) for your plan.
 
+The first execution starts a **partial candle**. A blue ring marks the price while the high and low are equal. The candle can stay flat when trading is sparse. Check the trade count and time in the live strip. Every received trade updates the candle and its volume, including executions between screen updates. Today’s values cover the observed portion of the session. Weekly and monthly candles also include prior saved days in the same period.
+
 The strip shows the latest trade, share count, local time, observed volume and VWAP. CWF divides the sum of each execution price times its share count by the total shares received. Coverage is limited to Cboe EDGX for US names and Cboe Europe for covered Paris names. Other venues and trades before the connection are missing. Reconnecting or changing the trading date restarts both totals. After a minute without a fresh trade, the price line disappears.
 
-Choose **Stop live** or leave the chart to disconnect. Only one symbol streams at a time per app process. CWF keeps trades in memory and leaves saved candles, scanner rankings, support and resistance, and closing-price alerts unchanged.
+Choose **Stop live** or leave the chart to disconnect and restore the saved bars. CWF permits one upstream WebSocket per local workspace, including demo streams and separate app windows. Starting another chart in the same window switches the stream. For a different window, stop the first stream before connecting. CWF keeps trades in memory. Saved candles, studies, rankings, support and resistance, and closing-price alerts use the saved history.
 
 ### AI and rules
 
