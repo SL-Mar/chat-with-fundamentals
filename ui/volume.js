@@ -145,7 +145,7 @@ window.cwfVolume = (() => {
       const name = timed ? "VWAP" : "AVWAP";
       const since = timed
         ? "the first loaded bar of each New York date, including any extended hours"
-        : "the " + bars[anchor][0] + " candle";
+        : "the " + bars[anchor][0] + " candle (" + (bars.length - anchor) + " bars)";
       vw.title = usable
         ? "Estimated volume-weighted average price " +
           fmt(current.value) +
@@ -209,9 +209,9 @@ window.cwfVolume = (() => {
       model = null,
       span = 0,
       refresh = () => {};
-    const band = (m, i) => fmt(m.low + i * m.step) + "–" + fmt(m.low + (i + 1) * m.step);
+    const band = (m, i) => fmt(m.low + i * m.step) + " to " + fmt(m.low + (i + 1) * m.step);
     const explanation =
-      "Estimated volume by price across visible bars. Volume is spread evenly from each low to high. Gold marks the busiest band (POC).";
+      "Estimated volume by price across visible bars. Volume is spread evenly from each low to high. Gold marks the busiest band, the point of control (POC).";
     vp.title = explanation;
     const renderer = {
       draw(target) {

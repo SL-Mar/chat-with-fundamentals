@@ -159,7 +159,7 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
           ]
         : []),
       ["C", money.format(row[1])],
-      ["Vol", Number.isFinite(row[2]) ? volumeFormat.format(row[2]) : "—"],
+      ["Vol", Number.isFinite(row[2]) ? volumeFormat.format(row[2]) : "N/A"],
     ];
     reading.replaceChildren(
       ...fields.map(([name, value]) => {
