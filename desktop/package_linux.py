@@ -35,7 +35,14 @@ computer and opens your default browser. Keep its private address to yourself.
 Try the offline demo first. No accounts or model installation required.
 Choose Use your own data to save a personal EODHD key. Type a ticker such as
 AF.PA or AAPL.US into Chat and review the cost of a daily price import.
-Full-universe momentum screens require a separate local archive.
+Open Universes for US 1000, FR 600 or a custom market-cap list. Update
+shows the estimated credits first. Check coverage before confirming.
+A green dot means the latest daily bar is present for every member.
+Market briefing requests public quotes and headlines. Quotes may be delayed.
+Set CWF_NO_QUOTES=1 before launching CWF to disable these background feeds.
+
+Scanner can turn plain English into rules with local Ollama. Review the
+proposal, edit filters and freeze it as a tab. Replays use local prices.
 
 Try “What are the five biggest French caps?” Review the Paris listing filter
 and estimated credits before running the EODHD lookup. For other questions,
@@ -44,6 +51,7 @@ Ask data uses Ollama locally or offers an optional reviewed OpenRouter call.
 An OpenRouter key is optional. Type a layout request and select AI View.
 Try “Build a daily and weekly AAPL.US chart with the latest headlines.”
 Check the prompt and the symbols before approving one paid request.
+Choose Freeze as View to save the layout. Right-click to add a block.
 Reopening a saved layout does not send another OpenRouter request.
 
 Settings > Manage keys lets you change or remove local unencrypted keys.

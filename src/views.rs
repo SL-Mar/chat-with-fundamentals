@@ -117,9 +117,7 @@ impl Block {
                         .len()
                         == n
             }
-            "candles" => {
-                n <= 1 && (!self.interval.ends_with(['m', 'h']) || self.symbols == ["SPY.US"])
-            }
+            "candles" => n <= 1 && (!self.interval.ends_with('m') || self.symbols == ["SPY.US"]),
             "fundamentals" | "risk" | "news" => n <= 1,
             "simulation" => n <= 1 && (2..=5).contains(&self.days),
             "heatmap" => n == 0 && matches!(self.days, 1 | 5 | 21),
@@ -198,6 +196,9 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
     // precise grid sizes alongside the revision they describe.
     sql(tx.execute_batch("CREATE TABLE IF NOT EXISTS view_sizes(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, sizes TEXT NOT NULL);"))?;
     sql(tx.execute_batch("CREATE TABLE IF NOT EXISTS view_studies(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, studies TEXT NOT NULL);"))?;
+    sql(tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS view_questions(id INTEGER PRIMARY KEY, body TEXT NOT NULL);",
+    ))?;
     let id = input["id"].as_i64().unwrap_or_default();
     let rev = input["rev"].as_i64().unwrap_or_default();
     let mut saved = 0;
@@ -236,6 +237,13 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
                 }
                 saved = id;
             }
+            if let Some(source) = input.get("question") {
+                let body = crate::market::saved_question(source)?;
+                sql(tx.execute(
+                    "INSERT OR REPLACE INTO view_questions VALUES(?,?)",
+                    params![saved, body.to_string()],
+                ))?;
+            }
             sql(tx.execute("DELETE FROM view_studies WHERE id=?", [saved]))?;
             if !studies.is_empty() {
                 sql(tx.execute(
@@ -256,13 +264,14 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
                 return Err(CONFLICT);
             }
             sql(tx.execute("DELETE FROM view_sizes WHERE id=?", [id]))?;
+            sql(tx.execute("DELETE FROM view_questions WHERE id=?", [id]))?;
             sql(tx.execute("DELETE FROM view_studies WHERE id=?", [id]))?;
         }
         _ => return Err(INVALID),
     }
     let mut out = vec![];
     {
-        let mut stmt = sql(tx.prepare("SELECT v.id,v.rev,v.program,s.sizes,t.studies FROM views v LEFT JOIN view_studies t ON t.id=v.id AND t.rev=v.rev LEFT JOIN view_sizes s ON s.id=v.id AND s.rev=v.rev ORDER BY v.id"))?;
+        let mut stmt = sql(tx.prepare("SELECT v.id,v.rev,v.program,s.sizes,t.studies,q.body FROM views v LEFT JOIN view_questions q ON q.id=v.id LEFT JOIN view_studies t ON t.id=v.id AND t.rev=v.rev LEFT JOIN view_sizes s ON s.id=v.id AND s.rev=v.rev ORDER BY v.id"))?;
         let mut cursor = sql(stmt.query([]))?;
         while let Some(row) = sql(cursor.next())? {
             let mut p: Program =
@@ -283,9 +292,12 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
                 }
             }
             p.validate()?;
-            out.push(
-                json!({"id":sql(row.get::<_,i64>(0))?,"rev":sql(row.get::<_,i64>(1))?,"program":p}),
-            );
+            let mut item =
+                json!({"id":sql(row.get::<_,i64>(0))?,"rev":sql(row.get::<_,i64>(1))?,"program":p});
+            if let Some(raw) = sql(row.get::<_, Option<String>>(5))? {
+                item["question"] = serde_json::from_str(&raw).map_err(|_| INVALID)?;
+            }
+            out.push(item);
         }
     }
     sql(tx.commit())?;
@@ -305,7 +317,12 @@ pub fn store(source: &str, ticker: &str, body: &Value) -> Check<()> {
     write_snapshot(&mut db()?, source, ticker, body)
 }
 
-fn write_snapshot(db: &mut Connection, source: &str, ticker: &str, body: &Value) -> Check<()> {
+pub(crate) fn write_snapshot(
+    db: &mut Connection,
+    source: &str,
+    ticker: &str,
+    body: &Value,
+) -> Check<()> {
     // Desktop and phone may finish their requests in a different order.
     let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
     if source == "prices" {
@@ -431,8 +448,14 @@ pub fn briefing_news(report: &mut Value) {
 
 fn chart_record(cache: &Connection, t: &str) -> Value {
     let mut chart = brief::chart(t).unwrap_or_default();
+    let available = |p: &Value| {
+        (
+            p["tape"]["date"].as_str().unwrap_or("").to_string(),
+            p["bars"].as_array().map_or(0, Vec::len),
+        )
+    };
     if let Some(p) = cached(cache, "prices", t)
-        && p["value"]["tape"]["date"].as_str() > chart["tape"]["date"].as_str()
+        && available(&p["value"]) > available(&chart)
     {
         chart = p["value"].clone();
         chart["source"] = json!("api");
@@ -503,6 +526,9 @@ pub fn rank(input: Value) -> Check<Value> {
     if !matches!(b.kind.as_str(), "longs" | "shorts") {
         return Err(INVALID);
     }
+    if b.symbols.is_empty() && std::env::var_os("CWF_EXAMPLE").is_none() {
+        return crate::universe::rank(&b.area, &b.area, b.days, &[], b.count);
+    }
     let rules = crate::screen::Rules {
         longs: b.count,
         shorts: b.count,
@@ -538,7 +564,7 @@ pub fn rank(input: Value) -> Check<Value> {
 }
 
 const EDITOR: &str = "You design saved financial Views in English. Answer the user in one brief sentence. If a concrete View or change is requested, set build=true. Write an exact, short implementation instruction preserving the user's constraints. No need to ask about defaults. The default swing View is five strongest 21-session momentum longs in the active market with integrated candles, fundamentals and news. Otherwise answer questions about features or ask for one missing detail, set build=false. Capabilities: longs, shorts, stock candles, fundamentals, news, risk sizing, daily Monte Carlo, relative performance charts rebased to 100 (YTD or 21/63/126/252 sessions), pair spread charts, ratios and correlation, FX, yields, market briefing, heatmap, SPY study, watchlist, blank notes and an attached qualitative AI critique. No orders, forecasts or arbitrary code. No custom factors or price filters. If unsupported, say what is missing and set build=false. Return JSON.";
-const COMPILER: &str = "Compile the request to a COMPLETE JSON View program. No prose. Preserve unrelated existing blocks on edits. Keep the name short, English. Each block needs all fields. Defaults are area=active market (us or fr), interval=1D, count=5, days=21, symbols=[], width=full, appraisal=false. For a swing momentum list emit only one longs block (or shorts for weakest). It already shows candlesticks, fundamentals and news together. A long and short request needs both blocks. For momentum days=21 or 5. Use CWF SDK blocks. For performance over time on a common base, comparison takes two symbols and days=0 for YTD or 21/63/126/252 sessions. France and US market proxies are CAC.PA and SPY.US. For spread studies use pairs with two symbols and days=60. For forex include requested pairs such as EURUSD.FOREX, GBPUSD.FOREX, USDJPY.FOREX. For macro include a macro block. For US tickers use suffix .US, Paris .PA. For candles, news, risk, fundamentals or simulation use one explicit symbol or empty symbols to follow the selected row. Simulation uses 2 to 5 days. Intraday is supported only for SPY.US. Heatmap days=1,5,21. Watchlists and forex use one to ten symbols. Existing personal rankings can have up to 30. All other symbols empty. Use half width for side by side blocks. For AI analysis set appraisal=true on the relevant block. Never invent individual tickers for rankings. Preserve the symbols of existing personal lists exactly.";
+const COMPILER: &str = "Compile the request to a COMPLETE JSON View program. No prose. Preserve unrelated existing blocks on edits. Keep the name short, English. Each block needs all fields. Defaults are area=active market (us or fr), interval=1D, count=5, days=21, symbols=[], width=full, appraisal=false. For a swing momentum list emit only one longs block (or shorts for weakest). It already shows candlesticks, fundamentals and news together. A long and short request needs both blocks. For momentum days=21 or 5. Use CWF SDK blocks. For performance over time on a common base, comparison takes two symbols and days=0 for YTD or 21/63/126/252 sessions. France and US market proxies are CAC.PA and SPY.US. For spread studies use pairs with two symbols and days=60. For forex include requested pairs such as EURUSD.FOREX, GBPUSD.FOREX, USDJPY.FOREX. For macro include a macro block. For US tickers use suffix .US, Paris .PA. For candles, news, risk, fundamentals or simulation use one explicit symbol or empty symbols to follow the selected row. Simulation uses 2 to 5 days. Hourly candles use local Universe history. Minute candles require SPY.US. Heatmap days=1,5,21. Watchlists and forex use one to ten symbols. Existing personal rankings can have up to 30. All other symbols empty. Use half width for side by side blocks. For AI analysis set appraisal=true on the relevant block. Never invent individual tickers for rankings. Preserve the symbols of existing personal lists exactly.";
 pub(crate) async fn structured(
     c: &Client,
     model: &str,

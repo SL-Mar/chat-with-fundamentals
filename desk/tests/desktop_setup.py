@@ -32,7 +32,7 @@ def run(browser, exe, folder, photos):
         if not k.startswith(("SLMAR_QUANT_", "EODHD_", "CWF_", "OPENROUTER_"))
     }
     isolated.update(
-        HOME=str(folder), CWF_HOME=str(folder), SLMAR_QUANT_HOME=str(folder)
+        CWF_NO_QUOTES="1", HOME=str(folder), CWF_HOME=str(folder), SLMAR_QUANT_HOME=str(folder)
     )
     proc = subprocess.Popen(
         [exe, "--desktop", "--no-browser", "--port", "0"],
@@ -240,6 +240,9 @@ def run(browser, exe, folder, photos):
         el(".coder-trigger").click()
         el("#cloud-model").select_option("openai/gpt-5.4-mini")
         el("#confirm-coder").click()
+        expect(el("#freeze-view")).to_be_visible()
+        expect(el(".view-block")).to_have_count(0)
+        el("#freeze-view").click()
         expect(el(".view-block")).to_have_count(3)
         expect(el(".tv-slot")).to_have_count(2)
         expect(el(".tv-slot canvas").first).to_be_visible()
@@ -307,6 +310,11 @@ def run(browser, exe, folder, photos):
         el("#market-save").click()
         expect(el('[data-kind="watchlist"]')).to_have_count(1)
         expect(el('[data-kind="candles"]')).to_have_count(1)
+        expect(el('[data-kind="note"]')).to_have_count(1)
+        el("[data-act=rerunQuery]").click()
+        expect(el(".market-answer")).to_contain_text("Saved query")
+        expect(el(".market-question")).to_contain_text("top 5 French market caps")
+        button("close").click()
         assert not data and not errors and len(reads) == 2
         print(
             "PASS save screener response as linked watchlist without a data purchase",

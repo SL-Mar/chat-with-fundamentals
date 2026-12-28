@@ -15,6 +15,7 @@ mod narrative;
 mod news;
 mod pairs;
 pub mod phone;
+mod pulse;
 pub mod review;
 mod scanner;
 mod scenarios;
@@ -22,6 +23,7 @@ pub mod screen;
 pub mod sdk;
 pub mod swing;
 mod technical;
+mod universe;
 mod views;
 mod workspace;
 use axum::{
@@ -50,7 +52,10 @@ struct App {
     generation: Arc<Queue>,
     coding: Arc<Semaphore>,
     outlook: Arc<tokio::sync::Mutex<Option<Value>>>,
+    pulse: Arc<tokio::sync::Mutex<Value>>,
+    commentary: Arc<tokio::sync::Mutex<Value>>,
     downloads: Arc<Semaphore>,
+    updating: universe::Progress,
 }
 fn fail(code: StatusCode, text: &'static str) -> Response {
     (code, Json(json!({"error":text}))).into_response()
@@ -182,6 +187,8 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         "daily" => {
             scanner::daily(&state.client,input,&state.generation).await
         }
+        "universes" => universe::request(state.client.clone(),state.updating.clone(),desktop_access(&state),input).await,
+        "scans" => tokio::task::spawn_blocking(move || scanner::saved(input)).await.map_err(|_|"Scanner interrupted.")?,
         "scan" => {
             let _slot=state.generation.enter(Job::Scan).await;
             scanner::select(&state.client,decode(input)?).await
@@ -194,8 +201,13 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             tokio::task::spawn_blocking(move||match cmd.as_str(){
               "views"=>views::views(input),
               "records"=>views::records(input,state.workspace.as_deref()),
-              "rank"=>views::rank(input),
-              _=>hourly::study("bars",Value::Null)
+              "rank"=>if let Some(id)=input["universe"].as_str(){
+                  universe::rank(id,input["area"].as_str().unwrap_or_default(),input["days"].as_u64().unwrap_or(0) as usize,&[],5)
+              }else{views::rank(input)},
+              _=>match input["symbol"].as_str(){
+                  Some(t) if input["interval"]=="1h"=>universe::hour(t).or_else(|e|if t=="SPY.US"{hourly::study("bars",Value::Null)}else{Err(e)}),
+                  _=>hourly::study("bars",Value::Null)
+              }
             }).await.map_err(|_|"View loading interrupted.")?
         }
         "design"|"appraise"=>{
@@ -218,6 +230,29 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         })
         .await
         .map_err(|_| "Read interrupted.")?,
+        "pulse" => {
+            let full=input["full"]==true;
+            let mut last=state.pulse.lock().await;
+            let now=chrono::Utc::now();
+            let age=now.timestamp()-last["now"].as_i64().unwrap_or_default();
+            if (0..3).contains(&age) && last["full"]==full {return Ok(last.clone());}
+            let mut data=pulse::snapshot(&state.client,full,now).await;
+            data["full"]=json!(full);
+            *last=data.clone();
+            Ok(data)
+        }
+        "pulse_summary" => {
+            let model=input["model"].as_str().ok_or("Choose a local model.")?;
+            let data=state.pulse.lock().await.clone();
+            if data["now"]!=input["now"]||data["full"]!=true {return Err("The market snapshot has changed.");}
+            let facts=pulse::facts(&data);
+            let mut cached=state.commentary.lock().await;
+            if cached["model"]==model && cached["facts"]==facts {return Ok(cached["text"].clone());}
+            let _slot=state.generation.enter(Job::Briefing).await;
+            let text=pulse::write(&state.client,model,&facts).await?;
+            *cached=json!({"model":model,"facts":facts,"text":text});
+            Ok(text)
+        }
         "outlook" => {
             let model=input["model"].as_str().ok_or("Choose a local model.")?;
             let name=input["name"].as_str().unwrap_or_default().to_owned();
@@ -266,21 +301,6 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             .await
             .map_err(|_| "Study interrupted.")?
         }
-        "review" => {
-            let days = input["days"]
-                .as_u64()
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or("Invalid horizon.")?;
-            tokio::task::spawn_blocking(move || {
-                review::filtered(
-                    days,
-                    chrono::Utc::now().date_naive(),
-                    input["regime"].as_str().unwrap_or("all"),
-                )
-            })
-            .await
-            .map_err(|_| "Review interrupted.")?
-        }
         "simulation" => {
             let req = decode(input)?;
             tokio::task::spawn_blocking(move || scenarios::simulate(req))
@@ -291,17 +311,17 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         "init" => Ok(
             json!({"rules":screen::Rules::default(),"version":env!("CARGO_PKG_VERSION"),
             "example":std::env::var_os("CWF_EXAMPLE").is_some(),"eodhd":std::env::var_os("CWF_EXAMPLE").is_none() && credential::local().is_some(),"providers":providers(&state),"desktop":state.quit.is_some(),"research":state.workspace.is_some(),"archiveError":state.archive_error,
-            "shipping":state.workspace.as_ref().is_some_and(|w|w.shipping()),
             "pairedSession":state.phone.is_some().then_some(&state.session)}),
         ),
-        "journal" => {
-            let ws = state.workspace.ok_or("No shared journal configured.")?;
-            tokio::task::spawn_blocking(move || ws.journal(input))
-                .await
-                .map_err(|_| "Journal read interrupted.")?
+        "watch" => {
+            if !input.is_object() || !matches!(input["action"].as_str(),None|Some("watch")|Some("read")) {return Err("Use a watchlist action.");}
+            let ws = state.workspace.ok_or("No shared watchlist configured.")?;
+            tokio::task::spawn_blocking(move || ws.journal(input).map(|w|json!({"watch":w["watch"]})))
+                .await.map_err(|_| "Watchlist read interrupted.")?
         }
         #[cfg(unix)]
         "dialog" => {
+            if input["op"]!="trend_batch" {return Err("Only chart checks are available.");}
             let ws = state
                 .workspace
                 .ok_or("Research workspace not configured.")?;
@@ -362,11 +382,6 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             let _slot=state.generation.enter(Job::Chat).await;
             chat::ask(&state.client, request).await
         }
-        "screen" => {
-            tokio::task::spawn_blocking(move || Ok(json!(screen::screen(&decode(input)?)?)))
-                .await
-                .map_err(|_| "Calculation interrupted.")?
-        }
         _ => Err("Unknown command."),
     }
 }
@@ -425,6 +440,9 @@ fn build_router(
             .unwrap_or_else(|| format!("127.0.0.1:{port}")),
         session,
         outlook: Default::default(),
+        pulse: Default::default(),
+        updating: Default::default(),
+        commentary: Default::default(),
         generation: Arc::new(Queue::default()),
         coding: Arc::new(Semaphore::new(1)),
         downloads: Arc::new(Semaphore::new(2)),

@@ -1,283 +1,8 @@
 "use strict";
-window.cwfBriefing = function ({
-  api,
-  esc,
-  opt,
-  btn,
-  fmt,
-  gain,
-  spark,
-  graph,
-  planFor,
-  alerts,
-  views,
-  info,
-  popup,
-  safely,
-  render,
-}) {
+// Status of local archives and per-instrument imports. Market quotes live in pulse.js.
+window.cwfBriefing = function ({ api, esc, btn, views, info, popup }) {
   const $ = (q) => document.querySelector(q),
-    names = { fr: "France", us: "United States" },
-    store = new Map();
-  let side = "long",
-    mode = "auto",
-    chosen = "",
-    removeChart = null,
-    pending = false;
-  const key = (a) =>
-    [
-      info().model,
-      a,
-      info().brief.report?.[a]?.date,
-      info().brief.report?.[a]?.eligible,
-      info().brief.basis,
-    ].join(":");
-  const live = () => !info().archive && info().automatic && !!info().model;
-  const ai = () => (live() ? store.get(key(info().area)) : null);
-  const modelled = () => mode !== "rules" && !!ai()?.[side]?.length;
-  function clear() {
-    removeChart?.();
-    removeChart = null;
-  }
-  async function prepare() {
-    if (!live() || pending) return;
-    const { brief, model, area } = info();
-    pending = true;
-    try {
-      for (const a of [area, area === "fr" ? "us" : "fr"]) {
-        const x = brief.report?.[a],
-          k = key(a);
-        if (!x?.audit || store.has(k) || !live() || model !== info().model) continue;
-        try {
-          if (x.date !== x.expected) throw Error("Stale");
-          const answer = await api("daily", { model, area: a, date: x.date });
-          if (key(a) !== k) continue;
-          store.set(k, answer);
-        } catch (e) {
-          store.set(k, { error: e.message });
-        }
-        if (info().page === "brief" && a === info().area && $("#brief-reader")) {
-          if (chosen || mode === "rules" || $("dialog[open],.placing,.enlarged")) {
-            // The currently visible chart still belongs to the rules table.
-            // Wait for an explicit switch before showing AI evidence.
-            mode = "rules";
-            $("#brief-mode").innerHTML = badges();
-          } else render();
-        }
-      }
-    } finally {
-      pending = false;
-    }
-  }
-  function card(a) {
-    const b = info().brief.report?.[a],
-      active = a === info().area;
-    if (!b?.date)
-      return `<div class="market no-archive"><b>${names[a]}</b><span>No market archive</span>${btn("newList", "Use my stocks", a, "link")}</div>`;
-    const breadth = b.coverage ? Math.round((100 * b.up) / b.coverage) : null;
-    const metric = (title, val) => `<span><small>${title}</small><b>${val}</b></span>`;
-    return `<button type="button" class="market ${active ? "active" : ""}" aria-pressed="${active}" data-act="area" data-id="${a}">
-    <span class="market-name"><strong>${a === "us" ? '<span class="market-us">United States</span><span class="market-short">US</span>' : names[a]}</strong> <small>${esc(b.benchmark)}${b.benchmark ? " ETF" : ""}</small>
-    <span title="${esc(b.tone || "No score")} ${b.score ?? ""}" class="pill ${b.score >= 50 ? "pos" : b.score <= -50 ? "neg" : ""}">${esc(b.tone || "No score")} ${b.score == null ? "" : (b.score > 0 ? "+" : "") + b.score}</span></span>
-    <span class="market-strip">${metric("1 day", gain(b.trend?.[0]))}${metric("5 days", gain(b.trend?.[1]))}${metric("Advancing", breadth == null ? "N/A" : breadth + "%")}${metric("Above 20D", b.coverage ? fmt((100 * b.above) / b.coverage, 0) + "%" : "N/A")}</span>
-    <span class="market-scale"><i data-breadth="${breadth ?? 0}"></i></span>
-    <small class="market-date ${b.date !== b.expected || b.total > b.coverage ? "warn" : ""}">${esc(b.date)} · ${b.date !== b.expected ? "Stale" : b.total > b.coverage ? "Partial" : "Current"}${b.coverage ? " · " + b.coverage + " / " + b.total + " usable" : ""}</small></button>`;
-  }
-  function header() {
-    const { brief, archive } = info();
-    return `<div class="brief-header"><h1>Market briefing</h1>
-   <div class="actions"><select id="archive" aria-label="Briefing">${opt("", "Latest close", archive)}${(brief.saved || []).map((s) => opt(s, s.slice(0, 10) + " · " + s.slice(11, 13) + ":30", archive)).join("")}</select><button class="ghost" data-act="refresh" title="Reread local data" aria-label="Refresh briefing">↻</button></div></div>
-   <div class="brief-overview"><div class="brief-summary">${views.summary(true) || "<p>Add local market histories to read the daily summary.</p>"}</div>${card("fr")}${card("us")}</div>`;
-  }
-  function badges() {
-    const b = info().brief.report[info().area],
-      label = b.original ? "Paper shortlist" : "Momentum rules";
-    if (!info().archive && b.date !== b.expected)
-      return `<span class="warn">Stale prices · ${label}</span>${btn("refreshLocal", "↻ Reload", "", "link")}`;
-    if (!live()) return `<span>${label}</span>`;
-    if (!ai() || ai().error) return `<span>${label} · ${ai() ? "AI unavailable" : "Preparing AI…"}</span>`;
-    return `<button data-mode="ai" aria-pressed="${modelled()}">AI ${modelled() ? "· " + esc(info().model) : "picks"}</button><button data-mode="rules" aria-pressed="${!modelled()}">${label}</button>`;
-  }
-  function content(b) {
-    const isAI = modelled(),
-      picks = isAI ? ai()[side] : b.baskets.find((g) => g.side === side)?.picks || [];
-    const selected = picks.some((p) => p.symbol === chosen) ? chosen : picks[0]?.symbol;
-    const list = picks
-      .map((p, j) => {
-        const r = b.audit?.rows?.[p.symbol] || p;
-        return `<div class="brief-row ${p.symbol === selected ? "current" : ""}" data-brief-stock="${esc(p.symbol)}">
-       <button class="rank-no" data-brief-why="${esc(p.symbol)}" title="Inspect this rank">${j + 1}</button>${btn("ticker", p.symbol, p.symbol, "ticker")}
-       <button class="row-read" title="Show chart and evidence for ${esc(p.symbol)}" aria-label="Show ${esc(p.symbol)} chart">
-       <span class="sector">${esc(r.sector || "No sector")}</span><span class="row-line">${spark(b.paths?.[p.symbol] || (isAI ? ai().paths?.[p.symbol] : undefined))}</span>
-       <span>${gain(r.week)}</span><b>${gain(r.momentum)}</b></button></div>`;
-      })
-      .join("");
-    return `<section id="brief-reader" class="baskets">
-    <div class="panel brief-list"><div class="brief-list-title"><b>${names[b.area]}</b>${btn("scanner", "Scan market ↗", "", "link")}</div>
-    <div id="brief-mode">${badges()}</div>
-    <div class="brief-rules">${b.total ? b.total + " stocks · " + b.eligible + " eligible · " : ""}${isAI ? ai().pool.filter((r) => r.side === side).length + " reviewed" : b.original ? "Source order" : "21D return"}</div>
-    <div class="brief-labels"><span>Stock</span><span>5D</span><span>21D</span></div>
-    <div class="scroll">${list || '<p class="pad">No candidates on this side.</p>'}</div>
-    <button type="button" id="brief-why" class="link">${isAI ? "How AI chose these stocks" : "Why these picks?"}</button></div>
-    <div id="brief-plot"></div></section>`;
-  }
-  function screen(view, heatmap, macro, welcome) {
-    const { brief, area } = info(),
-      b = brief.report[area],
-      selected = view === "picks" ? side : view;
-    const nav = [
-      ["long", "Longs"],
-      ["short", "Shorts"],
-      ["heatmap", "Heatmap"],
-      ["macro", "Macro"],
-      ["news", "News"],
-    ];
-    const n = [...(b?.headlines || []), ...(b?.related || [])].sort((a, b) =>
-      b.date.localeCompare(a.date),
-    )[0];
-    const tools = `<div class="spread brief-tabs"><div class="tabs">${nav.map(([k, label]) => `<button data-act="briefView" data-id="${k === "long" ? "picks" : k}" aria-pressed="${selected === k}" class="${selected === k ? "active" : ""}">${label}</button>`).join("")}</div>
-    ${n ? `<button class="news-flash" data-act="briefView" data-id="news" title="${esc(n.title)}">${esc(n.host)} · ${esc(n.title)}</button>` : ""}${btn("flows", "Data status", "", "link")}</div>`;
-    return (
-      header() +
-      tools +
-      (view === "news"
-        ? views.briefingNews()
-        : view === "macro"
-          ? macro(b)
-          : !b?.baskets
-            ? welcome()
-            : view === "heatmap"
-              ? heatmap(b)
-              : content(b))
-    );
-  }
-  function inspect(t) {
-    const b = info().brief.report[info().area];
-    if (!modelled()) return views.method(b, t);
-    const v = ai(),
-      selected = v[side];
-    popup(
-      "AI candidates · " + names[b.area],
-      `<p>${esc(v.model)} reviewed up to nine eligible stocks per side from the full market on ${esc(v.date)}. It compared 21-day momentum, five-day confirmation, volume, turnover and distance from 20-day extremes. The pool starts in 21-day momentum order and keeps the first two names per known sector on each side. Only distinct, validated choices appear.</p>
-    <div class="scroll"><table><thead><tr><th>AI</th><th>Ticker</th><th>21D</th><th>5D</th><th>Vol / med</th><th>Turnover</th><th>1D</th><th>To high</th><th>From low</th><th>Close</th></tr></thead><tbody>
-    ${v.pool
-      .filter((x) => x.side === side)
-      .map((x) => {
-        const j = selected.findIndex((r) => r.symbol === x.symbol);
-        const cell = (key, val) =>
-          `<td class="${selected[j]?.evidence.includes(key) ? "pos" : ""}">${val}</td>`;
-        return `<tr><td>${j < 0 ? "·" : j + 1}</td><td>${esc(x.symbol)}</td>${cell("momentumPct", fmt(x.momentumPct) + "%")}${cell("weekPct", fmt(x.weekPct) + "%")}${cell("volumeRatio", fmt(x.volumeRatio) + "×")}${cell("turnoverM", fmt(x.turnoverM) + "M")}${cell("dayPct", fmt(x.dayPct) + "%")}${cell("belowHighPct", fmt(x.belowHighPct) + "%")}${cell("aboveLowPct", fmt(x.aboveLowPct) + "%")}${cell("close", fmt(x.close))}</tr>`;
-      })
-      .join(
-        "",
-      )}</tbody></table></div><small>Highlighted fields were cited by the model. Rows follow the original momentum sort.</small><button class="link" id="brief-trace">Inspect market rules</button>`,
-    );
-    $("#brief-trace").onclick = () =>
-      safely(async () => {
-        const r = await api("rank", {
-          area: b.area,
-          days: 21,
-          count: 5,
-          kind: "longs",
-          width: "full",
-          interval: "1D",
-          symbols: [],
-        });
-        if (r.date !== b.date) throw Error("Market close changed. Reload the briefing.");
-        views.method(r, t);
-      });
-  }
-  function mount() {
-    document.querySelectorAll("[data-breadth]").forEach((el) => (el.style.width = el.dataset.breadth + "%"));
-    const root = $("#brief-reader");
-    if (!root) return;
-    const b = info().brief.report[info().area];
-    const t = root.querySelector(".current")?.dataset.briefStock;
-    $("#brief-mode").onclick = (e) => {
-      if (!e.target.dataset.mode) return;
-      chosen = "";
-      mode = e.target.dataset.mode;
-      render();
-    };
-    root.querySelector(".scroll").onclick = (e) => {
-      const row = e.target.closest("[data-brief-stock]");
-      if (!row || e.target.closest("[data-act]")) return;
-      if (e.target.closest("[data-brief-why]")) return inspect(row.dataset.briefStock);
-      chosen = row.dataset.briefStock;
-      mode = modelled() ? "ai" : "rules";
-      render();
-    };
-    $("#brief-why").onclick = () => inspect(t);
-    if (!t) return;
-    const node = $("#brief-plot"),
-      isAI = modelled();
-    if (info().archive) {
-      node.innerHTML =
-        '<section class="panel pad"><h2>' +
-        esc(t) +
-        "</h2><p>Saved briefing · " +
-        esc(b.date) +
-        "</p><p>Open the ticker to see its latest chart.</p>" +
-        btn("ticker", "Open current chart", t, "link") +
-        "</section>";
-      return;
-    }
-    safely(async () => {
-      // Keep the chart under the pointer if the background shortlist arrives.
-      const pin = () => {
-        chosen = t;
-        mode = isAI ? "ai" : "rules";
-      };
-      node.addEventListener("pointerdown", pin, { once: true });
-      node.addEventListener("wheel", pin, { once: true, passive: true });
-      await views.load([t]);
-      if (!node.isConnected) return;
-      const rec = views.row(t),
-        s = rec.prices,
-        r = b.audit?.rows[t];
-      if (!s?.tape) {
-        node.innerHTML = btn("buy", "Load " + t + " prices · 1 credit", "prices:" + t);
-        return;
-      }
-      const n = rec.news?.[0],
-        rank = isAI ? ai()[side].findIndex((x) => x.symbol === t) + 1 : r?.rank;
-      node.innerHTML = `<div class="brief-stock spread"><div class="line"><strong>${esc(t)}</strong>${btn("watch", info().state.watch.includes(t) ? "★" : "☆", t, "watch")}<small>${esc(r?.sector)} · ${isAI ? "AI" : "Rank"} #${rank || "?"}</small></div>
-       ${btn("ticker", "Details ↗", t, "link")}</div>${graph(s, t, s.review)}
-       <div class="brief-story">${s.tape.date !== b.date ? '<span class="warn">Chart date differs from selection</span>' : n ? `<a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)} ↗</a>` : `<small>${esc(t)} · No recent saved headlines</small>`}${btn("buy", "News · 5 credits", "news:" + t, "link")}</div>`;
-      removeChart = window.cwfChart(
-        node.querySelector("#chart"),
-        s,
-        planFor(s.review),
-        63,
-        () => {},
-        alerts,
-        t,
-      );
-    });
-  }
-  document.addEventListener("keydown", (e) => {
-    if (
-      !$("#brief-reader") ||
-      e.defaultPrevented ||
-      e.metaKey ||
-      e.altKey ||
-      e.ctrlKey ||
-      e.target.closest("input,textarea,select,dialog,form") ||
-      $("dialog[open],.placing,.enlarged")
-    )
-      return;
-    if (e.key === "Enter" && !e.target.closest("button")) {
-      $("#brief-reader .current .ticker")?.click();
-      return;
-    }
-    if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
-    const current = $("#brief-reader .current");
-    const next = e.key === "ArrowUp" ? current?.previousElementSibling : current?.nextElementSibling;
-    if (!next) return;
-    e.preventDefault();
-    next.querySelector(".row-read").click();
-    $("#brief-reader .current")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  });
+    names = { fr: "France", us: "United States" };
   const markets = ["fr", "us"];
   const compact = (d) =>
     d
@@ -352,8 +77,8 @@ window.cwfBriefing = function ({
         warn = false;
       }
     }
-    el.innerHTML = `<b>Database · ${esc(label)}</b><small>${esc(detail)}</small>`;
-    small.textContent = `Database · ${label}${warn ? " · Check" : ""}`;
+    el.innerHTML = `<b>Daily data · ${esc(label)}</b><small>${esc(detail)}</small>`;
+    small.textContent = `Daily data · ${label}${warn ? " · Check" : ""}`;
     for (const button of [el, small]) {
       button.title = "Data status · " + detail;
       button.parentElement.classList.toggle("check-data", !!warn);
@@ -461,11 +186,9 @@ window.cwfBriefing = function ({
     const selected =
       page === "company"
         ? focus
-        : page === "brief" && !archive
-          ? $("#brief-reader .current")?.dataset.briefStock
-          : page === "scanner"
-            ? $("[data-scan][aria-pressed=true]")?.dataset.scan
-            : null;
+        : page === "scanner"
+          ? $("[data-scan][aria-pressed=true]")?.dataset.scan
+          : null;
     const valid = selected && /\.(US|PA)$/.test(selected) && !["SPY.US", "CAC.PA"].includes(selected);
     let highlighted = "";
     if (valid) {
@@ -514,31 +237,9 @@ window.cwfBriefing = function ({
     ${["prices", "accounts"].map((id, i) => row(["Saved prices", "Fundamentals"][i], hint(res[id]), res[id] ? "Cached" : "Empty", btn("data", "Import", id, "link"))).join("")}
     ${row("Local AI", model || "Choose a model in Settings", model ? "Selected" : "Off", btn("settings", "Settings", "", "link"))}
     ${row("EODHD", connected ? "Local key present · subscription untested" : "No local key", connected ? "Configured" : "Off", btn("data", "Import", "", "link"))}</div>
-    <small>Daily prices use the previous trading session. Reload rereads the local archives. Their separate importer supplies new market sessions. Individual ETF updates leave the scanner universe unchanged. News checks cover seven dates. EODHD credits are estimates. One-click updates reset on page reload.</small>`,
+    <small>Reload checks existing files. Use Universes to update Scanner prices and coverage. Individual imports and the market quotes in Chat have separate timestamps. News checks cover seven dates. EODHD credits are estimates. One-click updates reset on page reload.</small>`,
     );
     setRefreshMode();
   }
-  return {
-    screen,
-    mount,
-    prepare,
-    clear,
-    flows,
-    status,
-    reset() {
-      chosen = "";
-      mode = "auto";
-    },
-    retry() {
-      store.clear();
-    },
-    tab(v) {
-      chosen = "";
-      if (v === "picks" || v === "short") {
-        side = v === "picks" ? "long" : "short";
-        return "picks";
-      }
-      return v;
-    },
-  };
+  return { flows, status };
 };

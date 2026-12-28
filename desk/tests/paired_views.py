@@ -31,6 +31,7 @@ def exercise(exe, folder, photos):
         if not k.startswith(("SLMAR_QUANT_", "EODHD_", "CWF_", "OPENROUTER_"))
     }
     fixture(folder, exe, env)
+    env["CWF_NO_QUOTES"] = "1"
     env.update(
         CWF_PHONE_HOST=host,
         CWF_PHONE_USER="fixture",

@@ -20,7 +20,10 @@
     <link rel="stylesheet" href="/assets/market.css" />
     <script defer src="/assets/setup.js"></script>
     <script defer src="/assets/sdk.js"></script>
+    <script defer src="/assets/universe.js"></script>
+    <script defer src="/assets/pulse.js"></script>
     <script defer src="/assets/briefing.js"></script>
+    <link rel="stylesheet" href="/assets/pulse.css" />
     <script defer src="/assets/daily.js"></script>
     <script defer src="/assets/scanner.js"></script>
     <script defer src="/assets/grid.js"></script>
@@ -33,11 +36,11 @@
   <body>
     <header id="rail">
       <div class="rail-logo">
-        <button class="brand" data-act="home" aria-label="Chat with Fundamentals">
+        <button class="brand" data-act="home" aria-label="Chat with Fundamentals v3.0">
           <svg viewBox="0 0 42 42" width="38" height="38" fill="none" stroke="currentColor" stroke-width="3">
             <path d="M32 29A16 16 0 1 1 34 12" />
             <path d="M14 26V17M21 28V12M28 24V16M35 32V21" /></svg
-          ><span>Chat with<br />Fundamentals</span></button
+          ><span>Chat with <small class="cwf-version">v3.0</small><br />Fundamentals</span></button
         ><button data-act="rail" class="ghost" title="Collapse sidebar" aria-label="Collapse sidebar">
           ◧
         </button>
@@ -46,7 +49,7 @@
         <button data-nav="home" data-act="home"><i>✧</i> Chat</button>
         <button data-nav="scanner" data-act="scanner"><i>⌗</i> Scanner</button>
         <button data-nav="brief" data-act="brief"><i>◫</i> Market briefing</button>
-        <button data-nav="journal" data-act="journal"><i>▤</i> Journal</button>
+        <button data-nav="universes" data-act="universes"><i>◎</i> Universes <small id="universe-lights"></small></button>
         <button id="alertList" data-act="alerts" hidden><i>◌</i> Price alerts <span></span></button>
       </nav>
       <div class="side-label">
@@ -54,19 +57,6 @@
       </div>
       <div id="viewList"></div>
       <div class="rail-end">
-        <details id="extras">
-          <summary aria-label="Research tools">••• &nbsp; More tools</summary>
-          <div class="toolmenu">
-            <button data-act="watchlist">Watchlist</button>
-            <button data-nav="screen" data-act="screen">Paper backtest</button>
-            <button data-nav="trends" data-act="trends" hidden>Trend history</button>
-            <button data-nav="desk" data-act="desk" hidden>Decisions</button>
-            <button data-nav="shipping" data-act="shipping" hidden>Shipping</button>
-            <button data-act="study">SPY hourly study</button>
-            <button data-act="guide">Getting started</button>
-            <button data-act="fullscreen">Full screen</button>
-          </div>
-        </details>
         <div class="db-strip">
           <button data-act="flows" id="flowStatus" aria-live="polite">Checking database…</button>
           <button data-act="refreshLocal" id="quickRefresh" aria-label="Refresh local database" title="Reread local data without spending credits">↻</button>
@@ -87,7 +77,6 @@
       <div id="main"><p>Reading local markets…</p></div>
       <noscript>Enable JavaScript in your browser.</noscript>
     </main>
-    <section id="research" aria-label="Market tracking" hidden></section>
     <footer class="shell">
       <span>Chat with Fundamentals · Personal research · No orders sent</span
       ><button data-act="settings" class="link">Settings and privacy</button>

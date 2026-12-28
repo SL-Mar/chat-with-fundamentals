@@ -85,9 +85,9 @@ window.cwfMarket = (env, makeView) => {
     const details = [...filters, scope, unit === "%" ? "" : unit].filter(Boolean).join(" · ");
     return `<strong class="market-criteria">${esc(details)}</strong>`;
   }
-  function show(plan, m, q) {
+  function show(plan, m, q, target) {
     const tickers = m.rows.map((r) => r.ticker).filter(Boolean);
-    const save = tickers.length > 0 && tickers.length <= 10;
+    const save = m.rows.length > 0;
     const rank = plan.query.tool === "screen";
     const unit = m.unit || "";
     const singleSector = rank && plan.query.filters?.some((filter) => filter.field === "sector");
@@ -119,8 +119,8 @@ window.cwfMarket = (env, makeView) => {
     <div class="market-scroll${rank ? " market-ranks" : ""}${singleSector ? " market-one-sector" : ""}"><table><thead><tr>${rank ? "<th>#</th>" : ""}${tickers.length ? "<th>Symbol</th>" : ""}${m.columns.map((s, i) => `<th>${esc(s)}${i === 1 && rank ? (plan.query.direction === "desc" ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
     <small>EODHD MCP · Retrieved ${esc(m.retrieved)}<br>${esc(m.note)}</small>
     ${review(plan)}
-    <div class="actions">${env.info().model ? '<button type="button" id="market-explain">Explain locally</button>' : ""}${save ? '<button type="button" class="primary" id="market-save">Save as a View</button>' : ""}${btn("close", "Done")}</div>
-    ${save ? "<small>Saves these tickers as a watchlist with a linked chart. No automatic purchases.</small>" : ""}
+    <div class="actions">${env.info().model ? '<button type="button" id="market-explain">Explain locally</button>' : ""}${save ? '<button type="button" class="primary" id="market-save">' + (target ? "Update View" : "Freeze as View") + "</button>" : ""}${btn("close", "Done")}</div>
+    ${save ? "<small>Keeps a local snapshot and the exact query. Each new lookup needs approval.</small>" : ""}
     </div>`,
     );
     click("#market-explain", async () => {
@@ -170,10 +170,16 @@ window.cwfMarket = (env, makeView) => {
     );
     click("#market-save", async () => {
       modal.close();
-      await makeView(m.title, tickers);
+      const summary = [
+        m.title + " · " + m.retrieved,
+        m.columns.join(" · "),
+        ...m.rows.map((r) => [r.ticker, ...r.cells].filter((v) => v != null).join(" · ")),
+        m.note,
+      ].join("\n");
+      await makeView(m.title, tickers, { text: q, query: plan.query }, summary, target);
     });
   }
-  async function reviewPlan(p, q, source) {
+  async function reviewPlan(p, q, source, target) {
     if (p.clarify !== undefined) {
       popup(
         "One detail needed",
@@ -197,7 +203,7 @@ window.cwfMarket = (env, makeView) => {
       run.textContent = "Checking EODHD…";
       try {
         const result = await api("market_read", { query: p.query, units: p.units, confirmed: true });
-        if (run.isConnected && modal.open) show(p, result, q);
+        if (run.isConnected && modal.open) show(p, result, q, target);
       } catch (e) {
         if (!run.isConnected || !modal.open) return;
         run.textContent = "Request ended";
@@ -320,5 +326,12 @@ window.cwfMarket = (env, makeView) => {
     }
     return true;
   }
-  return { ask };
+  return {
+    ask,
+    async rerun(view) {
+      const { query, text } = view.question;
+      const p = await api("market_plan", { query });
+      return reviewPlan(p, text, "Saved query · No model", view);
+    },
+  };
 };

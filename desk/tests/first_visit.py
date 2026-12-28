@@ -94,6 +94,7 @@ def product(exe, br, w, h):
         folder = Path(directory)
         env = demo["sample_env"](folder)
         del env["CWF_EXAMPLE"]
+        env["CWF_NO_QUOTES"] = "1"
         p = subprocess.Popen(
             [exe, "--no-browser", "--port", "0"],
             env=env,

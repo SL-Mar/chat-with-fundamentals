@@ -125,6 +125,9 @@ mod tests {
             quit: None,
             generation: queue.clone(),
             outlook: Default::default(),
+            pulse: Default::default(),
+            updating: Default::default(),
+            commentary: Default::default(),
             coding: Arc::new(Semaphore::new(1)),
             downloads: Arc::new(Semaphore::new(1)),
         };

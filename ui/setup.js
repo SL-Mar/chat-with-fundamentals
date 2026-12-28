@@ -26,7 +26,7 @@ window.cwfSetup = ({ $, btn, popup, modal, affiliate, api, say, render, update }
     popup(
       "Set up CWF",
       `<div class="provider-list">
-      ${section("eodhd", "Market data · EODHD", "Prices, accounts, headlines and market questions. Review the credit cost before each lookup.", affiliate())}
+      ${section("eodhd", "Market data · EODHD", "Prices, accounts, news and market questions. Save your key, then open a chart or preview an update in Universes.", affiliate())}
       ${showCoder ? section("openrouter", "AI tools · OpenRouter", "Build Views or plan market lookups. Review each paid request before sending it. Saved Views run locally.", '<a href="https://openrouter.ai/settings/keys" rel="noopener noreferrer" target="_blank">Get an OpenRouter key ↗</a>') : ""}
       <small>Keys are stored in private, unencrypted files on this computer. Saving checks the format locally. Access is checked on your first request.</small>
       <div class="actions">${btn("close", "Back to workspace", "", providers.eodhd ? "" : "primary")}

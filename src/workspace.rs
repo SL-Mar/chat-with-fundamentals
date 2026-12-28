@@ -146,12 +146,6 @@ impl Workspace {
         }
         Some(out)
     }
-    pub fn shipping(&self) -> bool {
-        self.path
-            .with_file_name("desks")
-            .join("shipping.json")
-            .is_file()
-    }
     #[cfg(unix)]
     pub fn dialog(&self, req: Value) -> Check<Value> {
         self.db()?;

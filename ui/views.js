@@ -114,20 +114,42 @@ window.cwfViews = function (env) {
     ...props,
   });
   const sdk = window.cwfSDK(env, block);
-  const marketChat = window.cwfMarket(env, async (name, symbols) => {
-    const program = {
-      name: name.slice(0, 52),
-      blocks: [block("watchlist", { symbols }), block("candles", { symbols: [] })],
-    };
-    const out = await api("views", { action: "save", program, id: 0, rev: 0 });
+  const excerpt = (s) =>
+    Array.from(s).length > 2500 ? Array.from(s).slice(0, 2480).join("") + "\n[Excerpt]" : s;
+  async function freeze(name, symbols, question, summary, target) {
+    const list = [...new Set(symbols)];
+    const linked = list.length > 0 && list.length <= 10;
+    const note = excerpt([question?.text, summary].filter(Boolean).join("\n\n"));
+    const program = target
+      ? structuredClone(target.program)
+      : {
+          name: Array.from(name.trim()).slice(0, 52).join("") || "Saved answer",
+          blocks: linked ? [block("watchlist", { symbols: list }), block("candles")] : [],
+        };
+    if (target && linked) {
+      const table = program.blocks.find((b) => b.kind === "watchlist");
+      if (table) table.symbols = list;
+    }
+    const snapshot = program.blocks.find((b) => b.kind === "note" && b.note.startsWith("Saved answer\n"));
+    const content = excerpt("Saved answer\n" + note);
+    if (snapshot) snapshot.note = content;
+    else program.blocks.push(block("note", { note: content }));
+    const out = await api("views", {
+      action: "save",
+      program,
+      question,
+      id: target?.id || 0,
+      rev: target?.rev || 0,
+    });
     items = out.items;
     sidebar();
     enter(
       items.find((v) => v.id === out.saved),
-      symbols[0],
-      "Saved the tickers from your lookup.",
+      linked ? list[0] : "",
+      "Saved locally.",
     );
-  });
+  }
+  const marketChat = window.cwfMarket(env, freeze);
   async function buildComparison(q) {
     const p = sdk.compile(q);
     if (!p) return false;
@@ -170,16 +192,15 @@ window.cwfViews = function (env) {
     return `<button type="button" class="view-delete" data-act="deleteView" data-id="${v.id}" title="${label}" aria-label="${label}"></button>`;
   }
   function sidebar() {
-    $("#viewList").innerHTML =
-      items
-        .map((v) => {
-          const isCurrent = active?.id === v.id && env.info().page === "view";
-          return `<div class="view-entry${isCurrent ? " current" : ""}">
+    $("#viewList").innerHTML = items
+      .map((v) => {
+        const isCurrent = active?.id === v.id && env.info().page === "view";
+        return `<div class="view-entry${isCurrent ? " current" : ""}">
           <button type="button" class="view-open${isCurrent ? " active" : ""}" data-act="view" data-id="${v.id}" title="${esc(viewLabel(v))}"${isCurrent ? ' aria-current="page"' : ""}><i aria-hidden="true">${icons[v.program.blocks[0]?.kind] || "◇"}</i><span>${esc(v.program.name)}</span>${sameName(v) ? `<small class="copy-id">#${v.id}</small>` : ""}</button>
           ${deleteIcon(v)}
         </div>`;
-        })
-        .join("") + btn("newView", "＋ New View", "", "sideNew");
+      })
+      .join("");
   }
   async function deleteSavedView(id) {
     const target = id ? items.find((item) => item.id === id) : active;
@@ -187,7 +208,7 @@ window.cwfViews = function (env) {
     const label = viewLabel(target);
     if (
       !confirm(
-        `Delete “${label}” and its notes? This removes the View on all paired devices. Your journal and market data will stay.`,
+        `Delete “${label}” and its notes? This removes the View on all paired devices. Your market data will stay.`,
       )
     )
       return;
@@ -323,15 +344,11 @@ window.cwfViews = function (env) {
   const ideas = [
     [
       "longs",
-      "Find five swing candidates",
+      "Swing candidates",
       "Show the 5 strongest US momentum stocks for a swing trade, with candles, financials and news.",
     ],
-    [
-      "forex",
-      "Monitor FX and yields",
-      "Build an FX and macro View with EUR/USD, GBP/USD, USD/JPY and bond yields.",
-    ],
-    ["pairs", "Compare two stocks", "Compare AAPL.US and MSFT.US over 60 sessions."],
+    ["forex", "FX and yields", "Build an FX and macro View with EUR/USD, GBP/USD, USD/JPY and bond yields."],
+    ["pairs", "Compare stocks", "Compare AAPL.US and MSFT.US over 60 sessions."],
   ];
   function recentList() {
     const saved = items
@@ -377,13 +394,26 @@ window.cwfViews = function (env) {
     const { brief, area } = env.info();
     const days = ["fr", "us"].map((k) => brief.report?.[k]).filter((x) => x?.date);
     const stock = top(area) || Object.keys(env.info().state.stocks)[0];
+    const closeDates = [...new Set(days.map((x) => x.date))]
+      .sort()
+      .map((d) =>
+        new Date(d + "T12:00Z").toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          timeZone: "UTC",
+        }),
+      )
+      .join(" / ");
     return `<div class="home"><div class="chat-welcome">
-   <div class="hello-mark"><svg viewBox="0 0 42 42" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.8" aria-hidden="true"><path d="M32 29A16 16 0 1 1 34 12"/><path d="M14 26V17M21 28V12M28 24V16M35 32V21"/></svg></div>
+   <div class="hello-mark"><svg viewBox="0 0 42 42" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.8" aria-hidden="true"><path d="M32 29A16 16 0 1 1 34 12"/><path d="M14 26V17M21 28V12M28 24V16M35 32V21"/></svg><small class="cwf-version">v3.0</small></div>
    <h1>What are you watching?</h1>
    <div class="answer" aria-live="polite">${esc(lastMessage)}</div>
    ${compose(true)}
-   ${days.length ? `<div class="suggestions"><button data-act="scanner"><strong>⌗</strong> Scan daily charts</button>${ideas.map(([key, title], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[key]}</strong>${title}</button>`).join("")}</div>` : ""}
-   ${days.length ? `<div class="home-brief">${summary()}<div class="home-markets">${days.map((x) => `<button data-act="marketOpen" data-id="${x.area}"><b>${esc(x.benchmark)}</b> ${gain(x.trend?.[0])}<small>${esc(x.date)}${x.expected !== x.date ? " · stale" : ""}</small></button>`).join("")}</div></div>` : recentList()}
+   ${days.length ? `<div class="suggestions"><button data-act="scanner"><strong>⌗</strong> Scan charts</button>${ideas.map(([key, title], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[key]}</strong>${title}</button>`).join("")}</div>` : ""}
+   ${days.length ? "" : recentList()}
+   <section class="home-brief"><div class="pulse-heading"><button class="link" data-act="brief">Market briefing ↗</button><small>Local times · Quotes may be delayed</small></div>
+   <div data-pulse><small>Checking markets…</small></div>
+   ${days.length && measured(brief) ? `<div class="breadth-caption"><span>Daily breadth · ${esc(closeDates)}</span> ${esc(measured(brief))}</div>` : ""}</section>
    ${stock || days.length ? `<div class="quick">${stock ? btn("ticker", stock, stock, "link") + " · " : ""}${days.length ? btn("newList", "Rank my stocks", area, "link") + " · " + btn("guide", "Getting started", "", "link") : btn("demo", "Try public AAPL.US", "", "link")}</div>` : ""}</div></div>`;
   }
   function view() {
@@ -400,7 +430,7 @@ window.cwfViews = function (env) {
     const pair = auto && kinds === "pairs,candles,candles" && spans.join() === "6,3,3";
     const study = auto && kinds === "candles,news,simulation" && spans.join() === "4,4,2";
     const layout = empty ? "blank" : row ? "single-row" : pair ? "pair-layout" : study ? "stock-layout" : "";
-    return `<div class="view-head"><div class="line"><button class="view-name" data-act="rename" title="Rename View">${esc(viewLabel(active))}</button><small>${active.id ? "Saved locally" : "Draft"}</small></div>
+    return `<div class="view-head"><div class="line"><button class="view-name" data-act="rename" title="Rename View">${esc(viewLabel(active))}</button>${active.question ? btn("rerunQuery", "Run question", "", "link") : `<small>${active.id ? "Saved locally" : "Draft"}</small>`}</div>
    <div class="line">${previousProgram ? btn("undo", "Undo", "", "ghost") : ""}${!empty ? btn("refreshView", "↻", "", "ghost") : ""}${btn("blockPicker", "＋ Block", "", "primary")}${active?.id ? deleteIcon(active) : ""}${btn("viewMenu", "•••", "", "ghost")}</div></div>
    <div id="canvas" class="${layout}">${
      empty
@@ -464,7 +494,10 @@ window.cwfViews = function (env) {
   }
   function intervalSelect(b, i) {
     return `<select data-grain="${i}" aria-label="Chart interval">${Object.entries(intervals)
-      .filter(([v]) => b.symbols[0] === "SPY.US" || v.endsWith("D") || v.endsWith("W") || v.endsWith("M"))
+      .filter(
+        ([v]) =>
+          b.symbols[0] === "SPY.US" || v === "1h" || v.endsWith("D") || v.endsWith("W") || v.endsWith("M"),
+      )
       .map(([k, v]) => opt(k, v, b.interval))
       .join("")}</select>`;
   }
@@ -630,10 +663,7 @@ window.cwfViews = function (env) {
       /market (brief|sentiment)|^(news|headlines|heatmap|briefing)\b/i.test(q) &&
       !names.length
     ) {
-      return env.showBrief(
-        env.info().area,
-        /news|headline/i.test(q) ? "news" : /heatmap/i.test(q) ? "heatmap" : "picks",
-      );
+      return env.showBrief(env.info().area);
     }
     if (
       i < 0 &&
@@ -758,7 +788,7 @@ window.cwfViews = function (env) {
        <details><summary>What will be sent · ${preview.current.length} blocks${symbols.length ? " · " + symbols.length + " symbols" : ""}</summary>
        <p>Your prompt, active market and these layout settings go with the CWF block instructions. Remove private details from the prompt.</p>
        <pre>${esc(JSON.stringify(preview, null, 2))}</pre></details>
-       <small>Saved prices, note text, the journal and the EODHD key stay on this computer. The coder can compose the 16 supported block types. It cannot run arbitrary code or buy data.</small>
+       <small>Saved prices, note text and the EODHD key stay on this computer. The coder can compose the 16 supported block types. It cannot run arbitrary code or buy data.</small>
        <div class="actions">${btn("close", "Cancel")}<button class="primary" type="button" id="confirm-coder">${base?.program?.blocks.length ? "Update" : "Build"} View · 1 request</button></div>
       </section>`,
     );
@@ -803,7 +833,29 @@ window.cwfViews = function (env) {
           );
           if (j >= 0) b.size = old.splice(j, 1)[0].size;
         }
-        await save(res.program, base);
+        popup(
+          base?.id ? "Review changes" : "Freeze as View",
+          `<p>${esc(q)}</p><strong>${esc(res.program.name)}</strong>
+          <ol>${res.program.blocks.map((b) => `<li>${esc(caption(b))} ${esc(b.symbols.join(", "))}</li>`).join("")}</ol>
+          <div class="actions">${btn("close", "Cancel")}<button class="primary" id="freeze-view">${base?.id ? "Apply changes" : "Freeze as View"}</button></div>`,
+        );
+        inputDraft = q;
+        field.value = q;
+        $("#freeze-view").onclick = () =>
+          safely(async () => {
+            if (base !== active) return;
+            modal.close();
+            inputDraft = "";
+            field.value = "";
+            await save(res.program, base);
+          });
+      } else if (res.message) {
+        $(".answer")?.insertAdjacentHTML(
+          "beforeend",
+          ' <button id="freeze-answer" class="link">Freeze as View</button>',
+        );
+        const button = $("#freeze-answer");
+        if (button) button.onclick = () => safely(() => freeze(q, [], undefined, q + "\n\n" + res.message));
       }
     } catch (e) {
       answer(e.message + " Use + Block to edit manually.");
@@ -826,7 +878,8 @@ window.cwfViews = function (env) {
       );
     const r = a.rules;
     const source = b.personal
-      ? "Personal list · " +
+      ? (b.universe || "Personal list") +
+        " · " +
         b.coverage +
         " of " +
         b.total +
@@ -842,7 +895,7 @@ window.cwfViews = function (env) {
     popup(
       "Why these stocks?",
       `<div class="stack"><p>${esc(a.from)} to ${esc(a.last)} · ${keys.length} stocks · ${b.eligible} eligible</p>
-   <div class="audit-funnel"><b>${b.personal ? "Personal list" : b.original ? "Saved paper shortlist" : "Full monthly universe"}</b> · ${r.days}D return · ${r.sector} per sector per side<br>${b.original ? "The paper portfolio sets membership and final order. Earlier portfolio exclusions are unavailable." : "Longs sort highest first. Shorts prioritize negative five-day returns, then sort lowest first."}</div>
+   <div class="audit-funnel"><b>${b.personal ? esc(b.universe || "Personal list") : b.original ? "Saved paper shortlist" : "Full monthly universe"}</b> · ${r.days}D return · ${r.sector} per sector per side<br>${b.original ? "The paper portfolio sets membership and final order. Earlier portfolio exclusions are unavailable." : "Longs sort highest first. Shorts prioritize negative five-day returns, then sort lowest first."}</div>
    <div class="audit-picks">${picks.map((t) => btn("trace", t, t, "chip")).join("")}</div>
    <label>Inspect any included or excluded symbol<input id="auditTicker" list="auditList" autocomplete="off" placeholder="Type a symbol"></label><datalist id="auditList">${options}</datalist><div id="trace"></div>
    <h3>How the sort works</h3><p>Longs rank by highest positive ${r.days}-session return. Shorts rank by most negative return, putting stocks down over five sessions first. Ties use ticker order. ${b.personal ? "Returns use provider adjustments." : "Dividends are reinvested."} At most ${r.sector} stocks from each named sector per side.</p>
@@ -1379,12 +1432,13 @@ window.cwfViews = function (env) {
       }
       case "candles": {
         const timed = /[hm]$/.test(b.interval);
-        const intraday = timed ? await api("intraday") : null;
+        const intraday = timed ? await api("intraday", { interval: b.interval, symbol: t }) : null;
         if (timed && intraday.empty) {
           node.innerHTML = `<p class="pad">No SPY five-minute history. ${btn("buy", "Load SPY · 5 credits", "spy_hour:SPY.US", "link")}</p>`;
           return;
         }
-        const data = aggregate(timed ? intraday.reverse() : stock?.bars || [], b.interval);
+        const data =
+          intraday?.hourly ?? aggregate(timed ? intraday.reverse() : stock?.bars || [], b.interval);
         if (!data.length) {
           node.innerHTML = btn("buy", "Add " + t + " prices · 1 credit", "prices:" + t);
           return;
@@ -1557,7 +1611,7 @@ window.cwfViews = function (env) {
       `
       ${
         momentum(b)
-          ? `<div class="formgrid"><label>Universe<select id="bScope">${opt("list", "My list", local ? "list" : "archive")}${opt("archive", "Market archive", local ? "list" : "archive")}</select></label>
+          ? `<div class="formgrid"><label>Universe<select id="bScope">${opt("list", "My list", local ? "list" : "archive")}${opt("archive", "Market Universe", local ? "list" : "archive")}</select></label>
       <label>Direction<select id="bKind">${opt("longs", "Longs", k)}${opt("shorts", "Shorts", k)}</select></label></div>
       <div id="listEntry" class="stack" ${local ? "" : "hidden"}><label>Symbols · up to 30 in one market<textarea id="listNames" rows="2" autocomplete="off" maxlength="950" spellcheck="false">${esc(symbols)}</textarea></label>
       <small id="listHint"></small></div><div class="formgrid">`
@@ -1577,7 +1631,9 @@ window.cwfViews = function (env) {
       ${
         k === "candles"
           ? `<label>Interval<select id="bInterval">${Object.entries(intervals)
-              .map(([v, n]) => opt(v, n + (v.endsWith("m") || v === "1h" ? " · SPY.US" : ""), b.interval))
+              .map(([v, n]) =>
+                opt(v, n + (v.endsWith("m") ? " · SPY.US" : v === "1h" ? " · Universe" : ""), b.interval),
+              )
               .join("")}</select></label>`
           : ""
       }
@@ -1604,7 +1660,7 @@ window.cwfViews = function (env) {
           "Separate symbols with commas or spaces. We add " + (fr ? ".PA" : ".US") + " if needed.";
         $("#scopeNote").textContent = list
           ? "Uses saved prices on this computer. Saving costs no credits. You can load missing prices separately for 1 credit per stock."
-          : "Requires a local monthly market archive. An API key alone does not provide it.";
+          : "Uses your local US 1000 or FR 600 Universe. Check daily coverage in Universes.";
         if (i < 0)
           $('[data-act="commitBlock"]').textContent =
             list && (freshList || !current()?.blocks.length) ? "Save my View" : "Add block";
@@ -1665,8 +1721,8 @@ window.cwfViews = function (env) {
             .map((t) => (t.includes(".") ? t : t + (b.kind === "forex" ? ".FOREX" : ".US"))),
         ),
       ];
-    if (b.kind === "candles" && /[mh]$/.test(b.interval) && b.symbols[0] !== "SPY.US")
-      throw Error("Intraday history is available for SPY.US only.");
+    if (b.kind === "candles" && b.interval.endsWith("m") && b.symbols[0] !== "SPY.US")
+      throw Error("Minute bars require SPY.US.");
     if (["pairs", "comparison"].includes(b.kind) && b.symbols.length !== 2)
       throw Error("Choose two distinct symbols.");
     if (freshList) {
@@ -1972,7 +2028,7 @@ window.cwfViews = function (env) {
         return method(reports.get(Number(key)), t);
       }
       case "marketOpen":
-        return env.showBrief(v, "picks");
+        return env.showBrief(v);
       case "buy":
         return purchase([v.split(":")]);
       case "context": {
@@ -2013,6 +2069,8 @@ window.cwfViews = function (env) {
       }
       case "viewRisk":
         return env.riskForm(v, planFor(rows.get(v)?.prices?.review));
+      case "rerunQuery":
+        return marketChat.rerun(active);
       case "refreshView":
         rows.clear();
         fx = null;
@@ -2097,6 +2155,13 @@ window.cwfViews = function (env) {
     briefingNews,
     buildComparison,
     askMarket: marketChat.ask,
+    freezeReply: (reply, symbol) =>
+      freeze(
+        symbol + " · " + reply.question,
+        [symbol],
+        undefined,
+        reply.question + "\n\n" + reply.answer + "\n\n" + JSON.stringify(reply.evidence),
+      ),
     load,
     facts,
     fundamentals,

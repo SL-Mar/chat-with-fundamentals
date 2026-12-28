@@ -324,7 +324,7 @@ impl Query {
 }
 
 // An explicit venue in a question takes precedence over the sidebar.
-fn venue(text: &str) -> Option<&'static str> {
+pub(crate) fn venue(text: &str) -> Option<&'static str> {
     let lower = text
         .to_ascii_lowercase()
         .replace("u.s.", "us")
@@ -372,6 +372,22 @@ fn validate_venue(input: &Value, explicit: Option<&str>) -> Check<()> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn saved_question(source: &Value) -> Check<Value> {
+    let question = source["text"].as_str().ok_or(INVALID)?.trim();
+    let query: Query = serde_json::from_value(source["query"].clone()).map_err(|_| INVALID)?;
+    query.build()?;
+    let body = json!({"text":question,"query":query});
+    if question.is_empty()
+        || question.chars().count() > 850
+        || views::coder::sensitive(question)
+        || credential::local().is_some_and(|k| body.to_string().contains(k.as_str()))
+        || credential::coder().is_some_and(|k| body.to_string().contains(k.as_str()))
+    {
+        return Err("Keep credentials out of saved questions.");
+    }
+    Ok(body)
 }
 
 pub(crate) async fn plan(client: &Client, r: Request) -> Check<Value> {

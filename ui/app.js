@@ -72,142 +72,26 @@
     thread = [],
     sending = false,
     busy = false,
-    screenResult = null,
-    screenDay = "",
     pending = false,
-    market = "US",
     timer;
-  let state = { watch: [], plans: [], stocks: {}, books: [], rules: null };
-  // IndexedDB holds optional imported datasets. The explicitly configured private
-  // workspace owns the journal and watchlist across the owner's PC and phone.
+  let state = { watch: [], stocks: {}, rules: null };
   let desktop = false,
     connected = false,
-    artifact = "chart",
-    journalTab = "plans",
-    regime = "all";
+    artifact = "chart";
   let shared = false,
-    shipping = false,
-    archiveError = false,
-    ledger = {},
-    browserPlans = [],
     browserWatch = [];
-  const host = $("#research");
-  let deskPromise,
-    navigation = 0;
-  async function syncJournal(change = {}) {
+  async function syncWatch(change = {}) {
     if (!shared) return;
-    ledger = await api("journal", change);
-    state.plans = ledger.plans;
-    state.watch = [...new Set([...ledger.watch, ...browserWatch.filter((t) => !/\.(US|PA)$/.test(t))])];
-  }
-  async function recover() {
-    const ids = new Set(ledger.plans.map((p) => p.id));
-    const plans = browserPlans
-      .filter((p) => !ids.has(p.id))
-      .map(({ id, ticker, date, values, note, status }) => ({ id, ticker, date, values, note, status }));
-    if (plans.length) await syncJournal({ action: "import", plans });
-    for (const ticker of browserWatch) {
-      if (/\.(US|PA)$/.test(ticker) && !state.watch.includes(ticker))
-        await syncJournal({ action: "watch", ticker, on: true });
-    }
-    browserPlans = [];
-    browserWatch = browserWatch.filter((t) => !/\.(US|PA)$/.test(t));
-    await persist();
-    say("Import complete. Prices and financials stay in this browser.");
+    const saved = await api("watch", change);
+    state.watch = [...new Set([...saved.watch, ...browserWatch.filter((t) => !/[.](US|PA)$/.test(t))])];
   }
   function navigationState(dest) {
     document.body.dataset.view = dest;
-    const isDesk = ["trends", "desk", "shipping"].includes(dest);
-    host.hidden = !isDesk;
-    $("body").classList.toggle("research-open", isDesk);
-    $("main.shell").hidden = isDesk;
-    $("footer.shell").hidden = isDesk;
     for (const n of $$("nav button")) {
       n.classList.toggle("active", n.dataset.nav === dest);
       if (n.dataset.nav === dest) n.setAttribute("aria-current", "page");
       else n.removeAttribute("aria-current");
     }
-  }
-  async function mount() {
-    const [module, template] = await Promise.all([
-      import("/assets/desk.js"),
-      fetch("/assets/desk.html", { credentials: "omit", cache: "no-store" }).then((r) => {
-        if (!r.ok) throw Error("Research view unavailable.");
-        return r.text();
-      }),
-    ]);
-    const scope = host.shadowRoot || host.attachShadow({ mode: "open" });
-    scope.innerHTML = template;
-    scope.querySelector('[data-page="shipping"]').hidden = !shipping;
-    return module.mountDesk(host, scope, {
-      api,
-      sync: () => syncJournal().catch((err) => say(err.message)),
-      selected: (m, trend) => {
-        if (host.hidden) return;
-        if (m !== "shipping") area = m;
-        page = m === "shipping" ? "shipping" : trend ? "trends" : "desk";
-        navigationState(page);
-      },
-      stock: (t) => safely(() => openStock(t)),
-      plan: (t, levels) => riskForm(t, levels),
-    });
-  }
-  async function showDesk(dest, t = "") {
-    if (!shared || (dest === "shipping" && !shipping)) throw Error("Module unavailable.");
-    if (dest === "trends" && !t && page === "company") t = focus;
-    if (t && !/\.(PA|US)$/.test(t)) throw Error("Trend tracking covers Paris and US stocks.");
-    const m = dest === "shipping" ? "shipping" : t ? (t.endsWith(".PA") ? "fr" : "us") : area;
-    briefing.clear();
-    scanner.leave();
-    views.cleanup();
-    const run = ++navigation;
-    deskPromise ||= mount().catch((err) => {
-      deskPromise = null;
-      throw err;
-    });
-    const show = await deskPromise;
-    if (run !== navigation) return;
-    page = dest;
-    navigationState(dest);
-    await show(m, t || null, dest === "trends");
-  }
-  function researchJournal() {
-    if (!shared) return "";
-    const book = ledger.portfolio || {},
-      positions = book.trades || [],
-      tracked = ledger.tracking || [];
-    return (
-      (browserPlans.length || browserWatch.some((t) => /\.(US|PA)$/.test(t))
-        ? '<div class="help">Earlier browser data found. ' +
-          btn("recover", "Import my setups and watchlist into the shared journal") +
-          "</div>"
-        : "") +
-      (tracked.length
-        ? panel(
-            "Tracked trends",
-            table(
-              ["Ticker", "Side", "Reference", "Due", "Trigger", "Initial stop", ""],
-              tracked.map(
-                (p) =>
-                  `<tr><td>${ticker(p.ticker)}</td><td>${esc(p.side)}</td><td>${esc(p.date)}</td><td>${esc(p.end)}</td><td>${fmt(p.trigger, 4)}</td><td>${fmt(p.stop, 4)}</td><td>${btn("ticker", "Chart", p.ticker, "link")}</td></tr>`,
-              ),
-            ),
-          )
-        : "") +
-      panel(
-        "Manual portfolio",
-        positions.length
-          ? table(
-              ["Ticker", "Status", "Shares", "Entry", "Stop", "Target"],
-              positions.map(
-                (p) =>
-                  `<tr><td>${ticker(p.symbol)}</td><td>${esc(p.status)}</td><td>${fmt(p.qty, 0)}</td><td>${fmt(p.entry)}</td><td>${fmt(p.stop)}</td><td>${fmt(p.target)}</td></tr>`,
-              ),
-            )
-          : '<p class="pad">No positions recorded. Plans and paper baskets are separate from manual positions.</p>',
-        btn("desk", "Decisions", "", "link"),
-      )
-    );
   }
   function say(message) {
     $("#notice").textContent = message;
@@ -216,7 +100,6 @@
     timer = setTimeout(() => ($("#notice").hidden = true), 4500);
   }
   function warn(message) {
-    if (!host.hidden && !modal.open && message) return say(message);
     const el = modal.open ? $("#problem") : $("#alert");
     el.textContent = message;
     el.hidden = !message;
@@ -278,7 +161,6 @@
     if (!db || (!keep && !clear)) return;
     const rec = { state: structuredClone(state), version: version + 1, model };
     if (shared) {
-      rec.state.plans = browserPlans;
       rec.state.watch = browserWatch;
     }
     await new Promise((ok, no) => {
@@ -349,14 +231,15 @@
       `
  ${setup.state().canConfigure ? `<div class="spread key-settings"><span><b>API keys</b><small>${connected ? "EODHD key found" : "Market data optional"}${setup.state().openrouter ? " · OpenRouter key found" : ""}</small></span>${btn("setup", "Manage keys")}</div>` : ""}
  <label>Local model for Chat, Scanner and Views<select id="model">${opt("", "Rules only", model)}${models.map((m) => opt(m, m, model)).join("")}</select></label>
- <label class="check"><input type="checkbox" id="autoBrief" ${automatic ? "checked" : ""}> Prepare local market summaries and AI picks automatically</label>
+ <label class="check"><input type="checkbox" id="autoBrief" ${automatic ? "checked" : ""}> Prepare local market summaries automatically</label>
  <small>Saved on this computer independently of browser data. These settings apply to new CWF sessions.</small>
  <div class="actions">${btn("models", "Refresh models")}<span class="muted">127.0.0.1 · port 11434</span></div>
  <details><summary>What the models can see</summary>
- <p>Local Ollama uses the current question and selected records, filters or market signals. View generation uses your request and layout. Journal entries and private note contents stay out of automatic context.</p>
+ <p>Local Ollama uses the current question and selected records, filters or market signals. View generation uses your request and layout. Private note contents stay out of automatic context.</p>
  <p>OpenRouter receives the prompt and context you review. EODHD receives the lookup parameters you approve. No automatic cloud inference. Keep sensitive information out of prompts.</p></details>
  <label class="check"><input id="keep" type="checkbox" ${keep ? "checked" : ""} ${db ? "" : "disabled"}>Remember my data in this browser</label>
- <p>Imported data is stored unencrypted in this browser profile. Keys and conversations are excluded. ${shared ? "Paris and US plans, tracked trends and watchlists are stored separately on the PC. A paired phone can access them when configured. Clearing this checkbox keeps these records." : "This option also stores plans in this browser. Each port has its own storage."}</p>
+ <p>Imported data is stored unencrypted in this browser profile. Keys and conversations are excluded. Your shared watchlist stays on this computer.</p>
+ <p>Chat and Market briefing request delayed public quotes from Yahoo Finance and Euronext. The briefing also checks CNBC and MarketWatch for headlines. No account data is sent.</p>
  <p>Saved Views and data explicitly cached by their blocks stay on this computer, separate from browser storage.</p><p>Scheduled briefings stay in CWF’s private folder, independently of this browser. Both times follow Paris time. Prices come from the latest close.</p>
  <div class="spread">${desktop ? btn("quitCwf", "Quit CWF", "", "ghost") : ""}${btn("applySettings", "Save", "", "primary")}</div>
  `,
@@ -368,52 +251,7 @@
       h = Math.max(...a) - lo || 1;
     return `<svg class="spark ${sign(a.at(-1) - a[0])}" viewBox="0 0 84 30" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.8" points="${a.map((v, i) => `${1 + (82 * i) / (a.length - 1)},${28 - (26 * (v - lo)) / h}`).join(" ")}"/></svg>`;
   }
-  function baskets(b, paper = false) {
-    return `<div class="grid baskets">${b.baskets
-      .map((s) => {
-        const long = s.side === "long",
-          dir = long ? "Longs" : "Shorts",
-          color = long ? "pos" : "neg";
-        const body = s.picks.length
-          ? `<div class="scroll"><table><thead><tr><th>Ticker</th><th class="minichart">Price</th><th>Close</th><th>5D</th><th>${paper ? state.rules.days : 21}D</th></tr></thead><tbody>
- ${s.picks
-   .map(
-     (
-       p,
-       i,
-     ) => `<tr><td><div class="line">${paper ? i + 1 : btn("audit", String(i + 1), p.symbol, "rank-no")}${ticker(p.symbol)}${watchButton(p.symbol)}</div><div class="stock-info"><small>${esc(p.sector || "Unknown sector")}</small>${paper ? "" : signal(p.symbol, s.side, b.date)}</div></td>
- <td class="minichart">${spark(
-   b.paths?.[p.symbol] ||
-     state.stocks[p.symbol]?.bars
-       ?.filter((r) => r[0] <= b.at)
-       .slice(-22)
-       .map((r) => r[1]),
- )}</td>
- <td>${fmt(p.price)}</td><td>${gain(p.week)}</td><td><b>${gain(p.momentum)}</b></td></tr>`,
-   )
-   .join("")}</tbody></table></div>`
-          : '<p class="pad">No stocks meet every criterion.</p>';
-        return panel(
-          (long ? "↗ " : "↘ ") + dir + " · " + s.picks.length,
-          body +
-            (paper
-              ? `<div class="panelbottom"><details><summary>${esc(s.flags[0] || "Review checks")}</summary><ul>${s.flags
-                  .slice(1)
-                  .map((f) => `<li>${esc(f)}</li>`)
-                  .join(
-                    "",
-                  )}</ul><p>Prices reflect the last close. Check opening conditions separately.</p></details>
- ${s.sized && paper ? btn("follow", "Track on paper", s.side, "link") : ""}</div>`
-              : ""),
-          paper
-            ? `<span class="pill warn">Review</span>`
-            : btn("audit", b.original ? "Paper list" : "Rules", s.picks[0]?.symbol || "", "link"),
-        );
-      })
-      .join("")}</div>`;
-  }
-  let briefingView = "picks",
-    lookback = 1,
+  let lookback = 1,
     selectedSector = "";
   function heatmap(b) {
     if (!b.heatmap?.length) return '<div class="box">No sector snapshot in this briefing.</div>';
@@ -484,12 +322,8 @@
   }
 
   function dashboard() {
-    return briefing.screen(briefingView, heatmap, macro, welcome);
+    return pulse.dashboard();
   }
-  function watchStrip() {
-    return `<div class="spread toolbar"><div class="line"><b>Watchlist</b>${state.watch.length ? state.watch.map(ticker).join("") : "<small>Use ☆ to add a stock to your watchlist.</small>"}</div>${btn("journal", state.plans.length + " plans", "", "link")}</div>`;
-  }
-
   const fields = {
     totalRevenue: "Revenue",
     revenueYoY: "Revenue growth",
@@ -606,10 +440,7 @@
     const checks = {};
     for (const m of ["fr", "us"]) {
       const picks = data.report?.[m]?.baskets?.flatMap((b) => b.picks.map((p) => p.symbol)) || [];
-      const current = (ledger.tracking || [])
-        .filter((p) => p.ticker.endsWith(m === "fr" ? ".PA" : ".US"))
-        .map((p) => p.ticker);
-      Object.assign(checks, await reviewBatch(m, [...picks, ...current]));
+      Object.assign(checks, await reviewBatch(m, picks));
     }
     return checks;
   }
@@ -648,16 +479,6 @@
           : setups[r.facts.setup];
     const color = problem ? "warn" : r.facts.side === side ? "pos" : "muted";
     return `<button data-act="ticker" data-id="${esc(t)}" class="signal ${color}">${esc(label)}</button>`;
-  }
-  function nextSteps() {
-    if (archive || !ledger.tracking?.length) return "";
-    return `<div class="next-steps"><b>Tracked trends</b>${ledger.tracking
-      .map((p) => {
-        const r = reviews[p.ticker],
-          status = phases[r?.review?.state] || "Review";
-        return btn("ticker", p.ticker + " · " + status, p.ticker, "chip");
-      })
-      .join("")}</div>`;
   }
   function reviewCard(t) {
     const s = state.stocks[t];
@@ -860,8 +681,10 @@
       .map(
         (
           t,
+          i,
         ) => `<article><div class="question">${esc(t.question)}</div><div class="prompt">${esc(t.answer)}</div>
     <small>${t.engine === "rules" ? "Closing price rules · No model" : t.engine === "artifact" ? "Local calculation" : t.engine === "unavailable" ? "Chat unavailable" : "Local Ollama"}</small>
+    ${t.engine !== "unavailable" ? btn("freezeReply", "Freeze as View", i, "link") : ""}
     ${["ollama", "unavailable"].includes(t.engine) && !t.evidence.length ? `<div class="ideas">${btn("askIdea", "Support and resistance", "Show support and resistance", "chip")}${btn("flows", "Check data", "", "chip")}${btn("settings", "Settings", "", "chip")}</div>` : ""}
     ${t.evidence.length ? `<details><summary>Cited sources · ${t.evidence.length}</summary><pre>${esc(JSON.stringify(t.evidence, null, 2))}</pre></details>` : ""}</article>`,
       )
@@ -928,7 +751,7 @@
     <p>${connected ? "CWF found a local key. Review the cost before each import." : "Use your EODHD key to import data. You can also try the public AAPL.US example."}</p>
     ${setup.state().canConfigure ? btn("setup", "Set up API keys") : ""}
     <div class="actions">${btn("newList", "Rank my stocks", "us", "primary")}${btn("demo", "Try public AAPL.US")}</div>
-    <h3>3 · Make it yours</h3><p>Add a weekly chart with + Block. Leave the symbol blank to follow the selected row. Drag a grip to reorder. Use Ollama locally or select AI View to review a custom OpenRouter request. Full-market screens require a separate market archive.</p>${affiliate()}`,
+    <h3>3 · Make it yours</h3><p>Add a weekly chart with + Block. Leave the symbol blank to follow the selected row. Drag a grip to reorder. Use Ollama locally or select AI View to review a custom OpenRouter request. For a wider search, open Universes. Update shows the credit estimate for the selected list. In Scanner, review the proposed filters before freezing a tab.</p>${affiliate()}`,
     );
   }
   function requestArtifact(q) {
@@ -1236,14 +1059,10 @@
     if (state.stocks[names[0]]) {
       artifact = kind === "accounts" ? "finance" : "chart";
       focus = names[0];
-      market = focus.endsWith(".PA") ? "PA" : "US";
       thread = [];
       compare = [];
-      screenResult = null;
-      screenDay = "";
-      page = names.length === 1 ? "company" : "screen";
+      page = "company";
       await persist();
-      if (page === "screen") await recalc();
       if (cache) views.invalidate(names);
       render();
     }
@@ -1251,85 +1070,6 @@
     if (failure) throw Error(`${loaded} stocks complete. Import stopped. ${failure}`);
     modal.close();
     say(`${loaded} stocks loaded. Automatic refresh is off.`);
-  }
-  const knobs = {
-    longs: ["Longs", 0, 5],
-    shorts: ["Shorts", 0, 5],
-    days: ["Momentum · sessions", 5, 126],
-    horizon: ["Test · sessions", 1, 60],
-    price: ["Minimum price", 0, 10000000],
-    liquidity: ["Median turnover", 0, 1e12],
-    capital: ["Paper capital", 1, 1e9],
-    weight: ["Exposure per stock · %", 0.1, 10],
-    sector: ["Stocks per sector", 1, 5],
-    limit: ["Monthly universe", 1, 50],
-  };
-  function strategy() {
-    popup(
-      "Screening rules",
-      `<p>These rules apply to imported data. Daily briefings keep their five long and five short slots.</p><div class="formgrid">${Object.entries(
-        knobs,
-      )
-        .map(
-          ([k, [label, min, max]]) =>
-            `<label>${label}<input type="number" min="${min}" max="${max}" step="${["price", "weight"].includes(k) ? "any" : "1"}" id="rule-${k}" required value="${state.rules[k]}"></label>`,
-        )
-        .join("")}</div>
- <p>Zero disables a side. Monthly ranking uses 126 prior sessions. The 20-day median volume must reach 50,000 shares. Exposure is capped at 15% of capital per basket.</p>
- <div class="actions">${btn("saveRules", "Apply", "", "primary")}${btn("defaults", "Reset")}</div>`,
-    );
-  }
-  function stocksFor(m) {
-    return Object.entries(state.stocks)
-      .filter(([t, s]) => t.endsWith("." + m) && s.bars?.length)
-      .map(([symbol, s]) => ({ symbol, sector: s.profile?.sector || "", bars: s.bars }));
-  }
-  async function recalc() {
-    const stocks = stocksFor(market);
-    screenResult = null;
-    if (!stocks.length) return;
-    if (stocks.length > 51) throw Error("Limit the screener to 51 series per market.");
-    const journal = state.books.filter((b) => b.market === market);
-    screenResult = await api("screen", {
-      stocks,
-      rules: state.rules,
-      benchmark: market === "PA" ? "CAC.PA" : "SPY.US",
-      at: screenDay,
-      journal,
-    });
-  }
-  function screen() {
-    const r = screenResult;
-    const names = Object.keys(state.stocks).filter((t) => t.endsWith("." + market));
-    return (
-      title(
-        "Custom screener",
-        "Your universe and rules are independent of daily briefings.",
-        `<select id="market">${opt("US", "United States", market)}${opt("PA", "Paris", market)}</select>${btn("strategy", "Strategy")}${btn("data", "Add", "", "primary")}`,
-      ) +
-      `<div class="stack">` +
-      (r
-        ? `<section class="box spread">
- <div><h2>${r.members.length} members · decision on ${r.cutoff || "N/A"}</h2><p>${state.rules.days} sessions of momentum · testing over ${state.rules.horizon} sessions · ${fmt(r.micros / 1000, 1)} ms</p></div>
- <div class="actions"><input id="asof" type="date" aria-label="Close" value="${r.at}" min="${r.dates[0]}" max="${r.dates.at(-1)}">${btn("last", "Latest")}</div></section>
- <div class="help">Five-session benchmark · ${gain(r.trend?.[1])} · The test uses imported prices, classifications and history. Check events and short-selling conditions separately.</div>
- ${baskets(r, true)}`
-        : welcome()) +
-      (names.length
-        ? panel(
-            "My universe",
-            table(
-              ["Stock", "Last session", "5D", "P/E", "Selection", ""],
-              names.map((t) => {
-                const s = state.stocks[t];
-                return `<tr><td>${ticker(t)} ${watchButton(t)}</td><td>${esc(s.tape?.date || "N/A")}</td><td>${gain(s.tape?.week)}</td><td>${fmt(s.profile?.snapshot?.PERatio)}</td><td>${esc(r?.reasons?.[t] || (r?.members.includes(t) ? "Member" : s.tape ? "Reference" : "No prices"))}</td><td>${btn("remove", "Remove", t, "link")}</td></tr>`;
-              }),
-            ),
-            btn("reload", "Refresh prices", names.join(", "), "link"),
-          )
-        : "") +
-      "</div>"
-    );
   }
   function riskForm(t, levels = null) {
     const s = state.stocks[t];
@@ -1346,21 +1086,19 @@
  ]
    .map(([k, l]) => `<label>${l}<input id="${k}" type="number" min=".0001" step="any"></label>`)
    .join("")}</div>
- <label>Thesis and exit condition<textarea maxlength="1200" id="note"></textarea></label>
  <div class="help" id="size">Whole shares only. An opening gap can push losses beyond your risk budget.</div>
- <div class="actions">${btn("size", "Calculate", t)}${btn("savePlan", "Save to journal", t, "primary")}</div>`,
+ <div class="actions">${btn("size", "Calculate", t, "primary")}</div>`,
     );
     if (levels) {
       $("#side").value = levels.side;
       $("#entry").value = levels.trigger;
       $("#stop").value = levels.stop;
-      $("#note").value = levels.note || "";
     }
     modal.oninput = () => {
       if ($("#size")) $("#size").textContent = "Recalculate after editing.";
     };
   }
-  async function sizing(t, save) {
+  async function sizing() {
     const values = Object.fromEntries(
       ["entry", "stop", "target", "budget", "ceiling"].map((k) => [k, Number($("#" + k).value)]),
     );
@@ -1368,149 +1106,7 @@
     const size = await api("plan", values);
     $("#size").textContent =
       `${size.shares} shares · exposure ${fmt(size.notional)} · estimated risk ${fmt(size.risk)} · potential gain ${fmt(size.gain)} · ${fmt(size.multiple)} R. Excludes gaps and costs.`;
-    if (save) {
-      if (archiveError) throw Error("Journal unavailable. Saving is paused.");
-      const draft = {
-        id: crypto.randomUUID(),
-        date: new Date().toISOString().slice(0, 10),
-        ticker: t,
-        values,
-        note: $("#note").value.trim(),
-        status: "Watching",
-      };
-      if (shared) await syncJournal({ action: "save", plans: [draft] });
-      else {
-        state.plans.unshift({ ...draft, size });
-        await persist();
-      }
-      modal.close();
-      page = "journal";
-      journalTab = "plans";
-      render();
-    }
   }
-  let reviewDays = 5;
-  function learning() {
-    return panel(
-      "Briefing review",
-      `<div id="review" aria-live="polite" class="pad stack"><p>Reading saved picks…</p></div>`,
-      `<div class="tabs" aria-label="Test horizon"><select id="regime" aria-label="Market sentiment">${[
-        ["all", "All markets"],
-        ["bull", "Bullish"],
-        ["mixed", "Mixed"],
-        ["bear", "Bearish"],
-      ]
-        .map(([k, v]) => opt(k, v, regime))
-        .join(
-          "",
-        )}</select>${[2, 3, 4, 5].map((d) => btn("review", d + "D", d, d === reviewDays ? "active" : "")).join("")}</div>`,
-    );
-  }
-  async function loadReview(days) {
-    const node = $("#review");
-    if (!node) return;
-    reviewDays = days;
-    for (const button of $$("[data-act=review]")) {
-      button.classList.toggle("active", Number(button.dataset.id) === days);
-      button.setAttribute("aria-pressed", String(Number(button.dataset.id) === days));
-    }
-    node.dataset.days = String(days);
-    try {
-      const result = await api("review", { days, regime });
-      if (!node.isConnected || Number(node.dataset.days) !== days) return;
-      const samples = result.rows
-        .map((row) => {
-          const title =
-            (row.area === "fr" ? "Paris" : "United States") +
-            " · " +
-            (row.side === "long" ? "Long" : "Short");
-          const diff = Number.isFinite(row.difference)
-            ? (row.difference > 0 ? "+" : "") + fmt(row.difference * 100) + " pt"
-            : "N/A";
-          return `<article class="review-group">
-          <div class="spread"><b>${title}</b><small>${row.original ? "Paper portfolio" : "CWF ranking"}</small></div>
-          <p>${row.count} complete at D+${days} · ${row.pending} pending · ${row.excluded} excluded</p>
-          ${
-            row.count
-              ? `<div class="metricrow">${metric("All five", gain(row.all))}${metric("Top two", gain(row.leaders))}${metric("Gap", `<span class="${sign(row.difference)}">${diff}</span>`)}${metric("Positive baskets", row.positive + " / " + row.count)}</div>
-          <details><summary>Session details</summary>${table(
-            ["Published", "End", "Stocks in rank order", "All five", "Top two"],
-            row.details.map(
-              (r) =>
-                `<tr><td>${esc(r.at)}</td><td>${esc(r.end)}</td><td>${esc(r.symbols.join(" · "))}</td><td>${gain(r.all)}</td><td>${gain(r.leaders)}</td></tr>`,
-            ),
-          )}</details>`
-              : ""
-          }
-        </article>`;
-        })
-        .join("");
-      node.innerHTML = `
-        <div><b>Do the top two outperform all five?</b>
-        <p>Each review uses the original ranking. Use the results to evaluate the rule. CWF keeps the current settings unchanged.</p></div>
-        ${samples ? `<div class="review-groups">${samples}</div>` : "<p>Tracking starts with the first saved briefing. Results appear once prices cover the full test window.</p>"}
-        ${result.rejected ? `<p class="warn">${result.rejected} briefings unavailable. Check archived dates and prices.</p>` : ""}
-        <details><summary>How to read this review</summary><p>Each market is assessed once per day using its primary briefing. Measurement starts at the close on the publication date and spans ${days} sessions. We weight stocks equally and reverse the sign for shorts. A positive basket has a signed return above zero for the five stocks combined.</p>
-         <p>Both groups use the same dates. An incomplete list, revised reference close, missing bar, dividend or split excludes the entire comparison for that side and day. Results use the latest 240 briefings and exclude fees and borrowing costs. The windows overlap. A small sample cannot establish which rule works best.</p></details>`;
-    } catch (error) {
-      if (Number(node.dataset.days) === days) node.textContent = error.message;
-    }
-  }
-  function journal() {
-    const books = state.books.filter((b) => b.market === market);
-    return (
-      title(
-        "Swing journal",
-        shared
-          ? "Private journal on this PC · Mobile access requires pairing."
-          : keep
-            ? "Saved in this browser profile."
-            : "Temporary session. Enable storage before closing.",
-        `<div class="tabs">${[
-          ["plans", "Plans"],
-          ["review", "Briefing review"],
-          ["paper", "Paper baskets"],
-        ]
-          .map(([k, v]) => btn("journalTab", v, k, k === journalTab ? "active" : ""))
-          .join("")}</div>`,
-      ) +
-      `<div class="stack"><div class="stack" ${journalTab !== "plans" ? "hidden" : ""}>${researchJournal()}${
-        state.plans.length
-          ? state.plans
-              .map((p) => {
-                const v = p.values,
-                  s = p.size,
-                  t = state.stocks[p.ticker]?.tape;
-                return panel(
-                  p.ticker + " · " + v.side.toUpperCase(),
-                  `<div class="pad stack"><p class="prompt">${esc(p.note || "No notes")}</p>
- <div class="metricrow">${metric("Entry", fmt(v.entry))}${metric("Invalidation", fmt(v.stop))}${metric("Target", fmt(v.target))}${metric("Shares", s.shares)}${metric("Risk", fmt(s.risk))}${metric("Reward / risk", fmt(s.multiple) + " R")}</div>
- <div class="spread"><p>${esc(p.date)} · ${currency(p.ticker)} · Close ${fmt(t?.close)} on ${esc(t?.date || "N/A")}</p>
- <div class="actions">${ticker(p.ticker)}${btn("planStatus", p.status === "Watching" ? "Archive" : "Restore", p.id)}</div></div></div>`,
-                  `<span class="pill">${esc(p.status)}</span>`,
-                );
-              })
-              .join("")
-          : '<div class="box"><p>Open a stock and choose Create plan to record its trigger and invalidation level.</p></div>'
-      }
- </div>${journalTab === "review" ? learning() : ""}
- <div ${journalTab !== "paper" ? "hidden" : ""}>${panel(
-   "Paper baskets",
-   books.length
-     ? table(
-         ["Date", "Side", "Stocks", "Due", "Status", "Return", "Gross result"],
-         books.map((b, i) => {
-           const o = screenResult?.outcomes[i];
-           return `<tr><td>${b.at}</td><td>${b.side}</td><td>${esc(b.picks.map((p) => p.symbol).join(", "))}</td><td>${b.horizon}D</td><td>${esc(o?.status || "Missing prices")}</td><td>${gain(o?.performance)}</td><td>${fmt(o?.pnl)}</td></tr>`;
-         }),
-       )
-     : `<p class="pad">Pick a past date in the screener and track a paper basket.</p>`,
-   `<select id="market">${opt("US", "United States", market)}${opt("PA", "Paris", market)}</select>`,
- )}
- <p>Paper scenarios are independent. Returns exclude fees and borrowing costs. Gaps can exceed the risk budget. The model cannot access these notes.</p></div></div>`
-    );
-  }
-
   const alerts = window.cwfAlerts({ api, esc, fmt, say, safely, btn, popup, gain });
   const views = window.cwfViews({
     alerts,
@@ -1560,10 +1156,8 @@
     showScanner(q) {
       return startScanner(q);
     },
-    async showBrief(m, v) {
+    async showBrief(m) {
       area = m;
-      briefing.reset();
-      briefingView = briefing.tab(v);
       page = "brief";
       await refresh();
     },
@@ -1589,26 +1183,36 @@
       return html;
     },
   });
+  const universes = window.cwfUniverses({
+    api,
+    esc,
+    popup,
+    modal,
+    safely,
+    say,
+    setup,
+    open(id) {
+      if (modal.open) modal.close();
+      scanner.universe(id);
+      startScanner();
+    },
+    updated() {
+      views.clear();
+      scanner.invalidate();
+    },
+  });
+  const pulse = window.cwfPulse({ api, esc, fmt, info: () => ({ model, automatic, page }) });
   const briefing = window.cwfBriefing({
     api,
     esc,
-    opt,
     btn,
-    fmt,
-    gain,
-    spark,
-    graph,
-    planFor,
-    alerts,
     views,
     popup,
-    safely,
-    render,
     info: () => ({ brief, area, archive, connected, model, automatic, page, state, focus }),
-    say,
   });
   let fromScanner = false;
   const scanner = window.cwfScanner({
+    universes,
     api,
     esc,
     fmt,
@@ -1630,7 +1234,6 @@
     render();
   }
   function render() {
-    briefing.clear();
     scanner.leave();
     views.cleanup();
     if (removeChart) {
@@ -1638,26 +1241,18 @@
       removeChart = null;
     }
     navigationState(page);
-    if (!host.hidden) return;
-    ++navigation;
     main.innerHTML = {
       home: views.home,
+      universes: universes.ui,
       view: views.view,
       brief: dashboard,
       company,
-      screen,
-      journal,
       scanner: scanner.ui,
     }[page]();
-    views
-      .mount()
-      .then(() => {
-        if (["home", "brief"].includes(page)) return briefing.prepare();
-      })
-      .catch((e) => warn(e.message));
-    if (page === "brief") briefing.mount();
+    views.mount().catch((e) => warn(e.message));
+    pulse.mount(page);
+    if (page === "universes") safely(universes.mount);
     if (page === "scanner") scanner.mount().catch((e) => warn(e.message));
-    if (page === "journal") loadReview(reviewDays);
     if (page === "company") {
       drawCursor();
       simulate(simulationDays);
@@ -1699,6 +1294,10 @@
   }
   async function act(a, v) {
     switch (a) {
+      case "universes":
+        if (modal.open) modal.close();
+        page = "universes";
+        break;
       case "flows":
         return briefing.flows();
       case "refreshLocal": {
@@ -1710,7 +1309,6 @@
         reloadButtons.forEach((el) => (el.disabled = true));
         try {
           views.clear();
-          briefing.retry();
           await refresh();
           if (page === "company" && focus) {
             await views.load([focus], true);
@@ -1762,30 +1360,17 @@
         return alerts.show();
       case "removeAlert":
         return alerts.remove(Number(v));
-      case "watchlist":
-        return popup("Watchlist", watchStrip());
       case "artifact":
         artifact = v;
         break;
       case "backView":
         return views.back();
-      case "journalTab":
-        journalTab = v;
-        break;
       case "close":
         modal.close();
         return;
-      case "recover":
-        await recover();
-        break;
-      case "trends":
-      case "desk":
-      case "shipping":
-        return showDesk(a, v);
       case "brief":
         if (modal.open) modal.close();
-        await syncJournal();
-        briefing.reset();
+        await syncWatch();
         views.clear();
         page = "brief";
         return refresh();
@@ -1793,22 +1378,11 @@
         if (focus) return openStock(focus);
         page = "company";
         break;
-      case "screen":
-      case "journal":
-        if (a === "journal") {
-          if (modal.open) modal.close();
-          journalTab = "plans";
-          await syncJournal();
-        }
-        screenDay = "";
-        await recalc();
-        page = a;
-        break;
       case "ticker":
         return openStock(v);
       case "watch":
         if (shared && /\.(US|PA)$/.test(v)) {
-          await syncJournal({ action: "watch", ticker: v, on: !state.watch.includes(v) });
+          await syncWatch({ action: "watch", ticker: v, on: !state.watch.includes(v) });
           break;
         }
         state.watch = state.watch.includes(v) ? state.watch.filter((t) => t !== v) : [...state.watch, v];
@@ -1821,17 +1395,12 @@
       case "sector":
         selectedSector = v;
         break;
-      case "briefView":
-        briefingView = briefing.tab(v);
-        break;
       case "area":
         selectedSector = "";
         area = v;
-        briefing.reset();
         break;
       case "refresh":
         views.clear();
-        briefing.retry();
         return refresh();
       case "quitCwf":
         if (!desktop || !confirm("Quit this CWF session? Unsaved edits in its tabs will be lost.")) return;
@@ -1891,8 +1460,6 @@
         period = v;
         thread = [];
         break;
-      case "review":
-        return loadReview(Number(v));
       case "mc":
         return simulate(Number(v));
       case "askIdea":
@@ -1900,6 +1467,8 @@
         return ask();
       case "ask":
         return ask();
+      case "freezeReply":
+        return views.freezeReply(thread[Number(v)], focus);
       case "resetChat":
         thread = [];
         break;
@@ -1911,82 +1480,9 @@
       case "plan":
         return riskForm(v);
       case "size":
-      case "savePlan":
-        return sizing(v, a === "savePlan");
-      case "planStatus": {
-        const item = state.plans.find((p) => p.id === v);
-        const status = item.status === "Watching" ? "Archived" : "Watching";
-        if (shared) await syncJournal({ action: "status", id: v, revision: item.revision, status });
-        else {
-          item.status = status;
-          await persist();
-        }
-        break;
-      }
-      case "strategy":
-        return strategy();
-      case "defaults": {
-        const r = (await api("init")).rules;
-        for (let k in r) $("#rule-" + k).value = r[k];
-        return;
-      }
-      case "saveRules": {
-        const next = {};
-        for (const k in knobs) {
-          const el = $("#rule-" + k);
-          if (!el.reportValidity()) return;
-          next[k] = Number(el.value);
-        }
-        if (next.longs + next.shorts === 0) throw Error("Enable at least one side.");
-        state.rules = next;
-        await recalc();
-        await persist();
-        modal.close();
-        break;
-      }
-      case "last":
-        screenDay = "";
-        await recalc();
-        break;
-      case "follow": {
-        const basket = screenResult.baskets.find((b) => b.side === v);
-        if (!basket?.sized) throw Error("Incomplete selection.");
-        const at = screenResult.at,
-          horizon = state.rules.horizon;
-        if (
-          state.books.some(
-            (b) =>
-              b.at === at &&
-              b.market === market &&
-              b.side === v &&
-              JSON.stringify(state.rules) === JSON.stringify(b.rules),
-          )
-        )
-          throw Error("Already tracked.");
-        if (!confirm("Track this basket with outstanding checks? No orders will be sent.")) return;
-        state.books.unshift({
-          market,
-          at,
-          side: v,
-          picks: basket.picks,
-          flags: basket.flags,
-          horizon,
-          rules: state.rules,
-        });
-        screenDay = "";
-        await recalc();
-        await persist();
-        page = "journal";
-        journalTab = "paper";
-        break;
-      }
+        return sizing();
       case "remove": {
-        if (
-          !confirm(
-            `Remove ${v} and its prices from local storage? Journal notes will stay. Tests using this stock will become unavailable.`,
-          )
-        )
-          return;
+        if (!confirm(`Remove ${v} and its prices from local storage? Saved Views will stay.`)) return;
         delete state.stocks[v];
         if (v === focus) {
           focus = "";
@@ -1994,7 +1490,6 @@
         }
         compare = compare.filter((t) => t !== v);
         await persist();
-        await recalc();
         break;
       }
       default:
@@ -2011,7 +1506,6 @@
     }
   }
   document.addEventListener("click", (e) => {
-    if (!e.target.closest("#extras summary")) $("#extras").open = false;
     const b = e.target.closest("[data-act]");
     if (!b || b.disabled || (busy && b.dataset.act !== "stop")) return;
     safely(async () => {
@@ -2029,30 +1523,14 @@
   document.addEventListener(
     "change",
     (e) =>
-      e.target.matches("#regime,#archive,#market,#focus,#chooseModel,#asof,.discovery,.peer") &&
+      e.target.matches("#focus,#chooseModel,.discovery,.peer") &&
       safely(async () => {
         const t = e.target;
-        if (t.id === "regime") {
-          regime = t.value;
-          return loadReview(reviewDays);
-        }
-        if (t.id === "archive") return refresh(t.value);
-        if (t.id === "market") {
-          market = t.value;
-          screenDay = "";
-          await recalc();
-          render();
-        }
         if (t.id === "focus") return openStock(t.value);
         if (t.id === "chooseModel") {
           model = t.value;
           thread = [];
           await persist();
-          render();
-        }
-        if (t.id === "asof") {
-          screenDay = t.value;
-          await recalc();
           render();
         }
         if (t.classList.contains("discovery")) {
@@ -2075,7 +1553,6 @@
       }),
   );
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") $("#extras").open = false;
     if (e.target.id === "question" && !e.shiftKey && !e.isComposing && e.key === "Enter") {
       e.preventDefault();
       safely(ask);
@@ -2115,7 +1592,6 @@
         reviews = await reviewBrief(data);
         brief = data;
         views.clear();
-        briefing.retry();
         briefing.status();
         render();
       }
@@ -2133,35 +1609,18 @@
     setup.sync({ ...defaults.providers, eodhd: !!defaults.eodhd });
     state.rules = defaults.rules;
     await storage();
-    // Translate legacy status codes without modifying the owner's notes.
-    for (const plan of state.plans) {
-      if (plan.status === "À suivre") plan.status = "Watching";
-      if (plan.status === "Archivé") plan.status = "Archived";
-    }
     shared = defaults.research;
-    shipping = defaults.shipping;
-    archiveError = defaults.archiveError;
     if (shared) {
-      browserPlans = state.plans;
       browserWatch = state.watch;
-      await syncJournal();
-      $("#extras").hidden = false;
-      for (const id of ["desk", "trends", ...(shipping ? ["shipping"] : [])])
-        $(`[data-nav="${id}"]`).hidden = false;
+      await syncWatch();
     }
-    if (archiveError) warn("Shared archive unavailable. Check the research folder before saving a plan.");
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && shared && page === "journal" && !modal.open)
-        safely(async () => {
-          await syncJournal();
-          if (page === "journal") render();
-        });
-    });
+    if (defaults.archiveError) warn("Shared watchlist unavailable.");
     focus = Object.keys(state.stocks)[0] || "";
     await clock();
     lastSlot = lastSlot || "loaded";
     await Promise.all([getModels(), views.init().catch((e) => warn(e.message))]);
     await refresh();
+    void universes.load().catch(() => {});
     await alerts.sync();
     setInterval(() => clock().catch(() => {}), 30000);
     setInterval(() => alerts.sync().catch(() => {}), 60000);

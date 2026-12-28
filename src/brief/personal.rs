@@ -74,6 +74,21 @@ pub(crate) fn personal_selection(
     stocks: &[Stock],
 ) -> Check<Value> {
     let (cutoff, _) = calendar(area, today);
+    selection_through(
+        area,
+        cutoff.parse().map_err(|_| "Invalid session date.")?,
+        rules,
+        stocks,
+    )
+}
+
+pub(crate) fn selection_through(
+    area: &str,
+    today: NaiveDate,
+    rules: Rules,
+    stocks: &[Stock],
+) -> Check<Value> {
+    let cutoff = today.to_string();
     let last = stocks
         .iter()
         .flat_map(|s| &s.bars)

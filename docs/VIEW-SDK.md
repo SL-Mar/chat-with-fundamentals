@@ -35,7 +35,7 @@ The renderer loads both price series and passes dated closes to the [comparison 
 | `count` | 1 through 10, normally 5 |
 | `days` | Lookback or horizon for the chosen operation, normally 21 |
 | `symbols` | Exchange-qualified symbols. Empty on a linked block means follow the selection. |
-| `interval` | `1D`, `1W`, `1M` or a supported SPY intraday interval |
+| `interval` | `1D`, `1W`, `1M`, `1h` or a supported SPY minute interval |
 | `width` | `full` or `half` |
 | `size` | Optional object with `span` of 2, 3, 4 or 6 columns and `height` of 0 for automatic sizing or 180 through 1600 pixels |
 | `appraisal` | Optional boolean for qualitative analysis of the source block |
@@ -44,7 +44,7 @@ The renderer loads both price series and passes dated closes to the [comparison 
 | Operations | Inputs |
 | --- | --- |
 | `longs`, `shorts` | 5 or 21 sessions. Use the whole market or up to 30 unique symbols on one exchange. |
-| `candles` | One linked or explicit instrument. Intraday requires explicit SPY.US and saved bars at 5m, 15m, 30m or 1h. |
+| `candles` | One linked or explicit instrument. Hourly candles read the selected security’s saved Universe history. Minute bars require explicit SPY.US at 5m, 15m or 30m. SPY can also aggregate its saved minute bars to 1h. |
 | `fundamentals`, `news`, `risk` | A linked stock or one symbol |
 | `simulation` | A linked stock or one symbol and 2 through 5 sessions |
 | `pairs` | Two distinct symbols and 20, 60, 120 or 252 sessions for the [spread and ratio study](../src/pairs.rs) |
@@ -64,6 +64,12 @@ Both routes return a program using the same operations. Rust checks it before sa
 
 The language has no operation for shell commands, SQL, arbitrary JavaScript, URLs, credential access, paid imports or orders. CWF requires a separate user action to request a paid feed. A new calculation needs a coded study, input validation, unit tests and a renderer. The model cannot install new operations. Use **Inspect saved rules** in the block menu to check the actual program after an edit.
 
+## Frozen questions and studies
+
+A saved market lookup holds the original question text and a validated [market query](../src/market.rs) next to the View revision, outside the block program. The local library stores an answer excerpt in a Note and can link a watchlist to a chart. Renaming or resizing a block keeps the saved question. Removing the View removes its question in the same SQLite transaction. Opening a View never submits the saved query. **Run question** revalidates the parameters, displays the cost and waits for confirmation. **Update View** replaces the snapshot and updates a linked result list.
+
+A Scanner tab is a separate versioned [rule definition](../src/scanner/saved.rs). It references a Universe or an explicit list, lookback, side, count, sort and numeric predicates. The model receives the request and context once. Changes to the proposal preview and every later replay use local Rust code.
+
 ## Offline checks
 
 From the repository root with the Rust toolchain, Python and Playwright installed, run the following commands.
@@ -71,6 +77,7 @@ From the repository root with the Rust toolchain, Python and Playwright installe
 ```sh
 cargo test --locked --workspace
 cargo build --locked
+python3 -B desk/tests/baseline.py target/debug/chat-with-fundamentals
 python3 -B desk/tests/chart_workspace.py target/debug/chat-with-fundamentals
 python3 -B desk/tests/swing.py target/debug/chat-with-fundamentals
 python3 -B desk/tests/desktop_setup.py target/debug/chat-with-fundamentals

@@ -6,7 +6,7 @@ use crate::{
 };
 use chrono::{DateTime, Datelike, Days, NaiveDate, Timelike, Utc, Weekday};
 use chrono_tz::{America::New_York, Europe::Paris};
-pub(crate) use personal::personal_selection;
+pub(crate) use personal::{personal_selection, selection_through};
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::{Value, json};
 use std::{
@@ -23,9 +23,12 @@ const CLOSED_FR: &str =
 const FED: &str = "2026-01-28 2026-03-18 2026-04-29 2026-06-17 2026-07-29 2026-09-16 2026-10-28 2026-12-09 2027-01-27 2027-03-17 2027-04-28 2027-06-09 2027-07-28 2027-09-15";
 const ECB: &str = "2026-02-05 2026-03-19 2026-04-30 2026-06-11 2026-07-23 2026-09-10 2026-10-29 2026-12-17 2027-02-04 2027-03-18 2027-04-29 2027-06-10 2027-07-22 2027-09-09";
 pub fn trading(area: &str, d: NaiveDate) -> bool {
+    if area == "it" && matches!((d.month(), d.day()), (12, 24 | 31)) {
+        return false;
+    }
     (2026..=2027).contains(&d.year())
         && !matches!(d.weekday(), Weekday::Sat | Weekday::Sun)
-        && !(if area == "fr" { CLOSED_FR } else { CLOSED_US }).contains(&d.to_string())
+        && !(if area == "us" { CLOSED_US } else { CLOSED_FR }).contains(&d.to_string())
 }
 pub fn slot(now: DateTime<Utc>) -> Option<String> {
     let p = now.with_timezone(&Paris);

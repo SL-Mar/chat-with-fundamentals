@@ -1,4 +1,4 @@
-"""Offline desktop/mobile exercise of CWF using invented prices and a new private journal."""
+"""Offline desktop/mobile exercise of CWF using invented prices in an isolated workspace."""
 
 import os
 from pathlib import Path
@@ -26,6 +26,7 @@ def exercise(exe, out, w, h):
             if not k.startswith(("SLMAR_QUANT_", "EODHD_", "CWF_", "OPENROUTER_"))
         }
         fixture(Path(temp), exe, env)
+        env["CWF_NO_QUOTES"] = "1"
         process = subprocess.Popen(
             [exe, "--no-browser", "--port", "0"],
             env=env,
@@ -164,22 +165,14 @@ def exercise(exe, out, w, h):
                     assert page.locator("#viewList .view-open").count() == 1
                     sidebar()
                     page.locator("[data-nav=brief]").click()
-                    page.locator(".market.active").wait_for()
-                    page.locator("[data-act=area][data-id=fr]").first.click()
+                    page.locator(".pulse-board").wait_for()
+                    assert page.locator(".brief-row,.baskets,[data-nav=journal],#extras").count() == 0
                     capture("brief")
                     fit("brief")
-                    page.locator("[data-act=briefView][data-id=heatmap]").click()
-                    page.locator('[data-act=lookback][data-id="2"]').click()
-                    assert page.locator(".tiles [data-act=sector]").count() == 6
-                    page.locator(".tiles [data-act=sector]").first.click()
-                    assert page.locator(".stocks .tile").count() == 2
-                    capture("heatmap")
-                    page.locator("[data-act=briefView][data-id=macro]").click()
-                    assert page.locator(".rate-cards article").count() == 4
-                    assert "+30.0 bp" in page.locator(".rate-cards").inner_text()
-                    capture("macro")
-                    page.locator("[data-act=briefView][data-id=picks]").click()
-                    page.locator(".baskets [data-act=ticker]").first.click()
+                    sidebar()
+                    page.locator("[data-nav=scanner]").click()
+                    page.locator("#scan-area").select_option("fr")
+                    page.locator("#scan-detail [data-act=ticker]").first.click()
                     page.locator("#chart canvas").first.wait_for()
 
                     page.mouse.move(2, 2)
@@ -219,17 +212,10 @@ def exercise(exe, out, w, h):
                     page.locator(".alert-tag").first.wait_for()
                     assert page.locator("#research").is_hidden()
                     capture("chart-alert")
+                    page.locator("[data-act=freezeReply]").click()
+                    page.locator("[data-kind=note]").wait_for()
+                    assert "invalidation" in page.locator("[data-kind=note] textarea").input_value().lower()
                     sidebar()
-                    page.locator("[data-nav=journal]").click()
-                    action("journalTab", "review").click()
-                    page.locator("#review .review-group").first.wait_for()
-                    page.locator('[data-act=review][data-id="2"]').click()
-                    page.locator("#review").get_by_text(
-                        "1 complete at D+2", exact=False
-                    ).first.wait_for()
-                    assert page.locator(".review-group details").count() == 4
-                    page.locator("#review").scroll_into_view_if_needed()
-                    capture("review")
                     if w == 1440:
                         action("newView").first.click()
                         field = page.locator("#compose textarea")
@@ -282,7 +268,7 @@ def exercise(exe, out, w, h):
                         assert page.locator(".view-block").count() == 0
                     page.close()
                     print(
-                        "PASS CWF synthetic candles, journal access and deterministic response",
+                        "PASS CWF synthetic candles, Scanner, frozen response and chart alert",
                         w,
                     )
                 browser.close()
