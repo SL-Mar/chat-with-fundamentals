@@ -133,6 +133,23 @@ fn read_bar(row: &rusqlite::Row, off: usize) -> rusqlite::Result<Bar> {
         row.get(off + 5)?,
     ))
 }
+/// Read the archive clock without running the scanner or loading the shortlist.
+/// Both dates use the same pre-session cut-off as the market briefing.
+pub(crate) fn archive_clock(area: &str, now: DateTime<Utc>) -> Value {
+    let (expected, _) = calendar(area, now.with_timezone(&Paris).date_naive());
+    let last = db(area)
+        .ok()
+        .and_then(|c| {
+            c.query_row(
+                "SELECT date FROM sessions WHERE date<=? ORDER BY date DESC LIMIT 1",
+                [&expected],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+        })
+        .filter(|d| day(d));
+    json!({"expected":expected,"date":last})
+}
 pub fn chart(ticker: &str) -> Check<Value> {
     if !symbol(ticker) {
         return Err("Invalid symbol.");
@@ -405,6 +422,10 @@ fn score(
         let volume = screen::median(recent.iter().map(|b| b.2).collect());
         let turnover = screen::median(recent.iter().map(|b| b.1 * b.2).collect());
         audit.insert(s.symbol.clone(),json!({"reason":ranked.as_ref().err().copied().unwrap_or("Outside source shortlist"),
+          "startDate":bars[21-rules.days].0, "startMark":bars[21-rules.days].mark(),"endMark":last.mark(),
+          "day":last.mark()/bars[20].mark()-1., "volRatio":last.2/volume,
+          "gapHigh":last.1/recent.iter().map(|b|b.1).fold(0.,f64::max)-1.,
+          "gapLow":last.1/recent.iter().map(|b|b.1).fold(f64::INFINITY,f64::min)-1.,
           "bars":22,"sector":s.sector,"price":last.1,"volume":volume,"turnover":turnover,"latest":last.1*last.2,
           "largest":bars[22-(rules.days+1).max(20)..].windows(2).map(|p|(p[1].mark()/p[0].mark()-1.).abs()).fold(0.,f64::max),"momentum":last.mark()/bars[21-rules.days].mark()-1.,"week":last.mark()/bars[16].mark()-1.,"sizeLimit":ranked.as_ref().ok().map(|x|x.shares)}));
         if let Ok(p) = ranked {

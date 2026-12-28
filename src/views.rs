@@ -15,7 +15,7 @@ use std::time::Duration;
 const INVALID: &str = "Unsupported View. Check the blocks, symbols and intervals.";
 const IO: &str = "Cannot open the private View library.";
 const CONFLICT: &str = "This View changed elsewhere. Reopen it before making another edit.";
-const TYPES: [&str; 15] = [
+const TYPES: [&str; 16] = [
     "longs",
     "shorts",
     "candles",
@@ -23,6 +23,7 @@ const TYPES: [&str; 15] = [
     "news",
     "simulation",
     "pairs",
+    "comparison",
     "forex",
     "macro",
     "briefing",
@@ -34,6 +35,12 @@ const TYPES: [&str; 15] = [
 ];
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct Size {
+    span: u8,
+    height: u16,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Block {
     kind: String,
     area: String,
@@ -42,6 +49,8 @@ pub struct Block {
     symbols: Vec<String>,
     interval: String,
     width: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<Size>,
     #[serde(default)]
     note: String,
     #[serde(default)]
@@ -63,6 +72,9 @@ impl Block {
         if !TYPES.contains(&self.kind.as_str())
             || !matches!(self.area.as_str(), "us" | "fr")
             || !matches!(self.width.as_str(), "full" | "half")
+            || self.size.as_ref().is_some_and(|s| {
+                !matches!(s.span, 2 | 3 | 4 | 6) || !matches!(s.height, 0 | 180..=1600)
+            })
             || !(1..=10).contains(&self.count)
             || !matches!(
                 self.interval.as_str(),
@@ -83,6 +95,11 @@ impl Block {
         let n = self.symbols.len();
         let ok = match self.kind.as_str() {
             "forex" => n > 0 && self.symbols.iter().all(|s| is_fx(s)),
+            "comparison" => {
+                n == 2
+                    && self.symbols[0] != self.symbols[1]
+                    && matches!(self.days, 0 | 21 | 63 | 126 | 252)
+            }
             "pairs" => {
                 n == 2
                     && self.symbols[0] != self.symbols[1]
@@ -176,15 +193,29 @@ pub(crate) fn db() -> Check<Connection> {
 }
 fn library(mut db: Connection, input: Value) -> Check<Value> {
     let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+    // Older desktop and paired clients reject unknown program fields. Keep
+    // precise grid sizes alongside the revision they describe.
+    sql(tx.execute_batch("CREATE TABLE IF NOT EXISTS view_sizes(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, sizes TEXT NOT NULL);"))?;
+    sql(tx.execute_batch("CREATE TABLE IF NOT EXISTS view_studies(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, studies TEXT NOT NULL);"))?;
     let id = input["id"].as_i64().unwrap_or_default();
     let rev = input["rev"].as_i64().unwrap_or_default();
     let mut saved = 0;
     match input["action"].as_str() {
         Some("list") => {}
         Some("save") => {
-            let program: Program =
+            let mut program: Program =
                 serde_json::from_value(input["program"].clone()).map_err(|_| INVALID)?;
             program.validate()?;
+            let sizes: Vec<_> = program.blocks.iter_mut().map(|b| b.size.take()).collect();
+            // Legacy readers display the same two tickers as a Pairs block.
+            let mut studies = vec![];
+            for (i, b) in program.blocks.iter_mut().enumerate() {
+                if b.kind == "comparison" {
+                    studies.push((i, b.days));
+                    b.kind = "pairs".into();
+                    b.days = 60;
+                }
+            }
             let body = serde_json::to_string(&program).map_err(|_| INVALID)?;
             if id == 0 {
                 if sql(tx.query_row("SELECT count(*) FROM views", [], |row| row.get::<_, i64>(0)))?
@@ -204,21 +235,52 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
                 }
                 saved = id;
             }
+            sql(tx.execute("DELETE FROM view_studies WHERE id=?", [saved]))?;
+            if !studies.is_empty() {
+                sql(tx.execute(
+                    "INSERT INTO view_studies SELECT id,rev,? FROM views WHERE id=?",
+                    params![json!(studies).to_string(), saved],
+                ))?;
+            }
+            sql(tx.execute("DELETE FROM view_sizes WHERE id=?", [saved]))?;
+            if sizes.iter().any(Option::is_some) {
+                sql(tx.execute(
+                    "INSERT INTO view_sizes SELECT id,rev,? FROM views WHERE id=?",
+                    params![json!(sizes).to_string(), saved],
+                ))?;
+            }
         }
         Some("delete") if id > 0 && input["confirmed"] == true => {
             if sql(tx.execute("DELETE FROM views WHERE id=? AND rev=?", params![id, rev]))? != 1 {
                 return Err(CONFLICT);
             }
+            sql(tx.execute("DELETE FROM view_sizes WHERE id=?", [id]))?;
+            sql(tx.execute("DELETE FROM view_studies WHERE id=?", [id]))?;
         }
         _ => return Err(INVALID),
     }
     let mut out = vec![];
     {
-        let mut stmt = sql(tx.prepare("SELECT id,rev,program FROM views ORDER BY id"))?;
+        let mut stmt = sql(tx.prepare("SELECT v.id,v.rev,v.program,s.sizes,t.studies FROM views v LEFT JOIN view_studies t ON t.id=v.id AND t.rev=v.rev LEFT JOIN view_sizes s ON s.id=v.id AND s.rev=v.rev ORDER BY v.id"))?;
         let mut cursor = sql(stmt.query([]))?;
         while let Some(row) = sql(cursor.next())? {
-            let p: Program =
+            let mut p: Program =
                 serde_json::from_str(&sql(row.get::<_, String>(2))?).map_err(|_| INVALID)?;
+            if let Some(raw) = sql(row.get::<_, Option<String>>(3))? {
+                let sizes: Vec<Option<Size>> = serde_json::from_str(&raw).map_err(|_| INVALID)?;
+                for (b, size) in p.blocks.iter_mut().zip(sizes) {
+                    b.size = size;
+                }
+            }
+            if let Some(raw) = sql(row.get::<_, Option<String>>(4))? {
+                let studies: Vec<(usize, usize)> =
+                    serde_json::from_str(&raw).map_err(|_| INVALID)?;
+                for (i, days) in studies {
+                    let b = p.blocks.get_mut(i).ok_or(INVALID)?;
+                    b.kind = "comparison".into();
+                    b.days = days;
+                }
+            }
             p.validate()?;
             out.push(
                 json!({"id":sql(row.get::<_,i64>(0))?,"rev":sql(row.get::<_,i64>(1))?,"program":p}),
@@ -233,7 +295,10 @@ pub fn views(input: Value) -> Check<Value> {
 }
 
 pub fn store(source: &str, ticker: &str, body: &Value) -> Check<()> {
-    if !matches!(source, "news" | "accounts" | "prices" | "ecb") {
+    if !matches!(
+        source,
+        "news" | "accounts" | "prices" | "ecb" | "daily" | "settings"
+    ) {
         return Err(INVALID);
     }
     write_snapshot(&mut db()?, source, ticker, body)
@@ -255,6 +320,30 @@ fn write_snapshot(db: &mut Connection, source: &str, ticker: &str, body: &Value)
             return Err("Newer prices are already saved. Reopen this View to refresh.");
         }
     }
+    let now = chrono::Utc::now().date_naive().to_string();
+    let mut merged = Value::Null;
+    if source == "news" {
+        let fresh = crate::news::recent(body, &now);
+        let count = fresh.as_array().map_or(0, Vec::len);
+        sql(tx.execute(
+            "INSERT OR REPLACE INTO cache VALUES('news-check',?,?,?)",
+            params![ticker, now, json!({"count":count}).to_string()],
+        ))?;
+        let older = cached(&tx, "news", ticker).unwrap_or_default();
+        merged = crate::news::merge(&fresh, &older["value"], &now);
+        let past = cached(&tx, "news-history", ticker).unwrap_or_default();
+        let history = [body, &older["value"], &past["value"]]
+            .into_iter()
+            .flat_map(|x| x.as_array().into_iter().flatten().cloned())
+            .collect();
+        let start = (chrono::Utc::now().date_naive() - chrono::Days::new(400)).to_string();
+        let history = crate::news::timeline(history, &start, &now);
+        sql(tx.execute(
+            "INSERT OR REPLACE INTO cache VALUES('news-history',?,?,?)",
+            params![ticker, now, json!(history).to_string()],
+        ))?;
+    }
+    let body = if merged.is_null() { body } else { &merged };
     sql(tx.execute(
         "INSERT OR REPLACE INTO cache VALUES(?,?,?,?)",
         params![
@@ -281,6 +370,109 @@ pub fn cached(db: &Connection, source: &str, ticker: &str) -> Option<Value> {
     Some(json!({"date":date,"value":serde_json::from_str::<Value>(&body).ok()?}))
 }
 
+fn headlines(cache: &Connection, t: &str, today: &str) -> (Value, Value) {
+    let news = crate::news::local(t, today).unwrap_or(json!([]));
+    let snapshot = cached(cache, "news", t).unwrap_or_default();
+    let log = cached(cache, "news-check", t);
+    // Also account for the original array-only cache format.
+    let check = match log {
+        Some(log) => json!({"date":log["date"],"count":log["value"]["count"]}),
+        None if snapshot["date"].is_string() => {
+            json!({"date":snapshot["date"],"count":crate::news::recent(&snapshot["value"],snapshot["date"].as_str().unwrap_or_default()).as_array().map_or(0,Vec::len)})
+        }
+        _ => Value::Null,
+    };
+    (crate::news::merge(&snapshot["value"], &news, today), check)
+}
+
+/// Live briefing only. Archived reports keep their original, point-in-time news.
+pub fn briefing_news(report: &mut Value) {
+    let Ok(db) = db() else { return };
+    let now = chrono::Utc::now().date_naive().to_string();
+    for area in ["fr", "us"] {
+        let b = &mut report[area];
+        let Some(t) = b["benchmark"].as_str() else {
+            continue;
+        };
+        let (feed, check) = headlines(&db, t, &now);
+        b["headlines"] = feed;
+        b["newsCheck"] = check;
+        let mut related = vec![];
+        for basket in b["baskets"].as_array().into_iter().flatten() {
+            for pick in basket["picks"].as_array().into_iter().flatten() {
+                let Some(t) = pick["symbol"].as_str() else {
+                    continue;
+                };
+                let (feed, _) = headlines(&db, t, &now);
+                for mut story in feed.as_array().into_iter().flatten().take(2).cloned() {
+                    story["symbol"] = json!(t);
+                    related.push(story);
+                }
+            }
+        }
+        b["related"] = crate::news::merge(&json!(related), &b["headlines"], &now)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| {
+                v["symbol"].is_string()
+                    && !b["headlines"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|h| h["title"] == v["title"])
+            })
+            .take(8)
+            .cloned()
+            .collect();
+    }
+}
+
+fn chart_record(cache: &Connection, t: &str) -> Value {
+    let mut chart = brief::chart(t).unwrap_or_default();
+    if let Some(p) = cached(cache, "prices", t)
+        && p["value"]["tape"]["date"].as_str() > chart["tape"]["date"].as_str()
+    {
+        chart = p["value"].clone();
+        chart["source"] = json!("api");
+    }
+    chart
+}
+
+pub fn flows() -> Check<Value> {
+    let c = db()?;
+    let mut stmt=sql(c.prepare("SELECT source, count(*),max(asof) FROM cache WHERE source IN ('prices','accounts','news','news-check','ecb') GROUP BY source"))?;
+    let mut out = json!({});
+    let mut rows = sql(stmt.query([]))?;
+    while let Some(row) = sql(rows.next())? {
+        out[sql(row.get::<_, String>(0))?] =
+            json!({"count":sql(row.get::<_,i64>(1))?,"asof":sql(row.get::<_,String>(2))?});
+    }
+    let now = chrono::Utc::now();
+    let today = now.date_naive().to_string();
+    out["today"] = json!(today);
+    for (area, ticker) in [("fr", "CAC.PA"), ("us", "SPY.US")] {
+        let mut clock = brief::archive_clock(area, now);
+        let prices = chart_record(&c, ticker);
+        let (feed, check) = headlines(&c, ticker, &today);
+        clock["ticker"] = json!(ticker);
+        clock["close"] = prices["tape"]["date"].clone();
+        clock["source"] = prices["source"].clone();
+        clock["stories"] = json!(feed.as_array().map_or(0, Vec::len));
+        clock["latest"] = feed[0]["date"].clone();
+        clock["check"] = check;
+        out[area] = clock;
+    }
+    if let Some(rates) = cached(&c, "ecb", "all") {
+        out["fxDate"] = json!(
+            rates["value"]
+                .as_object()
+                .and_then(|obj| obj.keys().filter(|d| day(d)).max())
+        );
+    }
+    Ok(out)
+}
+
 pub fn records(input: Value, workspace: Option<&Workspace>) -> Check<Value> {
     let names = input["symbols"]
         .as_array()
@@ -291,26 +483,12 @@ pub fn records(input: Value, workspace: Option<&Workspace>) -> Check<Value> {
     let mut rows = json!({});
     for item in names {
         let t = item.as_str().filter(|t| symbol(t)).ok_or(INVALID)?;
-        let mut chart = brief::chart(t).unwrap_or_default();
-        if let Some(p) = cached(&cache, "prices", t) {
-            let newer = p["value"]["tape"]["date"].as_str() > chart["tape"]["date"].as_str();
-            if newer {
-                chart = p["value"].clone();
-                chart["source"] = json!("api");
-            }
-        }
+        let chart = chart_record(&cache, t);
         let info = workspace.and_then(|w| w.facts(t)).unwrap_or_default();
         let profile = cached(&cache, "accounts", t).map(|p| p["value"].clone());
-        let mut news = crate::news::local(t, &today).unwrap_or(json!([]));
-        if let Some(n) = cached(&cache, "news", t) {
-            let recent = crate::news::recent(&n["value"], &today);
-            if recent[0]["date"].is_string()
-                && recent[0]["date"].as_str() >= news[0]["date"].as_str()
-            {
-                news = recent;
-            }
-        }
-        rows[t] = json!({"prices":chart,"company":info,"news":news,"profile":profile});
+        let (news, check) = headlines(&cache, t, &today);
+        rows[t] =
+            json!({"prices":chart,"company":info,"news":news,"profile":profile,"newsCheck":check});
     }
     Ok(rows)
 }
@@ -355,9 +533,9 @@ pub fn rank(input: Value) -> Check<Value> {
     brief::personal_selection(&b.area, today, rules, &stocks)
 }
 
-const EDITOR: &str = "You design saved financial Views in English. Answer the user in one brief sentence. If a concrete View or change is requested, set build=true. Write an exact, short implementation instruction preserving the user's constraints. No need to ask about defaults. The default swing View is five strongest 21-session momentum longs in the active market with integrated candles, fundamentals and news. Otherwise answer questions about features or ask for one missing detail, set build=false. Capabilities: longs, shorts, stock candles, fundamentals, news, risk sizing, daily Monte Carlo, pairs ratio and correlation, FX, yields, market briefing, heatmap, SPY study, watchlist, blank notes and an attached qualitative AI critique. No orders, forecasts or arbitrary code. No custom factors or price filters. If unsupported, say what is missing and set build=false. Return JSON.";
-const COMPILER: &str = "Compile the request to a COMPLETE JSON View program. No prose. Preserve unrelated existing blocks on edits. Keep the name short, English. Each block needs all fields. Defaults are area=active market (us or fr), interval=1D, count=5, days=21, symbols=[], width=full, appraisal=false. For a swing momentum list emit only one longs block (or shorts for weakest). It already shows candlesticks, fundamentals and news together. A long and short request needs both blocks. For momentum days=21 or 5. For pairs set two symbols and days=60. For forex include requested pairs such as EURUSD.FOREX, GBPUSD.FOREX, USDJPY.FOREX. For macro include a macro block. For US tickers use suffix .US, Paris .PA. For candles, news, risk, fundamentals or simulation use one explicit symbol or empty symbols to follow the selected row. Simulation uses 2 to 5 days. Intraday is supported only for SPY.US. Heatmap days=1,5,21. Watchlist requires symbols. All other symbols empty. Use half width for side by side blocks. For AI analysis set appraisal=true on the relevant block. Never invent individual tickers for rankings. Preserve the symbols of existing personal lists exactly.";
-async fn structured(
+const EDITOR: &str = "You design saved financial Views in English. Answer the user in one brief sentence. If a concrete View or change is requested, set build=true. Write an exact, short implementation instruction preserving the user's constraints. No need to ask about defaults. The default swing View is five strongest 21-session momentum longs in the active market with integrated candles, fundamentals and news. Otherwise answer questions about features or ask for one missing detail, set build=false. Capabilities: longs, shorts, stock candles, fundamentals, news, risk sizing, daily Monte Carlo, relative performance charts rebased to 100 (YTD or 21/63/126/252 sessions), pair spread charts, ratios and correlation, FX, yields, market briefing, heatmap, SPY study, watchlist, blank notes and an attached qualitative AI critique. No orders, forecasts or arbitrary code. No custom factors or price filters. If unsupported, say what is missing and set build=false. Return JSON.";
+const COMPILER: &str = "Compile the request to a COMPLETE JSON View program. No prose. Preserve unrelated existing blocks on edits. Keep the name short, English. Each block needs all fields. Defaults are area=active market (us or fr), interval=1D, count=5, days=21, symbols=[], width=full, appraisal=false. For a swing momentum list emit only one longs block (or shorts for weakest). It already shows candlesticks, fundamentals and news together. A long and short request needs both blocks. For momentum days=21 or 5. Use CWF SDK blocks. For performance over time on a common base, comparison takes two symbols and days=0 for YTD or 21/63/126/252 sessions. France and US market proxies are CAC.PA and SPY.US. For spread studies use pairs with two symbols and days=60. For forex include requested pairs such as EURUSD.FOREX, GBPUSD.FOREX, USDJPY.FOREX. For macro include a macro block. For US tickers use suffix .US, Paris .PA. For candles, news, risk, fundamentals or simulation use one explicit symbol or empty symbols to follow the selected row. Simulation uses 2 to 5 days. Intraday is supported only for SPY.US. Heatmap days=1,5,21. Watchlist requires symbols. All other symbols empty. Use half width for side by side blocks. For AI analysis set appraisal=true on the relevant block. Never invent individual tickers for rankings. Preserve the symbols of existing personal lists exactly.";
+pub(crate) async fn structured(
     c: &Client,
     model: &str,
     guide: &str,
@@ -464,6 +642,7 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
             symbols: pairs,
             interval: "1D".into(),
             width: "full".into(),
+            size: None,
             note: String::new(),
             appraisal: ai,
         };
@@ -556,7 +735,7 @@ pub async fn design(c: &Client, input: Value) -> Check<Value> {
     }
     task["instruction"] = reply["instruction"].clone();
     let schema = json!({"type":"object","properties":{"name":{"type":"string"},"blocks":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object",
-        "properties":{"kind":{"type":"string","enum":TYPES},"area":{"type":"string","enum":["us","fr"]},"count":{"type":"integer","minimum":1,"maximum":10},"days":{"type":"integer","enum":[1,2,3,4,5,20,21,60,120,252]},"symbols":{"type":"array","maxItems":10,"items":{"type":"string"}},"interval":{"type":"string","enum":["1D","1W","1M","5m","15m","30m","1h"]},"width":{"type":"string","enum":["full","half"]},"appraisal":{"type":"boolean"}},
+        "properties":{"kind":{"type":"string","enum":TYPES},"area":{"type":"string","enum":["us","fr"]},"count":{"type":"integer","minimum":1,"maximum":10},"days":{"type":"integer","enum":[0,1,2,3,4,5,20,21,60,63,120,126,252]},"symbols":{"type":"array","maxItems":10,"items":{"type":"string"}},"interval":{"type":"string","enum":["1D","1W","1M","5m","15m","30m","1h"]},"width":{"type":"string","enum":["full","half"]},"appraisal":{"type":"boolean"}},
         "required":["kind","area","count","days","symbols","interval","width","appraisal"]}}},"required":["name","blocks"]});
     let compiled = structured(c, model, COMPILER, &task, schema, 2000, false).await?;
     let mut p: Program = serde_json::from_value(compiled).map_err(|_| INVALID)?;
@@ -711,6 +890,40 @@ mod tests {
         assert_eq!(
             cached(&db, "prices", "ABC.US").unwrap()["value"],
             data("2025-01-03")
+        );
+    }
+    #[test]
+    fn sizes_survive_saves_without_breaking_older_readers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = || Connection::open(dir.path().join("test")).unwrap();
+        db().execute_batch("CREATE TABLE views(id INTEGER PRIMARY KEY AUTOINCREMENT, rev INTEGER NOT NULL, program TEXT NOT NULL)").unwrap();
+        let mut p = program();
+        p["blocks"][0]["size"] = json!({"span":4,"height":412});
+        library(db(), json!({"action":"save","program":p})).unwrap();
+        let result = library(db(), json!({"action":"list"})).unwrap();
+        assert_eq!(
+            result["items"][0]["program"]["blocks"][0]["size"]["height"],
+            412
+        );
+        let old: String = db()
+            .query_row("SELECT program FROM views", [], |r| r.get(0))
+            .unwrap();
+        assert!(!old.contains("size"));
+        p["blocks"][0]["size"]["height"] = 99999.into();
+        assert!(library(db(), json!({"action":"save","program":p})).is_err());
+    }
+    #[test]
+    fn empty_news_does_not_erase_a_saved_headline() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE cache(source TEXT,symbol TEXT,asof TEXT,body TEXT,PRIMARY KEY(source,symbol))").unwrap();
+        let date = chrono::Utc::now().date_naive().to_string();
+        let h = json!([{"title":"Test","date":date,"link":"https://example.com/a"}]);
+        write_snapshot(&mut c, "news", "CAC.PA", &h).unwrap();
+        write_snapshot(&mut c, "news", "CAC.PA", &json!([])).unwrap();
+        assert_eq!(cached(&c, "news", "CAC.PA").unwrap()["value"], h);
+        assert_eq!(
+            cached(&c, "news-check", "CAC.PA").unwrap()["value"]["count"],
+            0
         );
     }
     #[test]

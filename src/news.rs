@@ -76,6 +76,91 @@ pub fn recent(rows: &Value, through: &str) -> Value {
             .collect(),
     )
 }
+pub fn merge(a: &Value, b: &Value, through: &str) -> Value {
+    let mut stories: Vec<_> = [a, b]
+        .into_iter()
+        .flat_map(|x| recent(x, through).as_array().cloned().unwrap_or_default())
+        .collect();
+    stories.sort_by(|x, y| y["date"].as_str().cmp(&x["date"].as_str()));
+    let mut seen = BTreeSet::new();
+    stories.retain(|v| {
+        v["title"]
+            .as_str()
+            .is_some_and(|title| seen.insert(title.trim().to_lowercase()))
+    });
+    stories.truncate(12);
+    Value::Array(stories)
+}
+
+pub fn timeline(mut list: Vec<Value>, from: &str, through: &str) -> Vec<Value> {
+    list.sort_by(|x, y| y["date"].as_str().cmp(&x["date"].as_str()));
+    let mut seen = BTreeSet::new();
+    list.retain(|v| {
+        v["date"]
+            .as_str()
+            .is_some_and(|d| day(d) && d >= from && d <= through)
+            && v["title"]
+                .as_str()
+                .is_some_and(|s| seen.insert(s.trim().to_lowercase()))
+    });
+    list.truncate(240);
+    list
+}
+pub fn history(t: &str, from: &str, through: &str) -> Vec<Value> {
+    let Some((code, exchange)) = t.rsplit_once('.') else {
+        return vec![];
+    };
+    let area = match exchange {
+        "PA" => "fr",
+        "US" => "us",
+        _ => return vec![],
+    };
+    let Ok(db) = brief::market_path(area) else {
+        return vec![];
+    };
+    let Some(parent) = db.parent() else {
+        return vec![];
+    };
+    let dir = parent.join("raw");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return vec![];
+    };
+    let mut dates: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|f| f.is_dir()))
+        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .filter(|s| s.as_str() >= from && s.as_str() <= through && day(s))
+        .collect();
+    dates.sort_unstable_by(|a, b| b.cmp(a));
+    let name = format!(
+        "news-{}.json.gz",
+        code.to_ascii_lowercase().replace('_', "-")
+    );
+    let mut out = vec![];
+    let mut files = 0;
+    for date in dates.into_iter().take(400) {
+        let path = dir.join(&date).join(&name);
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 4_000_000)
+        {
+            continue;
+        }
+        let Ok(file) = std::fs::File::open(path) else {
+            continue;
+        };
+        let data = flate2::read::GzDecoder::new(file).take(8_000_000);
+        if let Ok(v) = serde_json::from_reader(data) {
+            out.extend(clean(&v, &date))
+        }
+        files += 1;
+        if files >= 60 {
+            break;
+        }
+    }
+    out
+}
+
 pub fn local(ticker: &str, asof: &str) -> Check<Value> {
     if !symbol(ticker) || !day(asof) {
         return Err("Invalid ticker or news cutoff.");

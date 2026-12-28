@@ -36,6 +36,9 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
                     println!("Outside the briefing window or market closed.");
                     return Ok(());
                 };
+                if a == "--notify-brief" {
+                    let _ = chat_with_fundamentals::alerts::notify();
+                }
                 let result = chat_with_fundamentals::brief::save(now);
                 if a == "--notify-brief" {
                     let label = if slot.ends_with("0930") {
@@ -88,6 +91,16 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let paired = phone.is_some();
     let app = chat_with_fundamentals::router(assigned, key, phone)?;
     if !paired {
+        if desktop && std::env::var_os("CWF_EXAMPLE").is_none() {
+            tokio::spawn(async {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+                loop {
+                    tick.tick().await;
+                    let _ =
+                        tokio::task::spawn_blocking(chat_with_fundamentals::alerts::notify).await;
+                }
+            });
+        }
         tokio::spawn(async {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
             loop {

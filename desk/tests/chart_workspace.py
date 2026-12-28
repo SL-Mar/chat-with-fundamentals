@@ -1,0 +1,236 @@
+"""Offline regression checks for the daily chart, database indicator and saved blocks."""
+
+from pathlib import Path
+import os
+import runpy
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+root = Path(__file__).resolve().parents[2]
+fixture = runpy.run_path(str(root / "examples/try_cwf.py"))["fixture"]
+
+
+def exercise(page, folder, url):
+    errors = []
+    calls = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    origin = url.split("/#")[0]
+
+    def offline(route):
+        if route.request.url.startswith(origin + "/"):
+            calls.append(route.request.url.split("/")[-1])
+            route.continue_()
+        else:
+            route.abort()
+
+    page.route("**/*", offline)
+    page.set_default_timeout(9000)
+    node = page.locator
+
+    def button(action, key=None):
+        selector = f'[data-act="{action}"]'
+        if key is not None:
+            selector += f'[data-id="{key}"]'
+        return node(selector).first
+
+    with sqlite3.connect(folder / "fr.sqlite") as db:
+        last = db.execute("SELECT max(date) FROM sessions").fetchone()[0]
+        db.execute("DELETE FROM sessions WHERE date = ?", (last,))
+    page.goto(url + "/brief")
+    expect(node("#flowStatus")).to_contain_text("FR stale")
+    node("#flowStatus").click()
+    expect(node(".flow-list")).to_contain_text("Stale")
+    expect(node('.flow-list [data-id="prices:CAC.PA"]')).to_be_visible()
+    # Simulate the independent archive importer finishing while CWF stays open.
+    with sqlite3.connect(folder / "fr.sqlite") as db:
+        db.execute("INSERT INTO sessions VALUES(?)", (last,))
+    button("close").click()
+    node("#quickRefresh").click()
+    expect(node(".market.active .market-date")).to_contain_text(last)
+    expect(node("#flowStatus")).not_to_contain_text("FR stale")
+    expect(node("#notice")).to_contain_text("No credits used")
+    assert "data" not in calls
+    print(
+        "PASS stale archive detected and refreshed without spending credits", flush=True
+    )
+
+    button("area", "us").click()
+    first = node(".brief-row.current").get_attribute("data-brief-stock")
+    page.keyboard.press("ArrowDown")
+    expect(node(".brief-row.current")).not_to_have_attribute("data-brief-stock", first)
+    page.keyboard.press("ArrowUp")
+    expect(node(".brief-row.current")).to_have_attribute("data-brief-stock", first)
+    node(".event-dot").first.click()
+    expect(node(".catalyst-list a").first).to_be_visible()
+    button("close").click()
+    node(".zones").click()
+    expect(node("#modalHeading")).to_have_text("Support and resistance")
+    button("toggleZones").click()
+    expect(node(".zones")).to_have_attribute("aria-pressed", "false")
+    chart = node("#brief-plot #chart")
+    chart.click(button="right", position={"x": 180, "y": 61})
+    node(".alert-at").click()
+    tag = node(".alert-tag .drag-alert")
+    expect(tag).to_be_visible()
+    original = tag.inner_text()
+    tag.click()
+    expect(tag).to_have_text(original)
+    pos = tag.bounding_box()
+    page.mouse.move(pos["x"] + 9, pos["y"] + 8)
+    page.mouse.down()
+    page.mouse.move(pos["x"] + 9, pos["y"] + 60, steps=8)
+    page.mouse.up()
+    expect(tag).not_to_have_text(original)
+    node(".alert-tag [data-act=removeAlert]").click()
+    expect(tag).to_have_count(0)
+    assert node("#research").is_hidden()
+    print("PASS news, levels, direct alert creation, drag and removal", flush=True)
+
+    button("newView").click()
+    query = node("#compose textarea")
+    query.fill("Compare LUMEN.US and ASTER.US over 60 sessions.")
+    query.press("Enter")
+    node(".pair-stats").wait_for()
+    node('[data-plot="ratio"]').click()
+    expect(node('[data-plot="ratio"]')).to_have_class("active")
+    button("pairDays", "0:120").click()
+    expect(button("pairDays", "0:120")).to_have_class("active")
+    node("[data-plot=spread]").wait_for()
+    button("blockPicker").click()
+    button("pickBlock", "note").click()
+    button("commitBlock").click()
+    expect(node(".view-block")).to_have_count(2)
+    corner = node(".resizer").first
+    corner.scroll_into_view_if_needed()
+    box = corner.bounding_box()
+    page.mouse.move(box["x"] + 8, box["y"] + 8)
+    page.mouse.down()
+    page.mouse.move(box["x"] - 440, box["y"] - 45, steps=12)
+    page.mouse.up()
+    sized = node(".view-block.fixed[data-kind=pairs]")
+    expect(sized).to_have_count(1)
+    expect(sized).not_to_have_attribute("data-span", "6")
+    node("[data-kind=note] .block-trash").click()
+    expect(node(".view-block")).to_have_count(1)
+    button("undo").click()
+    expect(node(".view-block")).to_have_count(2)
+    page.reload()
+    node("#viewList [data-act=view]").first.click()
+    expect(node(".view-block")).to_have_count(2)
+    expect(sized).to_have_count(1)
+    expect(sized).not_to_have_attribute("data-span", "6")
+    print(
+        "PASS spread, ratio, period, resize, remove, undo and persistence", flush=True
+    )
+
+    # A current archive can still lack the last bar for a particular View symbol.
+    with sqlite3.connect(folder / "us.sqlite") as db:
+        db.execute(
+            "DELETE FROM bars WHERE code='LUMEN' AND date=(SELECT MAX(date) FROM sessions)"
+        )
+    node("#quickRefresh").click()
+    node(".pair-stats").wait_for()
+    node("#flowStatus").click()
+    expect(node(".flow-view")).to_contain_text("LUMEN.US")
+    expect(node(".flow-view")).to_contain_text("Stale")
+    expect(node('.flow-view [data-id="prices:LUMEN.US"]')).to_be_visible()
+    expect(node(".flow-view")).not_to_contain_text("ASTER.US")
+    button("close").click()
+    print("PASS one stale leg identified in an otherwise current market", flush=True)
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    node("#dbMobile [data-act=flows]").click()
+    expect(node(".flow-list")).to_contain_text("SPY.US")
+    assert page.evaluate(
+        "document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth + 1"
+    )
+    button("close").click()
+    node("#dbMobile [data-act=refreshLocal]").click()
+    expect(node("#notice")).to_contain_text("No credits used")
+    assert "data" not in calls
+    assert not errors, errors[:2]
+    print("PASS phone status popover, refresh and no external calls", flush=True)
+
+
+def check_confirmation(page, url):
+    # The server is still in practice mode. Simulate a connected UI and
+    # intercept every import in the test browser. No real key is used.
+    origin = url.split("/#")[0]
+    requests = []
+
+    def route(r):
+        if not r.request.url.startswith(origin + "/"):
+            return r.abort()
+        if r.request.url.endswith("/api/init"):
+            response = r.fetch()
+            return r.fulfill(json={**response.json(), "example": False, "eodhd": True})
+        if r.request.url.endswith("/api/data"):
+            requests.append(r.request.post_data_json)
+            return r.fulfill(json=[])
+        return r.continue_()
+
+    page.route("**/*", route)
+    page.goto(url)
+    node = page.locator
+    node("#flowStatus b").wait_for()
+    node("#flowStatus").click()
+    news = node('.flow-list [data-id="news:CAC.PA"]')
+    expect(news).to_have_text("Review · 5 credits")
+    news.click()
+    expect(node("#runPurchase")).to_be_visible()
+    assert requests == []
+    node("#modal [data-act=close]").click()
+    node("#flowStatus").click()
+    node("#oneClick").check()
+    expect(news).to_have_text("Load now · 5 credits")
+    news.click()
+    expect(node("#modal")).to_contain_text("No recent headlines returned")
+    assert requests == [
+        dict(
+            action="news", target="CAC.PA", units=5, key="", confirmed=True, cache=True
+        )
+    ]
+    page.reload()
+    node("#flowStatus b").wait_for()
+    node("#flowStatus").click()
+    expect(node("#oneClick")).not_to_be_checked()
+    assert len(requests) == 1
+    print("PASS optional single-click confirmation with a mock feed", flush=True)
+
+
+def main(exe):
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("SLMAR_QUANT_", "EODHD_", "CWF_", "OPENROUTER_"))
+        }
+        fixture(folder, exe, env)
+        env.update(CWF_NO_MODEL="1", CWF_EXAMPLE="1")
+        proc = subprocess.Popen(
+            [exe, "--no-browser", "--port", "0"],
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        try:
+            proc.stdout.readline()
+            url = proc.stdout.readline().strip()
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=True)
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                exercise(page, folder, url)
+                check_confirmation(browser.new_page(), url)
+                browser.close()
+        finally:
+            proc.terminate()
+            proc.wait()
+
+
+if __name__ == "__main__":
+    main(str(Path(sys.argv[1]).resolve()))

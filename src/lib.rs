@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod alerts;
 mod assets;
 pub mod brief;
 pub mod chat;
@@ -9,11 +10,15 @@ mod hourly;
 mod invalidation;
 mod narrative;
 mod news;
+mod pairs;
 pub mod phone;
 pub mod review;
+mod scanner;
 mod scenarios;
 pub mod screen;
+pub mod sdk;
 pub mod swing;
+mod technical;
 mod views;
 mod workspace;
 use axum::{
@@ -101,6 +106,32 @@ fn decode<T: DeserializeOwned>(v: Value) -> accounts::Check<T> {
 async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
     match op {
         "data"|"fx" if std::env::var_os("CWF_EXAMPLE").is_some()=>Err("External data is disabled in this practice session."),
+        "compare" => sdk::compare(decode(input)?,chrono::Utc::now().with_timezone(&chrono_tz::Europe::Paris).date_naive()),
+        "context" => tokio::task::spawn_blocking(move||technical::context(decode(input)?))
+            .await.map_err(|_|"Chart context interrupted.")?,
+        "preferences" => {
+            if input["action"]=="save"{
+                let selected=input["model"].as_str().ok_or("Choose a local model.")?;
+                if !selected.is_empty() && !chat::models(&state.client).await?.iter().any(|m|m==selected) {
+                    return Err("Choose an installed local model.");
+                }
+                let auto=input["automatic"].as_bool().ok_or("Choose a briefing mode.")?;
+                views::store("settings","model",&json!({"model":selected,"automatic":auto}))?;
+            }
+            Ok(views::cached(&views::db()?,"settings","model").unwrap_or_default()["value"].clone())
+        }
+        "flows" => tokio::task::spawn_blocking(views::flows).await.map_err(|_|"Data status unavailable.")?,
+        "daily" => {
+            let _slot=state.generation.try_acquire().map_err(|_|"The local model is busy.")?;
+            scanner::daily(&state.client,input).await
+        }
+        "scan" => {
+            let _slot=state.generation.acquire().await.map_err(|_|"The local model is busy. Try again shortly.")?;
+            scanner::select(&state.client,decode(input)?).await
+        }
+        "pair" => pairs::study(decode(input)?),
+        "alerts" => tokio::task::spawn_blocking(move || alerts::request(input))
+            .await.map_err(|_| "Price alert interrupted.")?,
         "views" | "records" | "rank" | "intraday" => {
             let cmd=op.to_owned();
             tokio::task::spawn_blocking(move||match cmd.as_str(){
@@ -119,7 +150,11 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         "brief" => tokio::task::spawn_blocking(move || {
             let report = match input["name"].as_str() {
                 Some(s) if !s.is_empty() => brief::view(s)?,
-                _ => brief::build(chrono::Utc::now()),
+                _ => {
+                    let mut b=brief::build(chrono::Utc::now());
+                    views::briefing_news(&mut b);
+                    b
+                },
             };
             Ok(json!({"basis":narrative::basis(&report).to_string(),"report":report,"saved":brief::latest()}))
         })
@@ -250,6 +285,9 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             let out=data::load(&state.client,req).await?;
             if save && matches!(source.as_str(),"prices"|"accounts"|"news"){
                 views::store(&source,&ticker,&out)?;
+            }
+            if source=="prices" {
+                alerts::imported(&ticker,&out["bars"])?;
             }
             Ok(out)
         }

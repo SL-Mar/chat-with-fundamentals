@@ -14,6 +14,14 @@
     <link rel="stylesheet" href="/assets/views.css" />
     <link rel="stylesheet" href="/assets/preview.css" />
     <script defer src="/assets/preview.js"></script>
+    <link rel="stylesheet" href="/assets/workspace.css" />
+    <script defer src="/assets/sdk.js"></script>
+    <script defer src="/assets/briefing.js"></script>
+    <script defer src="/assets/daily.js"></script>
+    <script defer src="/assets/scanner.js"></script>
+    <script defer src="/assets/grid.js"></script>
+    <script defer src="/assets/alerts.js"></script>
+    <script defer src="/assets/pairs.js"></script>
     <script defer src="/assets/views.js"></script>
     <script defer src="/app.js"></script>
   </head>
@@ -31,8 +39,10 @@
       </div>
       <nav aria-label="Workspace">
         <button data-nav="home" data-act="home"><i>✧</i> Chat</button>
+        <button data-nav="scanner" data-act="scanner"><i>⌗</i> Scanner</button>
         <button data-nav="brief" data-act="brief"><i>◫</i> Market briefing</button>
         <button data-nav="journal" data-act="journal"><i>▤</i> Journal</button>
+        <button id="alertList" data-act="alerts" hidden><i>◌</i> Price alerts <span></span></button>
       </nav>
       <div class="side-label">
         Views<button data-act="newView" title="New View" aria-label="New View">+</button>
@@ -43,8 +53,8 @@
           <summary aria-label="Research tools">••• &nbsp; More tools</summary>
           <div class="toolmenu">
             <button data-act="watchlist">Watchlist</button>
-            <button data-nav="screen" data-act="screen">Screener</button>
-            <button data-nav="trends" data-act="trends" hidden>Trends</button>
+            <button data-nav="screen" data-act="screen">Paper backtest</button>
+            <button data-nav="trends" data-act="trends" hidden>Trend history</button>
             <button data-nav="desk" data-act="desk" hidden>Decisions</button>
             <button data-nav="shipping" data-act="shipping" hidden>Shipping</button>
             <button data-act="study">SPY hourly study</button>
@@ -52,11 +62,19 @@
             <button data-act="fullscreen">Full screen</button>
           </div>
         </details>
+        <div class="db-strip">
+          <button data-act="flows" id="flowStatus" aria-live="polite">Checking database…</button>
+          <button data-act="refreshLocal" id="quickRefresh" aria-label="Refresh local database" title="Reread local data without spending credits">↻</button>
+        </div>
         <button data-act="data" id="connection">+ Connect EODHD APIs</button>
         <button id="status" data-act="settings" title="Settings and privacy">Settings</button>
       </div>
     </header>
     <button id="railShow" data-act="rail" aria-label="Open sidebar">☰</button>
+    <div id="dbMobile" class="db-strip">
+      <button data-act="flows" aria-label="Database status">Database</button>
+      <button data-act="refreshLocal" aria-label="Refresh local database" title="Reread local data">↻</button>
+    </div>
     <button id="backdrop" data-act="rail" aria-label="Dismiss sidebar"></button>
     <div id="blockMenu" hidden></div>
     <main class="shell">

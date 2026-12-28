@@ -2,7 +2,7 @@
 
 **Which stocks made the list, what changed since yesterday, and why?**
 
-Chat with Fundamentals is an open-source Rust app for swing traders. Describe a View in plain English, inspect the rules behind every rank and reopen it at the next close. Calculations run locally. Ollama can help with layouts and commentary.
+Chat with Fundamentals is an open-source Rust app for swing traders. Describe a View in plain English, inspect the rules behind every rank and reopen it at the next close. Calculations run locally. An optional local Ollama model can build a layout, summarize both markets and choose from a list of eligible stocks.
 
 **[Try the interactive demo](docs/try-cwf.html)** · Use **Download raw file** on GitHub and open `try-cwf.html` in your browser. The demo works offline with 16 fictional companies. No installation, account or API key needed.
 
@@ -97,9 +97,28 @@ Simple momentum requests, linked daily, weekly or monthly charts and named FX pa
 
 **Attach AI** adds a short appraisal of the source block. For a chart, CWF also compares two consecutive five-bar moves and checks the latest close against the preceding ten closes. That calculation stays visible even if the AI is unavailable. AI text can be wrong. Check it against the numbers and dates. The daily narrative uses aggregate market signals. Company questions use selected price and financial records, up to three companies and two recent model exchanges. Journal entries and private note text are excluded.
 
+## Start with the latest close
+
+1. **Check Database** in the sidebar or the phone header. Its date is the previous expected trading session when both archives are current. Amber text identifies issues with archive dates, ETF prices or benchmark news. Open it for the actual and expected dates, usable stock counts and the selected stock. Saved Views also flag loaded stocks with missing or outdated closes. Check the last import date separately from the price or publication date.
+2. **Press ↻** beside Database to reread the local market archives, update the active chart and recheck alerts. CWF also checks the status every five minutes while visible and when you return to the window. If an archive remains stale, its importer must finish first. The stock scanner reads the full archive. Downloading an ETF updates that instrument only.
+3. **Choose Market briefing** and switch between France, the US, Longs and Shorts. Select a row to change charts. Select its rank for evidence, or its ticker for the company and Chat. The date and usable stock count tell you which session and universe you are viewing.
+4. **Open Scanner** for the full selection. Use the arrow keys to browse and Enter to open a company. Inspect exclusions or try “Pick three US longs within 3% of their 20-day closing high, favor strong 21-day momentum.” Check the interpreted filters, candidate table and highlighted fields before using a result.
+5. **Use the chart** to review daily OHLC, volume, moving averages and recent news. Select **S/R** to inspect repeated pivots and their dates. Round news markers open the dated sources and close changes. A matching date alone does not establish a catalyst.
+6. **Set a price alert** with **Track** and a click or tap on the chart. On desktop you can also right-click a price and confirm the level. Drag its label to move it. Use × to remove it. Alerts compare future saved daily closes with the fixed threshold. An intraday crossing can pass without an alert. The desktop app checks every minute while running and the optional briefing task checks at its scheduled time.
+
+The **Database status** panel shows the estimated EODHD cost for each instrument. With a configured local key you can enable **Allow one-click EODHD updates** in that window. In this mode **Load now** immediately confirms a single request for the symbol on that row. It resets on reload. The ordinary refresh arrow never requests EODHD data. A successful news check can return zero recent stories. CWF preserves previously saved headlines with their original dates.
+
+### AI and rules
+
+**Settings** saves your model choice and the automatic briefing option on this computer. Choose **Rules only** to keep model inference off. With automatic briefings enabled, opening Chat or Market briefing asks the local model for a market summary and separate daily ideas. The rules remain visible while it works. Selecting a stock keeps the chart in place when the model finishes.
+
+For each market CWF starts from the eligible 21-session ranking, checks that one share fits, and takes up to nine names per side with at most two per known sector. The model reviews the supplied rows and can return up to five per side. Rust checks identifiers, side, sector count and cited metric names. **How AI chose these stocks** opens the pool and highlights the cited metrics. The ordering is a model judgment. The **Momentum rules** or **Paper shortlist** tab shows the separate original selection. Neither the saved briefing nor its recorded outcomes are rewritten by AI.
+
+Try “Compare the evolution of the two main indexes FR and US with a common reference YTD” from Chat or a stock. CWF plots CAC.PA and SPY.US as explicitly labelled ETF proxies. Both start at 100 on the last common close before January. Only shared dates are included. Prices stay in their listing currencies without dividend or currency adjustments. The [View SDK](docs/VIEW-SDK.md) describes the supported operations and validation.
+
 ## Build a View
 
-Use the trash icon next to a saved View to remove it. When names match, the sidebar and confirmation show a unique number for each View. This removes its layout and notes from the shared library on desktop and phone. The journal and data stay in place. The editor supports 15 block types, up to 12 blocks per model-generated layout and 24 per saved View. New data sources and calculations require an implementation in the app.
+Use the trash icon next to a saved View to remove it. When names match, the sidebar and confirmation show a unique number for each View. This removes its layout and notes from the shared library on desktop and phone. The journal and data stay in place. Drag the handle to reorder blocks and the bottom corner to resize them. The block menu also provides size presets. Delete a block with its trash icon and use **Undo** to restore it. The editor supports 16 block types, up to 12 blocks per model-generated layout and 24 per saved View. New data sources and calculations require an implementation in the app.
 
 | Block | What you can do |
 | --- | --- |
@@ -108,7 +127,8 @@ Use the trash icon next to a saved View to remove it. When names match, the side
 | Candlestick | Pan and zoom daily, weekly or monthly charts. Saved SPY data also supports 5, 15, 30 and 60 minute bars in UTC. The final calendar period may be incomplete. |
 | Fundamentals, News | Inspect ratios and dated sources. Load statements or update headlines when needed. |
 | Monte Carlo, Risk sizing | Compare scenarios, then size a plan using your own risk budget and exposure ceiling. |
-| Pairs | Inspect the price ratio, its population z-score and Pearson correlation of returns on shared observation dates. This does not test cointegration. |
+| Pairs | Inspect the historical hedge spread or ratio, fitted mean, two standard deviation bands, crossings, z-score and correlation. The latest close is held out of the fit. This does not test cointegration. |
+| Relative performance | Compare two histories on a common base of 100 over YTD, 21, 63, 126 or 252 shared sessions. |
 | Foreign exchange, Macro | Compare [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html), French and US yields and the US 10Y minus 3M spread. ECB cross rates use EUR and are indicative. OHLC candles require a separate price history. |
 | Market briefing, Sector heatmap | Compare both markets or drill into equal-weight sector returns and their constituents. |
 | SPY hourly study | Replay historical one-hour windows against three simple baselines. |
@@ -120,7 +140,7 @@ The chart uses [TradingView Lightweight Charts™](https://www.tradingview.com/l
 
 ## Where the rankings come from
 
-The daily briefing shows five longs and five shorts per market when enough stocks qualify. A momentum View saves its market, universe and lookback. An optional same-date paper shortlist can supply membership and display order for the scheduled briefing. CWF labels that source and shows its rank separately. Earlier portfolio exclusions are not inferred.
+The scheduled rules briefing shows five longs and five shorts per market when enough stocks qualify. A momentum View saves its market, universe and lookback. An optional same-date paper shortlist can supply membership and display order for the scheduled briefing. CWF labels that source and shows its rank separately. Earlier portfolio exclusions are not inferred.
 
 **Personal lists** use only the symbols you selected and the daily prices saved in your View library. No monthly archive or benchmark is required. CWF matches 22 sessions to the latest available completed trading date in the list. A stale or incomplete member stays out with a reason. Returns use adjusted closes, turnover uses raw closes, and sector limits apply only to known sectors. Importing financials can supply missing sector tags. Check the coverage and date before using the results.
 
@@ -136,7 +156,7 @@ The daily briefing shows five longs and five shorts per market when enough stock
 
 The broader score uses one-day and five-day benchmark direction, the fraction advancing and the fraction above the 20-day average. Each contributes +25, 0 or −25, with half the universe as the breadth threshold. A score of +50 or more is bullish. At −50 or less it is bearish. Coverage below 90% or a missing benchmark leaves the score unavailable.
 
-The Rust [market reader](src/brief.rs), [ranking](src/screen.rs) and [technical levels](src/invalidation.rs) are the reference implementation. The separate **Screener** uses your imported series and editable filters. It requires the benchmark and a 126-session pre-month history.
+The Rust [market reader](src/brief.rs), [ranking](src/screen.rs) and [technical levels](src/invalidation.rs) are the reference implementation. The separate **Paper backtest** uses your imported series and editable filters. It requires the benchmark and a 126-session pre-month history.
 
 ## Full-market setup and schedule
 

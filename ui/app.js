@@ -42,7 +42,8 @@
     btn("watch", state.watch.includes(t) ? "★" : "☆", t, "watch " + (state.watch.includes(t) ? "on" : ""));
   const main = $("#main"),
     modal = $("#modal");
-  let token = location.hash.slice(1);
+  const briefingStart = location.hash.endsWith("/brief");
+  let token = location.hash.slice(1).replace(/\/brief$/, "");
   if (token) {
     history.replaceState(null, "", "/");
     try {
@@ -58,7 +59,9 @@
     version = 0,
     models = [],
     model = "",
-    page = "home",
+    automatic = true,
+    preferred = null,
+    page = briefingStart ? "brief" : "home",
     brief = {},
     area = "fr",
     archive = "",
@@ -153,6 +156,8 @@
     if (dest === "trends" && !t && page === "company") t = focus;
     if (t && !/\.(PA|US)$/.test(t)) throw Error("Trend tracking covers Paris and US stocks.");
     const m = dest === "shipping" ? "shipping" : t ? (t.endsWith(".PA") ? "fr" : "us") : area;
+    briefing.clear();
+    scanner.leave();
     views.cleanup();
     const run = ++navigation;
     deskPromise ||= mount().catch((err) => {
@@ -183,7 +188,7 @@
               ["Ticker", "Side", "Reference", "Due", "Trigger", "Initial stop", ""],
               tracked.map(
                 (p) =>
-                  `<tr><td>${ticker(p.ticker)}</td><td>${esc(p.side)}</td><td>${esc(p.date)}</td><td>${esc(p.end)}</td><td>${fmt(p.trigger, 4)}</td><td>${fmt(p.stop, 4)}</td><td>${btn("trends", "Review", p.ticker, "link")}</td></tr>`,
+                  `<tr><td>${ticker(p.ticker)}</td><td>${esc(p.side)}</td><td>${esc(p.date)}</td><td>${esc(p.end)}</td><td>${fmt(p.trigger, 4)}</td><td>${fmt(p.stop, 4)}</td><td>${btn("ticker", "Chart", p.ticker, "link")}</td></tr>`,
               ),
             ),
           )
@@ -299,7 +304,14 @@
     } catch {
       models = [];
     }
-    if (!models.includes(model)) model = models[0] || "";
+    if (preferred === null) {
+      const choice = await api("preferences", { action: "get" }).catch(() => null);
+      preferred = choice?.model ?? model;
+      automatic = choice?.automatic !== false;
+      if (choice?.model === "") preferred = "off";
+    }
+    model =
+      preferred === "off" ? "" : models.includes(preferred) ? preferred : preferred ? "" : models[0] || "";
     $("#status").textContent = model ? "⚙  Settings · Local AI" : "⚙  Settings";
     $("#status").classList.toggle("online", !!model);
   }
@@ -307,9 +319,11 @@
     popup(
       "Settings and privacy",
       `
- <label>Model on this computer<select id="model">${models.length ? models.map((m) => opt(m, m, model)).join("") : opt("", "Ollama unavailable", "")}</select></label>
+ <label>Local model for Chat, Scanner and Views<select id="model">${opt("", "Rules only", model)}${models.map((m) => opt(m, m, model)).join("")}</select></label>
+ <label class="check"><input type="checkbox" id="autoBrief" ${automatic ? "checked" : ""}> Prepare local market summaries and AI picks automatically</label>
+ <small>Saved on this computer independently of browser data. These settings apply to new CWF sessions.</small>
  <div class="actions">${btn("models", "Refresh models")}<span class="muted">127.0.0.1 · port 11434</span></div>
- <p>Local Ollama receives the selected financial figures and indicators, your question and the last two exchanges. Market briefings use aggregate signals. View generation uses your request and the current layout. Attached appraisals use the source block. Journal notes, private note blocks and keys are excluded.</p>
+ <p>Local Ollama receives the selected figures, your question and the last two exchanges. Briefings use market signals and eligible stocks. Scanner requests include the filters and candidate metrics. View generation uses your request and the current layout. Attached appraisals use the source block. Journal notes, private note blocks and keys are excluded.</p>
  <label class="check"><input id="keep" type="checkbox" ${keep ? "checked" : ""} ${db ? "" : "disabled"}>Remember my data in this browser</label>
  <p>Imported data is stored unencrypted in this browser profile. Keys and conversations are excluded. ${shared ? "Paris and US plans, tracked trends and watchlists are stored separately on the PC. A paired phone can access them when configured. Clearing this checkbox keeps these records." : "This option also stores plans in this browser. Each port has its own storage."}</p>
  <p>Saved Views and data explicitly cached by their blocks stay on this computer, separate from browser storage.</p><p>Scheduled briefings stay in CWF’s private folder, independently of this browser. Both times follow Paris time. Prices come from the latest close.</p>
@@ -322,20 +336,6 @@
     const lo = Math.min(...a),
       h = Math.max(...a) - lo || 1;
     return `<svg class="spark ${sign(a.at(-1) - a[0])}" viewBox="0 0 84 30" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.8" points="${a.map((v, i) => `${1 + (82 * i) / (a.length - 1)},${28 - (26 * (v - lo)) / h}`).join(" ")}"/></svg>`;
-  }
-  function marketCard(m) {
-    const b = brief.report?.[m],
-      fr = m === "fr",
-      label = fr ? "France" : "United States";
-    if (!b || b.error)
-      return `<div class="market"><strong>${label}</strong><p>Local archive unavailable. Add EODHD APIs data in the screener.</p></div>`;
-    const d = b.trend || [],
-      score = b.score;
-    return `<button data-act="area" data-id="${m}" class="market ${area === m ? "active" : ""}">
- <div class="spread"><strong>${label} <span class="muted">· ${esc(b.benchmark)}</span></strong><span class="pill ${sign(score)}">${esc(b.tone)} ${score == null ? "" : (score > 0 ? "+" : "") + score}</span></div>
- <div class="metricrow">${metric("Index 1D", gain(d[0]))}${metric("Index 5D", gain(d[1]))}${metric("Advancing", b.coverage ? fmt((100 * b.up) / b.coverage, 0) + " %" : "N/A")}${metric("Above SMA 20", b.coverage ? fmt((100 * b.above) / b.coverage, 0) + " %" : "N/A")}</div>
- <div class="scale">${Array.from({ length: 20 }, (_, i) => `<i class="${i < Math.round((b.up / Math.max(1, b.coverage)) * 20) ? "pos" : ""}"></i>`).join("")}</div>
- <div class="spread"><small>Close on ${esc(b.date)} · ${b.coverage}/${b.total} stocks</small><small class="${!b.open || b.expected !== b.date ? "warn" : ""}">${!b.open ? "Market closed" : b.expected !== b.date ? "Stale prices" : fr ? "09:30 Paris" : "15:30 Paris"}</small></div></button>`;
   }
   function baskets(b, paper = false) {
     return `<div class="grid baskets">${b.baskets
@@ -453,25 +453,7 @@
   }
 
   function dashboard() {
-    const b = brief.report?.[area];
-    const viewsMenu = [
-      ["picks", "Picks"],
-      ["heatmap", "Heatmap"],
-      ["macro", "Macro"],
-      ["news", "News"],
-    ];
-    const headlines = ["us", "fr"]
-      .flatMap((m) => brief.report?.[m]?.headlines || [])
-      .sort((a, b) => b.date.localeCompare(a.date));
-    const news = headlines[0];
-    return `<div class="brief-header">${views.summary() || "<h1>Market briefing</h1>"}
-    <div class="actions"><select id="archive" aria-label="Briefing">${opt("", "Latest close", archive)}${(brief.saved || []).map((s) => opt(s, s.slice(0, 10) + " · " + s.slice(11, 13) + ":30", archive)).join("")}</select>${btn("refresh", "↻", "", "ghost")}</div></div>
-    ${nextSteps()}
-    <div class="grid markets">${marketCard("fr")}${marketCard("us")}</div>
-    <div class="spread brief-tabs"><div class="tabs">${viewsMenu.map(([key, label]) => btn("briefView", label, key, briefingView === key ? "active" : "")).join("")}</div>
-    ${news ? `<button class="news-flash" data-act="briefView" data-id="news" title="${esc(news.title)}">${esc(news.host)} · ${esc(news.title)}</button>` : ""}
-    ${b?.baskets ? btn("audit", "Why these picks?", "", "link") : ""}</div>
-    ${briefingView === "news" ? views.briefingNews() : briefingView === "macro" ? macro(b) : !b?.baskets ? welcome() : briefingView === "heatmap" ? heatmap(b) : baskets(b)}`;
+    return briefing.screen(briefingView, heatmap, macro, welcome);
   }
   function watchStrip() {
     return `<div class="spread toolbar"><div class="line"><b>Watchlist</b>${state.watch.length ? state.watch.map(ticker).join("") : "<small>Use ☆ to add a stock to your watchlist.</small>"}</div>${btn("journal", state.plans.length + " plans", "", "link")}</div>`;
@@ -642,7 +624,7 @@
       .map((p) => {
         const r = reviews[p.ticker],
           status = phases[r?.review?.state] || "Review";
-        return btn("trends", p.ticker + " · " + status, p.ticker, "chip");
+        return btn("ticker", p.ticker + " · " + status, p.ticker, "chip");
       })
       .join("")}</div>`;
   }
@@ -687,27 +669,28 @@
     return `<section class="panel setup-card"><div class="spread"><h2>Technical setup</h2><span class="pill ${status}">${esc(kind)}</span></div>
        <p class="${r?.problem ? "warn" : ""}">${detail}</p>${levels}${reason}${veto}
        ${Math.abs(fact?.stretch) >= 2 ? '<p class="warn">At least 2 ATR from the 20-day average.</p>' : ""}
-       ${plan ? `<div class="actions">${btn("prepare", "Size position", t, "primary")}${shared && s.source === "lake" ? btn("trends", "Track", t) : ""}</div>` : ""}
+       ${plan ? `<div class="actions">${btn("prepare", "Size position", t, "primary")}</div>` : ""}
        </section>`;
   }
-  function graph(s) {
+  function graph(s, symbol = focus, analysis = reviewFor(symbol)) {
     if (!s?.tape)
       return `<div class="box stack"><h3>Daily prices</h3><div>${btn("prices", "Load prices · 1 credit")}</div></div>`;
     const t = s.tape,
-      r = reviewFor(focus),
-      levels = planFor(r);
+      levels = planFor(analysis),
+      expected = brief.report?.[symbol.endsWith(".PA") ? "fr" : symbol.endsWith(".US") ? "us" : ""]?.expected,
+      stale = !!expected && t.date < expected;
     const n = t.close < 1 ? 4 : 2;
     const study = (k, label) => `<button data-study="${k}" aria-pressed="true">${label}</button>`;
     return `<article class="panel price-panel">
-      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(focus))}</span>${gain(t.day)}</div>
+      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span>${gain(t.day)}</div>
       <div class="periods">${[22, 63, 120, 252].map((v, i) => `<button data-period="${v}">${["1M", "3M", "6M", "1Y"][i]}</button>`).join("")}
       <button data-expand title="Expand chart" aria-label="Expand chart" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="16" height="16" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
       <div class="studies">
-        <b>1D</b>${study(20, "SMA 20 " + fmt(t.sma20, n))}${study(50, "SMA 50 " + fmt(t.sma50, n))}${study("vol", "Vol.")}${levels ? study("levels", "Levels") : ""}
+        <b>1D</b>${study(20, "SMA 20 " + fmt(t.sma20, n))}${study(50, "SMA 50 " + fmt(t.sma50, n))}${study("vol", "Vol.")}${levels ? study("levels", "Levels") : ""}${alerts.zones()}${alerts.button()}
       </div>
       <div id="reading" class="candle-info"></div>
-      <div id="chart" role="img" aria-label="Daily prices, volume and moving averages for ${esc(focus)}"></div>
-      <div class="chart-meta"><span>${esc(t.date)} · ${s.source === "lake" ? "Local close" : "EODHD APIs"} · ${esc(focus)}</span><a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ ↗</a></div>
+      <div id="chart" role="img" aria-label="Daily prices, volume and moving averages for ${esc(symbol)}"></div>
+      <div class="chart-meta"><span class="${stale ? "warn" : ""}">${esc(t.date)} · ${stale ? "Stale · Expected " + esc(expected) : s.source === "lake" ? "Local close" : "EODHD APIs"} · ${esc(symbol)} ${btn("buy", stale ? "↻ Update · 1 credit" : "↻ 1 credit", "prices:" + symbol, "link")}</span><a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ ↗</a></div>
       <div class="tape-grid">
         ${metric("5 sessions", gain(t.week))}${metric("21 sessions", gain(t.month))}${metric("ATR 14", fmt(t.atr14, n))}${metric("Volume / 20D", fmt(t.volume_ratio20) + "×")}
       </div>
@@ -716,9 +699,17 @@
   function drawCursor() {
     const node = $("#chart");
     if (node)
-      removeChart = window.cwfChart(node, state.stocks[focus], planFor(reviewFor(focus)), range, (n) => {
-        range = n;
-      });
+      removeChart = window.cwfChart(
+        node,
+        state.stocks[focus],
+        planFor(reviewFor(focus)),
+        range,
+        (n) => {
+          range = n;
+        },
+        alerts,
+        focus,
+      );
   }
   let simulationDays = 5;
   function scenarios(s) {
@@ -839,7 +830,8 @@
         (
           t,
         ) => `<article><div class="question">${esc(t.question)}</div><div class="prompt">${esc(t.answer)}</div>
-    <small>${t.engine === "rules" ? "Closing price rules · No model" : t.engine === "artifact" ? "Local calculation" : "Local Ollama"}</small>
+    <small>${t.engine === "rules" ? "Closing price rules · No model" : t.engine === "artifact" ? "Local calculation" : t.engine === "unavailable" ? "Chat unavailable" : "Local Ollama"}</small>
+    ${["ollama", "unavailable"].includes(t.engine) && !t.evidence.length ? `<div class="ideas">${btn("askIdea", "Support and resistance", "Show support and resistance", "chip")}${btn("flows", "Check data", "", "chip")}${btn("settings", "Settings", "", "chip")}</div>` : ""}
     ${t.evidence.length ? `<details><summary>Cited sources · ${t.evidence.length}</summary><pre>${esc(JSON.stringify(t.evidence, null, 2))}</pre></details>` : ""}</article>`,
       )
       .join("")}</div>
@@ -857,7 +849,7 @@
       ),
     ]);
     const r = views.row(focus);
-    return `<div class="spread stock-tabs"><div class="line">${views.active() ? btn("backView", "← View", "", "ghost") : btn("brief", "← Briefing", "", "ghost")}
+    return `<div class="spread stock-tabs"><div class="line">${fromScanner ? btn("scanner", "← Scanner", "", "ghost") : views.active() ? btn("backView", "← View", "", "ghost") : btn("brief", "← Briefing", "", "ghost")}
     <select aria-label="Stock" id="focus">${[...available].map((t) => opt(t, t, focus)).join("")}</select>${watchButton(focus)}
     <div class="tabs">${[
       ["chart", "Chart"],
@@ -867,7 +859,7 @@
     ]
       .map(([key, title]) => btn("artifact", title, key, artifact === key ? "active" : ""))
       .join("")}</div></div>
-    <div class="line">${shared && !planFor(reviewFor(focus)) && /\.(US|PA)$/.test(focus) ? btn("trends", "Track", focus) : ""}${btn("plan", "Create plan", focus)}</div></div>
+    <div class="line">${btn("plan", "Create plan", focus)}</div></div>
     <div class="workspace"><div class="artifacts">${
       artifact === "chart"
         ? graph(s)
@@ -945,6 +937,38 @@
     if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
       throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
     if (sending) return;
+    if (await views.buildComparison(q)) return;
+    if (/^((ask (the )?)?scan(ner)?\b|pick (me )?(\d|one|two|three|four|five)\b)/i.test(q))
+      return startScanner(q.replace(/^(ask (the )?)?scan(ner)?\s*[: ]?\s*/i, ""));
+    if (
+      /\b(support|resistance|s\/r)\b/i.test(q) &&
+      !/\b(news|earnings|revenue|simulation|monte carlo)\b/i.test(q)
+    ) {
+      const current = focus,
+        stock = state.stocks[current];
+      if (!stock?.bars?.length) throw Error("Load daily prices to find support and resistance.");
+      const { levels } = await api("context", {
+        symbol: current,
+        bars: stock.bars.slice(-252).map((row) => row.slice(0, 7)),
+      });
+      if (current !== focus || page !== "company") return;
+      const lines = [current + " · " + stock.tape.date];
+      for (const field of ["support", "resistance"]) {
+        const level = levels[field];
+        lines.push(
+          (field === "support" ? "Support" : "Resistance") +
+            " · " +
+            (level
+              ? fmt(level.price, stock.tape.close < 1 ? 4 : 2) + " · " + level.dates.length + " tests"
+              : "No repeated level"),
+        );
+      }
+      lines.push(levels.problem || "Select S/R to see the pivot dates and the calculation.");
+      artifact = "chart";
+      thread.push({ question: q, answer: lines.join("\n"), evidence: [], engine: "artifact" });
+      render();
+      return;
+    }
     const action = requestArtifact(q);
     if (action) {
       thread.push({ question: q, answer: action, evidence: [], engine: "artifact" });
@@ -998,6 +1022,16 @@
           engine: result.engine,
           cited: result.cited,
           evidence: result.evidence,
+        });
+        if (page === "company") render();
+      }
+    } catch (error) {
+      if (target === thread) {
+        thread.push({
+          question: q,
+          answer: error.message || "Unable to read the selected data.",
+          engine: "unavailable",
+          evidence: [],
         });
         if (page === "company") render();
       }
@@ -1164,6 +1198,7 @@
       if (cache) views.invalidate(names);
       render();
     }
+    if (loaded && actions.includes("prices")) await alerts.sync();
     if (failure) throw Error(`${loaded} stocks complete. Import stopped. ${failure}`);
     modal.close();
     say(`${loaded} stocks loaded. Automatic refresh is off.`);
@@ -1427,7 +1462,9 @@
     );
   }
 
+  const alerts = window.cwfAlerts({ api, esc, fmt, say, safely, btn, popup, gain });
   const views = window.cwfViews({
+    alerts,
     $,
     $$,
     btn,
@@ -1462,15 +1499,21 @@
     riskForm,
     dataForm,
     refresh,
+    refreshStatus: () => briefing.status(),
+    showFlows: (msg) => briefing.flows(msg),
     table,
-    info: () => ({ brief, area, archive, connected, focus, state, model, page }),
+    info: () => ({ brief, area, archive, connected, focus, state, model, page, automatic }),
     jump(dest) {
       page = dest;
       render();
     },
+    showScanner(q) {
+      return startScanner(q);
+    },
     async showBrief(m, v) {
       area = m;
-      briefingView = v;
+      briefing.reset();
+      briefingView = briefing.tab(v);
       page = "brief";
       await refresh();
     },
@@ -1496,7 +1539,49 @@
       return html;
     },
   });
+  const briefing = window.cwfBriefing({
+    api,
+    esc,
+    opt,
+    btn,
+    fmt,
+    gain,
+    spark,
+    graph,
+    planFor,
+    alerts,
+    views,
+    popup,
+    safely,
+    render,
+    info: () => ({ brief, area, archive, connected, model, automatic, page, state, focus }),
+    say,
+  });
+  let fromScanner = false;
+  const scanner = window.cwfScanner({
+    api,
+    esc,
+    fmt,
+    opt,
+    gain,
+    short,
+    btn,
+    views,
+    planFor,
+    graph,
+    alerts,
+    safely,
+    popup,
+    info: () => ({ area, model, state }),
+  });
+  function startScanner(q = "") {
+    scanner.open(q);
+    page = "scanner";
+    render();
+  }
   function render() {
+    briefing.clear();
+    scanner.leave();
     views.cleanup();
     if (removeChart) {
       removeChart();
@@ -1505,10 +1590,23 @@
     navigationState(page);
     if (!host.hidden) return;
     ++navigation;
-    main.innerHTML = { home: views.home, view: views.view, brief: dashboard, company, screen, journal }[
-      page
-    ]();
-    views.mount().catch((e) => warn(e.message));
+    main.innerHTML = {
+      home: views.home,
+      view: views.view,
+      brief: dashboard,
+      company,
+      screen,
+      journal,
+      scanner: scanner.ui,
+    }[page]();
+    views
+      .mount()
+      .then(() => {
+        if (["home", "brief"].includes(page)) return briefing.prepare();
+      })
+      .catch((e) => warn(e.message));
+    if (page === "brief") briefing.mount();
+    if (page === "scanner") scanner.mount().catch((e) => warn(e.message));
     if (page === "journal") loadReview(reviewDays);
     if (page === "company") {
       drawCursor();
@@ -1521,9 +1619,11 @@
     reviews = name ? {} : await reviewBrief(res);
     brief = res;
     archive = name;
+    briefing.status();
     if (page === "brief" || page === "home") render();
   }
   async function openStock(t) {
+    if (page !== "company") fromScanner = page === "scanner";
     if (modal.open) modal.close();
     await views.load([t], true);
     const rec = views.row(t);
@@ -1549,10 +1649,52 @@
   }
   async function act(a, v) {
     switch (a) {
+      case "flows":
+        return briefing.flows();
+      case "refreshLocal": {
+        const panel = modal.open;
+        if (modal.open) modal.close();
+        const reloadButtons = document.querySelectorAll(
+          '[data-act="refreshLocal"],#flowStatus,#dbMobile button',
+        );
+        reloadButtons.forEach((el) => (el.disabled = true));
+        try {
+          views.clear();
+          briefing.retry();
+          await refresh();
+          if (page === "company" && focus) {
+            await views.load([focus], true);
+            const rec = views.row(focus);
+            if (rec?.prices?.tape) Object.assign(state.stocks[focus], rec.prices);
+            if (rec?.profile) state.stocks[focus].profile = rec.profile;
+          }
+          if (page === "scanner") scanner.invalidate();
+          if (!["home", "brief"].includes(page)) render();
+          await alerts.sync();
+          const result = await briefing.status();
+          const behind = ["fr", "us"].filter(
+            (a) => !result?.[a]?.date || result[a].date !== result[a].expected,
+          );
+          const report = behind.length
+            ? "Reread local files. Check the archive dates."
+            : "Local data reread · No credits used";
+          if (panel || behind.length) await briefing.flows(report);
+          else say(report);
+        } finally {
+          reloadButtons.forEach((el) => (el.disabled = false));
+        }
+        return;
+      }
+      case "scanner":
+        return startScanner();
       case "audit":
         return views.method(brief.report?.[area], v);
       case "guide":
         return guide();
+      case "alerts":
+        return alerts.show();
+      case "removeAlert":
+        return alerts.remove(Number(v));
       case "watchlist":
         return popup("Watchlist", watchStrip());
       case "artifact":
@@ -1576,6 +1718,8 @@
       case "brief":
         if (modal.open) modal.close();
         await syncJournal();
+        briefing.reset();
+        views.clear();
         page = "brief";
         return refresh();
       case "company":
@@ -1611,13 +1755,16 @@
         selectedSector = v;
         break;
       case "briefView":
-        briefingView = v;
+        briefingView = briefing.tab(v);
         break;
       case "area":
         selectedSector = "";
         area = v;
+        briefing.reset();
         break;
       case "refresh":
+        views.clear();
+        briefing.retry();
         return refresh();
       case "settings":
         return settings();
@@ -1630,13 +1777,22 @@
           return;
         const clear = keep && !next;
         keep = next;
-        model = $("#model").value;
+        const choice = await api("preferences", {
+          action: "save",
+          model: $("#model").value,
+          automatic: $("#autoBrief").checked,
+        });
+        preferred = choice.model || "off";
+        model = choice.model;
+        automatic = choice.automatic;
+        $("#status").textContent = model ? "⚙  Settings · Local AI" : "⚙  Settings";
+        $("#status").classList.toggle("online", !!model);
         await persist(clear);
         modal.close();
         break;
       }
       case "data":
-        return dataForm();
+        return dataForm("", v === "accounts" ? "accounts" : "prices");
       case "source":
         return source(Number(v));
       case "demo":
@@ -1881,6 +2037,9 @@
         area = active;
         reviews = await reviewBrief(data);
         brief = data;
+        views.clear();
+        briefing.retry();
+        briefing.status();
         render();
       }
       say("Briefing ready · " + (ny ? "United States" : "France"));
@@ -1927,6 +2086,14 @@
     lastSlot = lastSlot || "loaded";
     await Promise.all([getModels(), views.init().catch((e) => warn(e.message))]);
     await refresh();
+    await alerts.sync();
     setInterval(() => clock().catch(() => {}), 30000);
+    setInterval(() => alerts.sync().catch(() => {}), 60000);
+    setInterval(() => {
+      if (!document.hidden) briefing.status();
+    }, 300000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) briefing.status();
+    });
   });
 })();

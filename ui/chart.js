@@ -2,7 +2,7 @@
 
 // Daily candles and volume share a timeline. All plotted levels are supplied
 // by the Rust review. Zooming and hiding a study never recompute a level.
-window.cwfChart = function mount(node, data, plan, days, setRange) {
+window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticker) {
   const tv = window.LightweightCharts;
   const box = node.closest(".price-panel");
   const rows = data.bars;
@@ -36,7 +36,13 @@ window.cwfChart = function mount(node, data, plan, days, setRange) {
       minimumWidth: digits === 4 ? 72 : 61,
       alignLabels: true,
     },
-    timeScale: { borderColor: "#20344a", minBarSpacing: 0.4, fixLeftEdge: true, rightOffset: 4 },
+    timeScale: {
+      borderColor: "#20344a",
+      minBarSpacing: 0.4,
+      lockVisibleTimeRangeOnResize: true,
+      fixLeftEdge: true,
+      rightOffset: 4,
+    },
     crosshair: {
       mode: tv.CrosshairMode.Normal,
       vertLine: { color: "#88a6bf", labelBackgroundColor: "#344c62" },
@@ -215,7 +221,17 @@ window.cwfChart = function mount(node, data, plan, days, setRange) {
   };
   document.addEventListener("keydown", escape);
   select(days);
+  const unbind = alerts?.bind(
+    node,
+    chart,
+    candles,
+    ticker,
+    data.tape,
+    box.querySelector(".track-price"),
+    rows,
+  );
   return () => {
+    unbind?.();
     document.removeEventListener("keydown", escape);
     enlarge(false);
     chart.remove();

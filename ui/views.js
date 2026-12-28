@@ -33,7 +33,6 @@ window.cwfViews = function (env) {
     previousProgram = null;
   let epoch = 0,
     charts = [],
-    drag = null,
     editing = -1,
     editor = null,
     inputDraft = "";
@@ -45,6 +44,7 @@ window.cwfViews = function (env) {
     news: "News",
     simulation: "Monte Carlo",
     pairs: "Pairs",
+    comparison: "Relative performance",
     forex: "Foreign exchange",
     macro: "Macro",
     briefing: "Market briefing",
@@ -62,6 +62,7 @@ window.cwfViews = function (env) {
     news: "◎",
     simulation: "⋔",
     pairs: "⇄",
+    comparison: "≋",
     forex: "$",
     macro: "∿",
     briefing: "◫",
@@ -98,18 +99,40 @@ window.cwfViews = function (env) {
     area: env.info().area,
     width: "full",
     count: 5,
-    days: kind === "simulation" ? 5 : kind === "pairs" ? 60 : 21,
+    days: kind === "simulation" ? 5 : kind === "pairs" ? 60 : kind === "comparison" ? 0 : 21,
     interval: "1D",
     symbols:
       kind === "forex"
         ? ["EURUSD.FOREX", "GBPUSD.FOREX", "USDJPY.FOREX"]
-        : kind === "pairs"
-          ? defaultPair
-          : [],
+        : kind === "comparison"
+          ? ["CAC.PA", "SPY.US"]
+          : kind === "pairs"
+            ? defaultPair
+            : [],
     note: "",
     appraisal: false,
     ...props,
   });
+  const sdk = window.cwfSDK(env, block);
+  async function buildComparison(q) {
+    const p = sdk.compile(q);
+    if (!p) return false;
+    const existing = items.find(
+      (v) =>
+        v.program.blocks.length === 1 &&
+        v.program.blocks[0].kind === "comparison" &&
+        v.program.blocks[0].symbols.join() === p.blocks[0].symbols.join() &&
+        v.program.blocks[0].days === p.blocks[0].days,
+    );
+    if (existing) {
+      enter(existing);
+      return true;
+    }
+    const out = await api("views", { action: "save", program: p, id: 0, rev: 0 });
+    items = out.items;
+    enter(items.find((v) => v.id === out.saved));
+    return true;
+  }
   const momentum = (b) => ["longs", "shorts"].includes(b.kind);
   const localMarket = (area) => !!env.info().brief.report?.[area]?.audit;
   const current = () => active?.program;
@@ -191,7 +214,17 @@ window.cwfViews = function (env) {
     sidebar();
   }
   let nextScroll = 0;
+  function lists() {
+    return items.flatMap((v) =>
+      v.program.blocks
+        .map((b, j) => ({ b, j }))
+        .filter(({ b }) => momentum(b) && b.symbols.length)
+        .map(({ b, j }) => ({ id: v.id + "-" + j, label: viewLabel(v) + (j ? " · " + (j + 1) : ""), b })),
+    );
+  }
+  const grid = window.cwfGrid({ current, edit, move, safely, blockOptions });
   function cleanup() {
+    grid.reset();
     epoch++;
     for (const c of charts) c.remove();
     charts = [];
@@ -244,16 +277,16 @@ window.cwfViews = function (env) {
       .filter(Boolean);
     return parts.join(". ") + (parts.length ? "." : "");
   }
-  function summary() {
+  function summary(inBrief = false) {
     const b = env.info().brief;
     const facts = measured(b);
     if (!facts) return "";
-    return `<div class="opinion" data-summary><div class="spread"><button class="link" data-act="brief">Market briefing ↗</button><small>Market signals</small></div><p>${esc(facts)}</p></div>`;
+    return `<div class="opinion" data-summary><div class="spread">${inBrief ? "" : '<button class="link" data-act="brief">Market briefing ↗</button>'}<small>Market signals</small></div><p>${esc(facts)}</p></div>`;
   }
   async function outlook() {
     const { brief, archive } = env.info();
     const all = $$("[data-summary]");
-    if (!model() || !all.length || !brief.basis || !measured(brief)) return;
+    if (!env.info().automatic || !model() || !all.length || !brief.basis || !measured(brief)) return;
     const key = model() + brief.basis;
     if (headline?.key !== key)
       headline = { key, promise: api("outlook", { model: model(), basis: brief.basis, name: archive }) };
@@ -333,7 +366,7 @@ window.cwfViews = function (env) {
    <h1>What are you watching?</h1>
    <div class="answer" aria-live="polite">${esc(lastMessage)}</div>
    ${compose(true)}
-   ${days.length ? `<div class="suggestions">${ideas.map(([key, title], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[key]}</strong>${title}</button>`).join("")}</div>` : ""}
+   ${days.length ? `<div class="suggestions"><button data-act="scanner"><strong>⌗</strong> Scan daily charts</button>${ideas.map(([key, title], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[key]}</strong>${title}</button>`).join("")}</div>` : ""}
    ${days.length ? `<div class="home-brief">${summary()}<div class="home-markets">${days.map((x) => `<button data-act="marketOpen" data-id="${x.area}"><b>${esc(x.benchmark)}</b> ${gain(x.trend?.[0])}<small>${esc(x.date)}${x.expected !== x.date ? " · stale" : ""}</small></button>`).join("")}</div></div>` : recentList()}
    ${stock || days.length ? `<div class="quick">${stock ? btn("ticker", stock, stock, "link") + " · " : ""}${days.length ? btn("newList", "Rank my stocks", area, "link") + " · " + btn("guide", "Getting started", "", "link") : btn("demo", "Try public AAPL.US", "", "link")}</div>` : ""}</div></div>`;
   }
@@ -349,13 +382,15 @@ window.cwfViews = function (env) {
        : p.blocks
            .map(
              (b, i) => `<article class="view-block ${b.width}" data-index="${i}" data-kind="${b.kind}">
-   <div class="block-top"><button class="handle" draggable="true" data-act="blockOptions" data-id="${i}" title="Drag to move or click for options" aria-label="Move or edit block">⠿</button>
+   <div class="block-top"><button class="handle" type="button" data-act="blockOptions" data-id="${i}" title="Drag to move or click for options" aria-label="Move or edit block">⠿</button>
    <strong>${esc(caption(b))}</strong><span class="binding"></span>
    <div class="block-controls">${b.kind === "candles" ? intervalSelect(b, i) : ""}${["longs", "shorts"].includes(b.kind) ? btn("why", "Why these?", i, "link") : ""}
    ${!["note", "risk", "briefing"].includes(b.kind) ? btn("attach", b.appraisal ? "✧ AI on" : "✧ AI", i, b.appraisal ? "active" : "ghost") : ""}
-   ${btn("blockOptions", "•••", i, "ghost")}</div></div>
+   <button type="button" class="ghost" data-act="blockOptions" data-id="${i}" aria-label="Edit ${esc(caption(b))} block" title="Edit block or set size">•••</button>
+   ${grid.controls(i, esc(caption(b)))}</div></div>
+   <div class="block-body">
    <div class="block-content" aria-live="polite"><small>Reading data…</small></div>
-   ${b.appraisal && !["note", "risk", "briefing"].includes(b.kind) ? `<section class="appraisal"><small>✧ AI appraisal · ${esc(caption(b))}</small><p>Waiting for evidence…</p></section>` : ""}</article>`,
+   ${b.appraisal && !["note", "risk", "briefing"].includes(b.kind) ? `<section class="appraisal"><small>✧ AI appraisal · ${esc(caption(b))}</small><p>Waiting for evidence…</p></section>` : ""}</div>${grid.corner(i, esc(caption(b)))}</article>`,
            )
            .join("")
    }
@@ -416,6 +451,21 @@ window.cwfViews = function (env) {
       p.blocks.push(block("candles", { interval: { daily: "1D", weekly: "1W", monthly: "1M" }[match[1]] }));
       return p;
     }
+    const pair = q
+      .trim()
+      .match(
+        /^(?:compare|pair|pairs|spread(?: between)?)\s+([\w-]+\.(?:US|PA))\s*(?:\/|,| and | vs | with )\s*([\w-]+\.(?:US|PA))(?:\s+over\s+(20|60|120|252)\s+sessions)?[.?]?$/i,
+      );
+    if (pair && pair[1].toUpperCase() !== pair[2].toUpperCase())
+      return {
+        name: "Pairs monitor",
+        blocks: [
+          block("pairs", {
+            symbols: [pair[1].toUpperCase(), pair[2].toUpperCase()],
+            days: Number(pair[3] || 60),
+          }),
+        ],
+      };
     // Keep an explicit list separate from a broad-market request.
     const request = q
       .trim()
@@ -480,8 +530,17 @@ window.cwfViews = function (env) {
     if (designing || !q.trim()) return;
     if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
       throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
+    if (await buildComparison(q)) return;
     const base = active;
+    const scan = q.match(
+      /^(?:ask (?:the )?scanner|scan(?:ner)?|pick (?:me )?(?=(?:\d|one|two|three|four|five)))\s*[:\s]\s*(.+)$/i,
+    );
+    if (!base && (scan || /^pick (?:me )?(?:\d|one|two|three|four|five)\b/i.test(q))) {
+      inputDraft = "";
+      return env.showScanner(scan ? scan[1] : q);
+    }
     const names = extract(q);
+    if (!base && names.length === 1 && q.toUpperCase() === names[0]) return openStock(names[0]);
     const stock = names[0] || selected;
     const requestView =
       /\b(view|dashboard|blocks?|create|build|add|remove|instead|monitor|attach|show me the (top|best)|momentums?|rank|top|strongest|weakest|macro|forex|pairs?|side by side)\b/i.test(
@@ -568,6 +627,14 @@ window.cwfViews = function (env) {
       field.value = "";
       if (res.program) {
         selected = "";
+        // Keep hand-tuned sizes when Chat preserves a block.
+        const old = [...(base?.program.blocks || [])];
+        for (const b of res.program.blocks) {
+          const j = old.findIndex(
+            (x) => x.kind === b.kind && x.width === b.width && x.symbols.join() === b.symbols.join(),
+          );
+          if (j >= 0) b.size = old.splice(j, 1)[0].size;
+        }
         await save(res.program, base);
       }
     } catch (e) {
@@ -606,7 +673,8 @@ window.cwfViews = function (env) {
     const options = keys.map((t) => `<option value="${esc(t)}">${esc(a.rows[t].reason)}</option>`).join("");
     popup(
       "Why these stocks?",
-      `<div class="stack"><p>${esc(a.from)} to ${esc(a.last)} · ${keys.length} stocks · ${b.eligible} passed the data and liquidity checks</p>
+      `<div class="stack"><p>${esc(a.from)} to ${esc(a.last)} · ${keys.length} stocks · ${b.eligible} eligible</p>
+   <div class="audit-funnel"><b>${b.personal ? "Personal list" : b.original ? "Saved paper shortlist" : "Full monthly universe"}</b> · ${r.days}D return · ${r.sector} per sector per side<br>${b.original ? "The paper portfolio sets membership and final order. Earlier portfolio exclusions are unavailable." : "Longs sort highest first. Shorts prioritize negative five-day returns, then sort lowest first."}</div>
    <div class="audit-picks">${picks.map((t) => btn("trace", t, t, "chip")).join("")}</div>
    <label>Inspect any included or excluded symbol<input id="auditTicker" list="auditList" autocomplete="off" placeholder="Type a symbol"></label><datalist id="auditList">${options}</datalist><div id="trace"></div>
    <h3>How the sort works</h3><p>Longs rank by highest positive ${r.days}-session return. Shorts rank by most negative return, putting stocks down over five sessions first. Ties use ticker order. ${b.personal ? "Returns use provider adjustments." : "Dividends are reinvested."} At most ${r.sector} stocks from each named sector per side.</p>
@@ -628,8 +696,12 @@ window.cwfViews = function (env) {
       }
       const field = (k, actual, test, ok) =>
         `<div><span>${k}</span><b>${actual}</b><small class="${ok ? "pos" : "warn"}">${ok ? "✓" : "×"} ${test}</small></div>`;
+      const omitted = Object.entries(a.rows)
+        .filter(([, x]) => item.rank && x.side === item.side && x.order < item.order && !x.rank)
+        .sort((a, b) => a[1].order - b[1].order);
       $("#trace").innerHTML =
-        `<div class="stack"><div class="line"><strong class="${item.rank ? "pos" : "warn"}">${esc(item.reason)}</strong>${item.rank ? " · " + esc(item.side) + " #" + item.rank : ""}${item.order ? " · sort position " + item.order : ""}${item.sourceRank ? " · source #" + item.sourceRank : ""}</div><p>${esc(item.sector)} · ${item.bars || 0} of 22 closes ${esc(item.at || "")}</p>
+        `<div class="stack">${item.startMark ? `<div class="rank-math"><small>Adjusted values · ${esc(item.startDate)} to ${esc(a.last)}</small><b>${fmt(item.endMark, 4)} ÷ ${fmt(item.startMark, 4)} − 1 = ${gain(item.momentum)}</b></div>` : ""}
+        ${omitted.length ? `<div><b>Skipped ahead of this stock</b>${omitted.map(([name, r]) => `<p>${esc(name)} · ${gain(r.momentum)} · ${esc(r.reason)}</p>`).join("")}</div>` : ""}<div class="line"><strong class="${item.rank ? "pos" : "warn"}">${esc(item.reason)}</strong>${item.rank ? " · " + esc(item.side) + " #" + item.rank : ""}${item.order ? " · sort position " + item.order : ""}${item.sourceRank ? " · source #" + item.sourceRank : ""}</div><p>${esc(item.sector)} · ${item.bars || 0} of 22 closes ${esc(item.at || "")}</p>
       ${item.price ? `<div class="checks">${field("Close", fmt(item.price), "≥ " + r.price, item.price >= r.price)}${field("Median volume · 20D", fmt(item.volume, 0), "≥ " + fmt(a.minVolume, 0), item.volume >= a.minVolume)}${field("Median turnover · 20D", fmt(item.turnover, 0), "≥ " + short(r.liquidity), item.turnover >= r.liquidity)}${field("Latest turnover", fmt(item.latest, 0), "≥ " + short(r.liquidity * 0.2), item.latest >= r.liquidity * 0.2)}${field("Largest daily move", pct(item.largest), "≤ " + pct(a.maxMove), item.largest <= a.maxMove)}${field("Return · " + r.days + "D", pct(item.momentum), "absolute > " + fmt(a.minChange * 100, 3) + "%", Math.abs(item.momentum) > a.minChange)}</div><p>5D ${gain(item.week)} · Volume cap ${item.sizeLimit ?? "N/A"} shares · Paper size ${item.paperShares ?? "N/A"}</p>` : ""}</div>`;
     }
     const input = $("#auditTicker");
@@ -644,24 +716,27 @@ window.cwfViews = function (env) {
     input.value = focus || picks[0] || keys[0] || "";
     trace(input.value);
   }
-  function newsList(entries, t, live = true) {
+  function newsList(entries, t, live = true, check = rows.get(t)?.newsCheck) {
     return `<div class="headlines"><div class="spread"><b>${esc(t)}</b>${live ? btn("buy", "Update news · 5 credits", "news:" + t, "link") : ""}</div>
-    ${entries?.length ? entries.map((n) => `<a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><small>${esc(n.date)} · ${esc(n.host)}</small><span>${esc(n.title)} ↗</span></a>`).join("") : "<p>No dated headlines in the local feed.</p>"}</div>`;
+    ${live && check ? `<small class="${check.count ? "" : "warn"}">Checked ${esc(check.date)} · ${check.count ? check.count + " recent results" : "No recent stories returned"}${!check.count && entries?.length ? " · Showing saved stories" : ""}</small>` : ""}
+    ${entries?.length ? entries.map((n) => `<a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><small>${n.symbol ? esc(n.symbol) + " · " : ""}${esc(n.date)} · ${esc(n.host)}</small><span>${esc(n.title)} ↗</span></a>`).join("") : "<p>No dated headlines in the past seven days.</p>"}</div>`;
   }
   function briefingNews() {
-    return `<div class="grid">${["fr", "us"]
-      .map((k) => env.info().brief.report[k])
+    const { brief, archive } = env.info();
+    return `<div class="grid brief-news">${["fr", "us"]
+      .map((k) => brief.report[k])
       .filter((m) => m?.benchmark)
-      .map((b) =>
-        panel(
-          market(b.area),
-          newsList(
-            (!env.info().archive && rows.get(b.benchmark)?.news) || b.headlines,
-            b.benchmark,
-            !env.info().archive,
-          ),
-        ),
-      )
+      .map((b) => {
+        const fallback = b.related?.length
+          ? newsList(b.related, "Stocks in the selection", false)
+          : !archive && !b.headlines?.length
+            ? `<div class="pad stack"><small>ETF coverage can be sparse. Check a company directly.</small><div class="line">${b.baskets
+                .flatMap((g) => g.picks.slice(0, 2))
+                .map((p) => btn("buy", p.symbol + " · 5 credits", "news:" + p.symbol, "link"))
+                .join("")}</div></div>`
+            : "";
+        return panel(market(b.area), newsList(b.headlines, b.benchmark, !archive, b.newsCheck) + fallback);
+      })
       .join("")}</div>`;
   }
   async function load(tickers, reload = false) {
@@ -807,7 +882,7 @@ window.cwfViews = function (env) {
     const summary = report
       ? `${matches} of ${names.length} setups match the trend`
       : "Select a stock to inspect it";
-    return `${report ? listTools(report, b, i) : ""}<div class="rank-table${liquidity && setups ? " price-only" : ""}"><div class="rank-grid grid-head"><span>Stock</span><span>28 sessions</span><span>${titles}</span><span>Close / Setup</span><span>${liquidity ? "Median turnover" : "Fundamentals"}</span><span>${setups ? "Setup / Trigger" : "Latest headline"}</span></div>
+    return `${report ? `<button class="rank-path" data-act="why" data-id="${i}">${report.total} stocks › ${report.eligible} eligible › ${names.length} picks · ${b.days}D ${b.kind === "longs" ? "highest first" : "lowest first, 5D decliners first"} · Max ${report.audit.rules.sector} per sector ↗</button>` : ""}${report ? listTools(report, b, i) : ""}<div class="rank-table${liquidity && setups ? " price-only" : ""}"><div class="rank-grid grid-head"><span>Stock</span><span>28 sessions</span><span>${titles}</span><span>Close / Setup</span><span>${liquidity ? "Median turnover" : "Fundamentals"}</span><span>${setups ? "Setup / Trigger" : "Latest headline"}</span></div>
    ${names
      .map((t, j) => {
        const r = cc(t),
@@ -864,7 +939,8 @@ window.cwfViews = function (env) {
     }
     return [...out.values()].filter((r) => !minutes || r[7] === minutes / 5);
   }
-  function plot(node, bars, fxPair = false) {
+  function plot(node, bars, ticker, tape, daily) {
+    const fxPair = ticker.endsWith(".FOREX");
     const tv = window.LightweightCharts;
     const timed = typeof bars[0][0] === "number";
     const complete = bars.every(
@@ -883,7 +959,7 @@ window.cwfViews = function (env) {
       handleScroll: { vertTouchDrag: false, mouseWheel: false },
       handleScale: { mouseWheel: false, pinch: true },
     });
-    charts.push(c);
+    // The alert controller is detached before this chart is discarded.
     const priceFormat = fxPair
       ? { type: "price", precision: 5, minMove: 0.00001 }
       : { type: "price", precision: 2, minMove: 0.01 };
@@ -918,36 +994,23 @@ window.cwfViews = function (env) {
     }
     c.subscribeCrosshairMove((p) => read(p.seriesData.get(s) || data.at(-1)));
     read(data.at(-1));
+    const detach = env.alerts.bind(
+      node,
+      c,
+      s,
+      ticker,
+      tape,
+      node.parentNode.querySelector(".track-price"),
+      daily ? bars : null,
+    );
+    charts.push({
+      remove() {
+        detach();
+        c.remove();
+      },
+    });
   }
 
-  function pairs(b) {
-    const [x, y] = b.symbols;
-    const series = (t) => new Map((rows.get(t)?.prices?.bars || []).map((r) => [r[0], r[3] || r[1]]));
-    const u = series(x),
-      v = series(y),
-      days = [...u.keys()].filter((d) => v.has(d)).slice(-b.days - 1);
-    if (days.length <= b.days)
-      return `<p>Need ${b.days + 1} shared closes. Found ${days.length}.</p>${b.symbols
-        .filter((t) => !rows.get(t)?.prices)
-        .map((t) => btn("buy", "Load " + t + " · 1 credit", "prices:" + t))
-        .join("")}`;
-    const ratio = days.slice(1).map((d) => u.get(d) / v.get(d));
-    const mean = (a) => a.reduce((s, n) => s + n, 0) / a.length;
-    const center = (a) => {
-      const m = mean(a);
-      return a.map((r) => r - m);
-    };
-    const dot = (a, b) => a.reduce((s, r, i) => s + r * b[i], 0);
-    const returns = (s) => center(days.slice(1).map((d, i) => s.get(d) / s.get(days[i]) - 1));
-    const a = returns(u),
-      c = returns(v),
-      d = center(ratio);
-    const corr = dot(a, c) / Math.sqrt(dot(a, a) * dot(c, c));
-    const z = d.at(-1) / Math.sqrt(dot(d, d) / d.length);
-    return `<div class="stack pad"><div class="spread"><b>${esc(x)} / ${esc(y)}</b>${spark(ratio)}</div>
-    <div class="metricrow">${metric("Ratio", fmt(ratio.at(-1), 4))}${metric("Correlation", fmt(corr, 3))}${metric("Ratio z-score", fmt(z))}</div>
-    <small>${b.days} shared returns through ${esc(days.at(-1))}. Pearson correlation of daily returns. The ratio uses adjusted closes where available. Z-score uses population deviation. Different closing times or currencies can distort this comparison.</small></div>`;
-  }
   function rates(b) {
     const series = (t) => {
       const [x, y] = [t.slice(0, 3), t.slice(3, 6)];
@@ -1059,6 +1122,7 @@ window.cwfViews = function (env) {
   async function mounted(el, b, i) {
     const node = el.querySelector(".block-content");
     const t = b.symbols[0] || selected || top(b.area) || env.info().focus;
+    if (["candles", "risk", "simulation"].includes(b.kind)) el.dataset.names = t || "";
     const one = ["candles", "news", "simulation", "risk", "fundamentals"].includes(b.kind);
     if (one) {
       if (!t) {
@@ -1118,8 +1182,12 @@ window.cwfViews = function (env) {
           return;
         }
         if (!valid(node)) return;
-        node.innerHTML = `<div class="ohlc"></div><div class="tv-slot"></div><div class="chart-meta"><small>${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : "Through last available close"}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
-        plot(node.querySelector(".tv-slot"), data, t.endsWith(".FOREX"));
+        const expected =
+          env.info().brief.report?.[t.endsWith(".PA") ? "fr" : t.endsWith(".US") ? "us" : ""]?.expected;
+        const date = stock?.tape?.date;
+        const behind = !timed && date && expected && date < expected;
+        node.innerHTML = `<div class="block-chart-head"><div class="ohlc"></div>${(b.interval === "1D" ? env.alerts.zones() : "") + (!timed && stock?.tape ? env.alerts.button() : "")}</div><div class="tv-slot"></div><div class="chart-meta"><small class="${behind ? "warn" : ""}">${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : esc(date || "Through last available close")} ${behind ? btn("buy", "Stale · Update 1 credit", "prices:" + t, "link") : ""}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
+        plot(node.querySelector(".tv-slot"), data, t, stock?.tape, b.interval === "1D");
         input = chartReading(el, data, t, b.interval);
         if (!input) {
           const note = el.querySelector(".appraisal p");
@@ -1140,9 +1208,28 @@ window.cwfViews = function (env) {
           await env.simulate(b.days, { node, stock, t });
         } else node.innerHTML = btn("buy", "Load " + t + " history · 1 credit", "prices:" + t);
         break;
+      case "comparison":
+        await load(b.symbols);
+        if (!valid(node)) return;
+        input = await sdk.plot(
+          node,
+          b,
+          i,
+          b.symbols.map((t) => rows.get(t)?.prices?.bars || []),
+          charts,
+        );
+        break;
       case "pairs":
         await load(b.symbols);
-        node.innerHTML = pairs(b);
+        if (!valid(node)) return;
+        input = await window.cwfPair(
+          node,
+          b,
+          i,
+          b.symbols.map((t) => rows.get(t)?.prices?.bars || []),
+          env,
+          charts,
+        );
         break;
       case "forex":
         await load(b.symbols);
@@ -1178,12 +1265,13 @@ window.cwfViews = function (env) {
     sidebar();
     if (env.info().page !== "view") {
       if (env.info().page === "home") void resume();
-      outlook();
+      await outlook();
       return;
     }
     const n = epoch,
       p = current();
     const elements = $$(".view-block");
+    grid.mount(elements, p.blocks);
     const scroll = nextScroll;
     nextScroll = 0;
     for (const [i, b] of p.blocks.entries()) {
@@ -1225,8 +1313,7 @@ window.cwfViews = function (env) {
   function picker() {
     popup(
       "Add a block",
-      menu() +
-        "<small>Drag the grip to move a block. Choose a fixed symbol or follow the selected stock.</small>",
+      menu() + "<small>Drag the grip to move a block. Drag its lower corner to resize it.</small>",
     );
   }
   let freshList = false;
@@ -1235,11 +1322,12 @@ window.cwfViews = function (env) {
     editor = b;
     editing = i;
     const k = b.kind,
-      many = ["watchlist", "pairs", "forex"].includes(k),
+      many = ["watchlist", "pairs", "comparison", "forex"].includes(k),
       fixed = ["candles", "news", "fundamentals", "risk", "simulation"].includes(k);
     const periods = {
       simulation: [2, 3, 4, 5],
       pairs: [20, 60, 120, 252],
+      comparison: [0, 21, 63, 126, 252],
       longs: [5, 21],
       shorts: [5, 21],
       heatmap: [1, 5, 21],
@@ -1267,7 +1355,7 @@ window.cwfViews = function (env) {
       }
       ${["longs", "shorts", "heatmap"].includes(k) ? `<label>Market<select id="bMarket">${opt("us", "United States", b.area)}${opt("fr", "France", b.area)}</select></label>` : ""}
       ${["longs", "shorts"].includes(k) ? `<label>Number of stocks<input id="bCount" type="number" min="1" max="10" value="${b.count}"></label>` : ""}
-      ${periods ? `<label>${k === "simulation" ? "Simulation horizon" : "Lookback"}<select id="bDays">${periods.map((d) => opt(d, d + " sessions", b.days)).join("")}</select></label>` : ""}
+      ${periods ? `<label>${k === "simulation" ? "Simulation horizon" : "Lookback"}<select id="bDays">${periods.map((d) => opt(d, d ? d + " sessions" : "Year to date", b.days)).join("")}</select></label>` : ""}
       ${momentum(b) ? "</div>" : ""}
       ${
         many || fixed
@@ -1284,7 +1372,14 @@ window.cwfViews = function (env) {
           : ""
       }
       ${k === "note" ? `<label>Private note<textarea id="bNote" rows="4" maxlength="2500">${esc(b.note)}</textarea></label>` : ""}
-      <label>Width<select id="bWidth">${opt("full", "Full", b.width)}${opt("half", "Half", b.width)}</select></label>
+      <label>Width<select id="bWidth">${[
+        ["6", "Full"],
+        ["4", "Two thirds"],
+        ["3", "Half"],
+        ["2", "Third"],
+      ]
+        .map(([n, l]) => opt(n, l, String(grid.size(b).span)))
+        .join("")}</select></label>
       ${momentum(b) ? '<small id="scopeNote"></small>' : ""}
       <div class="actions">${btn("commitBlock", i < 0 ? "Add block" : "Apply", "", "primary")}</div>`,
     );
@@ -1347,7 +1442,7 @@ window.cwfViews = function (env) {
     if ($("#bDays")) b.days = Number($("#bDays").value);
     if ($("#bNote")) b.note = $("#bNote").value;
     if ($("#bInterval")) b.interval = $("#bInterval").value;
-    b.width = $("#bWidth").value;
+    grid.set(b, Number($("#bWidth").value), grid.size(b).height);
     if ($("#bSymbol"))
       b.symbols = [
         ...new Set(
@@ -1362,7 +1457,8 @@ window.cwfViews = function (env) {
       ];
     if (b.kind === "candles" && /[mh]$/.test(b.interval) && b.symbols[0] !== "SPY.US")
       throw Error("Intraday history is available for SPY.US only.");
-    if (b.kind === "pairs" && b.symbols.length !== 2) throw Error("Choose two distinct symbols.");
+    if (["pairs", "comparison"].includes(b.kind) && b.symbols.length !== 2)
+      throw Error("Choose two distinct symbols.");
     if (freshList) {
       const out = await api("views", {
         action: "save",
@@ -1398,8 +1494,17 @@ window.cwfViews = function (env) {
       caption(b),
       `<div class="actions">${btn("configure", "Edit block", i, "primary")}
     ${i ? btn("moveUp", "↑ Up", i) : ""}${i < current().blocks.length - 1 ? btn("moveDown", "↓ Down", i) : ""}
-    ${btn("width", b.width === "full" ? "Half width" : "Full width", i)}${btn("cloneBlock", "Duplicate", i)}
-    ${btn("removeBlock", "Remove", i, "neg")}</div><details><summary>Inspect saved rules</summary><pre>${esc(JSON.stringify({ ...b, note: undefined }, null, 2))}</pre></details>`,
+    ${btn("cloneBlock", "Duplicate", i)}
+    ${btn("removeBlock", "Remove", i, "neg")}</div>
+    <div class="line"><small>Width</small>${[
+      [2, "Third"],
+      [3, "Half"],
+      [4, "Two thirds"],
+      [6, "Full"],
+    ]
+      .map(([s, l]) => btn("setSpan", l, i + ":" + s, grid.size(b).span === s ? "active" : ""))
+      .join("")}</div>
+    <div class="line"><small>Height</small>${btn("autoSize", "Fit content", i)}${btn("setHeight", "Compact", i + ":290")}${btn("setHeight", "Tall", i + ":520")}</div><details><summary>Inspect saved rules</summary><pre>${esc(JSON.stringify({ ...b, note: undefined }, null, 2))}</pre></details>`,
     );
   }
   const purchaseCosts = { news: 5, accounts: 10, prices: 1, spy_hour: 5 };
@@ -1409,6 +1514,14 @@ window.cwfViews = function (env) {
     if (document.body.classList.contains("practice"))
       throw Error("Practice is offline. Start your own workspace to load market data.");
     const kind = tasks[0][0];
+    const inStatus =
+      modal.open &&
+      tasks.length === 1 &&
+      [...document.querySelectorAll(".flow-list [data-act=buy]")].some(
+        (b) => b.dataset.id === tasks[0].join(":"),
+      );
+    const instant =
+      inStatus && connected() && $("#oneClick")?.checked && ["news", "prices", "spy_hour"].includes(kind);
     const label = {
       news: "Headlines",
       accounts: "Company financials",
@@ -1420,7 +1533,7 @@ window.cwfViews = function (env) {
     const cost = tasks.length * purchaseCosts[kind];
     const units = cost + " credit" + (cost === 1 ? "" : "s");
     popup(
-      "Review data request",
+      instant ? "Updating data" : "Review data request",
       `<div class="order-summary"><strong>${label}</strong><span>${units}</span></div>
       <p class="order-symbols">${tasks.map(([, t]) => esc(t)).join(" · ")}</p>
       <small>${tasks.length} × ${purchaseCosts[kind]} estimated API credits. CWF sends these symbols to EODHD APIs and saves the results on this computer for your Views. No automatic purchases or refreshes.</small>
@@ -1430,7 +1543,7 @@ window.cwfViews = function (env) {
       <button id="stop" type="button" data-act="stop" hidden>Stop after this symbol</button></div>
       ${connected() ? "" : env.affiliate()}`,
     );
-    $("#runPurchase").onclick = () =>
+    const submit = () =>
       safely(async () => {
         if (purchasing) return;
         const key = $("#listKey")?.value.trim() || "";
@@ -1439,7 +1552,10 @@ window.cwfViews = function (env) {
         if ($("#listKey")) $("#listKey").value = "";
         purchasing = true;
         env.batch(true);
-        let done = 0;
+        let done = 0,
+          newsCount = 0,
+          stamp = "",
+          notice = "";
         try {
           for (const [op, t] of tasks) {
             if (env.stopped()) break;
@@ -1453,6 +1569,11 @@ window.cwfViews = function (env) {
               cache: op !== "spy_hour",
             });
             done++;
+            if (op === "news")
+              newsCount += result.filter(
+                (n) => Date.parse(n.date) >= Date.parse(new Date().toISOString().slice(0, 10)) - 6 * 86400000,
+              ).length;
+            if (op === "prices") stamp = result.tape.date;
             if (op === "spy_hour") studyData = result;
             else {
               rows.delete(t);
@@ -1464,7 +1585,16 @@ window.cwfViews = function (env) {
             }
           }
           modal.close();
-          say(`Saved ${done} of ${tasks.length} requests.`);
+          const message =
+            kind === "news" && done
+              ? newsCount
+                ? newsCount + " recent headlines returned."
+                : "Checked the feed. No recent headlines returned. Saved stories kept."
+              : kind === "prices" && stamp
+                ? "Latest delivered close · " + stamp
+                : `Saved ${done} of ${tasks.length} requests.`;
+          if (inStatus) notice = message;
+          else say(message);
         } catch (error) {
           $("#listProgress").textContent =
             `Saved ${done} of ${tasks.length}. Close to review the saved data.`;
@@ -1473,10 +1603,23 @@ window.cwfViews = function (env) {
         } finally {
           purchasing = false;
           env.batch(false);
-          if (done && kind === "spy_hour") await study();
-          else if (done) render();
+          if (done && kind === "spy_hour" && !inStatus) await study();
+          else if (done) {
+            if (kind === "prices") await env.alerts.sync();
+            if (["home", "brief"].includes(env.info().page)) await env.refresh(env.info().archive);
+            else {
+              render();
+              env.refreshStatus();
+            }
+            if (notice) await env.showFlows(notice);
+          }
         }
       });
+    if (instant) {
+      $("#runPurchase").hidden = true;
+      return submit();
+    }
+    $("#runPurchase").onclick = submit;
   }
   function closeAnd(fn) {
     modal.close();
@@ -1548,6 +1691,12 @@ window.cwfViews = function (env) {
       }
       case "deleteView":
         return deleteSavedView(i);
+      case "pairDays": {
+        const [index, d] = v.split(":").map(Number);
+        return edit((p) => (p.blocks[index].days = d));
+      }
+      case "reverse":
+        return edit((p) => p.blocks[i].symbols.reverse());
       case "blockPicker":
         return picker();
       case "pickBlock":
@@ -1560,18 +1709,35 @@ window.cwfViews = function (env) {
         return blockOptions(i);
       case "attach":
         return edit((p) => (p.blocks[i].appraisal = !p.blocks[i].appraisal));
-      case "width":
+      case "setSpan":
+      case "setHeight":
+      case "autoSize": {
+        const [index, val] = v.split(":").map(Number);
         return closeAnd(() =>
-          edit((p) => (p.blocks[i].width = p.blocks[i].width === "full" ? "half" : "full")),
+          edit((p) => {
+            const b = p.blocks[index],
+              s = grid.size(b);
+            grid.set(
+              b,
+              a === "setSpan" ? val : s.span,
+              a === "setHeight" ? val : a === "autoSize" ? 0 : s.height,
+            );
+          }),
         );
+      }
       case "moveUp":
         return closeAnd(() => move(i, i - 1));
       case "moveDown":
         return closeAnd(() => move(i, i + 1));
       case "cloneBlock":
         return closeAnd(() => edit((p) => p.blocks.splice(i, 0, structuredClone(p.blocks[i]))));
-      case "removeBlock":
-        return closeAnd(() => edit((p) => p.blocks.splice(i, 1)));
+      case "removeBlock": {
+        const b = current().blocks[i];
+        if (b.kind === "note" && b.note && !confirm("Delete this note and its text from the View?")) return;
+        if (modal.open) modal.close();
+        await edit((p) => p.blocks.splice(i, 1));
+        return say(caption(b) + " removed. Use Undo to restore it.");
+      }
       case "changes":
         return showChanges(i);
       case "personalize":
@@ -1613,7 +1779,11 @@ window.cwfViews = function (env) {
       }
       case "ecb":
         fx = await api("fx", { action: "refresh" });
-        return render();
+        render();
+        if (modal.open && $(".flow-list")) return env.showFlows();
+        env.refreshStatus();
+        say("ECB rates updated.");
+        return;
       case "study":
         return study();
       case "sample":
@@ -1707,38 +1877,6 @@ window.cwfViews = function (env) {
     )
       safely(() => edit((p) => (p.blocks[Number(e.target.dataset.memo)].note = e.target.value)));
   });
-  document.addEventListener("dragstart", (e) => {
-    if (e.target.matches(".handle")) {
-      drag = +e.target.dataset.id;
-      e.dataTransfer.setData("text/plain", String(drag));
-      e.dataTransfer.effectAllowed = "move";
-    }
-  });
-  function unmark() {
-    $$(".drop-target").forEach((n) => n.classList.remove("drop-target"));
-  }
-  document.addEventListener("dragover", (e) => {
-    const el = e.target.closest(".view-block");
-    if (el && drag !== null) {
-      e.preventDefault();
-      unmark();
-      el.classList.add("drop-target");
-    }
-  });
-  document.addEventListener("dragend", () => {
-    drag = null;
-    unmark();
-  });
-  document.addEventListener("drop", (e) => {
-    const el = e.target.closest(".view-block");
-    if (el && drag !== null) {
-      e.preventDefault();
-      const from = drag;
-      drag = null;
-      unmark();
-      safely(() => move(from, +el.dataset.index));
-    }
-  });
   return {
     home,
     view,
@@ -1749,6 +1887,7 @@ window.cwfViews = function (env) {
     method,
     summary,
     briefingNews,
+    buildComparison,
     load,
     facts,
     fundamentals,
@@ -1756,6 +1895,32 @@ window.cwfViews = function (env) {
     invalidate: (names) => names.forEach((t) => rows.delete(t)),
     row: (t) => rows.get(t),
     active: () => active,
+    lists,
+    clear: () => {
+      rows.clear();
+      fx = null;
+      studyData = null;
+    },
+    visiblePrices: async () => {
+      const symbols = new Set();
+      for (const [i, b] of (current()?.blocks || []).entries()) {
+        if (
+          !["longs", "shorts", "candles", "risk", "simulation", "comparison", "pairs", "watchlist"].includes(
+            b.kind,
+          )
+        )
+          continue;
+        if (b.kind === "candles" && /[mh]$/.test(b.interval)) continue;
+        const el = document.querySelector('[data-index="' + i + '"].view-block');
+        for (const t of [...b.symbols, ...(el?.dataset.names || "").split(",")]) {
+          if (/\.(US|PA)$/.test(t)) symbols.add(t);
+        }
+      }
+      // A status click can race the first render after clearing the price cache.
+      // Resolve the symbols before calling an absent price missing.
+      await load([...symbols]);
+      return [...symbols].map((t) => [t, rows.get(t)?.prices?.tape?.date]);
+    },
     back: () => jump("view"),
     sidebar,
     edit,

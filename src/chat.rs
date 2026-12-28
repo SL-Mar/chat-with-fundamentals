@@ -310,10 +310,28 @@ pub fn render(selection: &Value, docs: &Value) -> Check<Value> {
         }
     }
     if lines.is_empty() {
-        lines.push(
-            "The model cited no verifiable field. Check the source figures in the company view."
-                .to_owned(),
-        );
+        let available: Vec<_> = docs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|d| {
+                let mut fields = Vec::new();
+                if d["daily"]["close"].is_number() {
+                    fields.push("daily prices");
+                }
+                if d["snapshot"].as_object().is_some_and(|s| !s.is_empty()) {
+                    fields.push("financial snapshot");
+                }
+                if d["periods"].as_array().is_some_and(|p| !p.is_empty()) {
+                    fields.push("filed statements");
+                }
+                format!("{} · {}", string(&d["ticker"]), fields.join(", "))
+            })
+            .collect();
+        lines.push(format!(
+            "I could not verify an answer from the selected records. Available here\n{}",
+            available.join("\n")
+        ));
     } else if let Some(comment) = selection["comment"].as_str() {
         let sentences: Vec<_> = comment
             .split_inclusive(['.', '!', '?'])
