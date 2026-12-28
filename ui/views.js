@@ -373,9 +373,20 @@ window.cwfViews = function (env) {
   function view() {
     const p = current(),
       empty = !p.blocks.length;
+    // Fill available space only on automatic rows. Manual sizes take priority.
+    const spans = p.blocks.map((b) => grid.size(b).span);
+    const auto = p.blocks.every((b) => !b.appraisal && !grid.size(b).height);
+    const row =
+      auto &&
+      spans.reduce((sum, span) => sum + span, 0) === 6 &&
+      p.blocks.some((b) => b.kind === "candles" || momentum(b));
+    const kinds = p.blocks.map((b) => b.kind).join();
+    const pair = auto && kinds === "pairs,candles,candles" && spans.join() === "6,3,3";
+    const study = auto && kinds === "candles,news,simulation" && spans.join() === "4,4,2";
+    const layout = empty ? "blank" : row ? "single-row" : pair ? "pair-layout" : study ? "stock-layout" : "";
     return `<div class="view-head"><div class="line"><button class="view-name" data-act="rename" title="Rename View">${esc(viewLabel(active))}</button><small>${active.id ? "Saved locally" : "Draft"}</small></div>
    <div class="line">${previousProgram ? btn("undo", "Undo", "", "ghost") : ""}${!empty ? btn("refreshView", "↻", "", "ghost") : ""}${btn("blockPicker", "＋ Block", "", "primary")}${active?.id ? deleteIcon(active) : ""}${btn("viewMenu", "•••", "", "ghost")}</div></div>
-   <div id="canvas" class="${empty ? "blank" : ""}">${
+   <div id="canvas" class="${layout}">${
      empty
        ? `<div class="blank-hint"><h2>Start with a question or a block</h2><p>Right-click anywhere here to add a chart, table or note.</p>
    <div class="suggestions">${ideas.map(([k, t], i) => `<button data-act="idea" data-id="${i}"><strong>${icons[k]}</strong>${t}</button>`).join("")}</div>${btn("blockPicker", "＋ Browse blocks", "", "link")}</div>`
@@ -404,7 +415,7 @@ window.cwfViews = function (env) {
   }
   function localTemplate(i) {
     return [
-      { name: "Swing watch", blocks: [block("longs", { area: "us" })] },
+      { name: "Swing Hunter", blocks: [block("longs", { area: "us" })] },
       { name: "FX & macro", blocks: [block("forex"), block("macro")] },
       { name: "Pairs monitor", blocks: [block("pairs", { symbols: ["AAPL.US", "MSFT.US"] })] },
     ][i];
@@ -443,6 +454,16 @@ window.cwfViews = function (env) {
       .replace(/\s+/g, " ")
       .trim();
     if (base?.program?.blocks.length) {
+      // Append a private note without asking a model to rebuild the other blocks.
+      if (
+        /^(?:keep (?:the |my )?(?:current |existing )?(?:dashboard|view|blocks|layout) (?:and )?)?(?:add|append|attach) (?:a |one )?(?:blank |empty |private )?note(?: block)?(?: for (?:my |a )?(?:trading )?(?:thesis|ideas|plan))?$/.test(
+          text,
+        )
+      ) {
+        const p = structuredClone(base.program);
+        p.blocks.push(block("note"));
+        return p;
+      }
       const match = text.match(
         /^add (?:a |an )?(daily|weekly|monthly) (?:candlestick |candle )?chart (?:linked to|for) (?:the )?selected (?:stock|row|symbol)(?: keep (?:the )?(?:existing )?ranking)?$/,
       );
@@ -570,6 +591,26 @@ window.cwfViews = function (env) {
     if (i >= 0) {
       inputDraft = "";
       answer("");
+      if (i === 0 && !base?.program?.blocks.length) {
+        // Older installations used "Swing watch" for the starter list.
+        const hunter = ["swing hunter", "swing watch"]
+          .map((name) =>
+            items.find(
+              (v) =>
+                v.program.name.trim().toLowerCase() === name &&
+                v.program.blocks.some(
+                  (b) =>
+                    b.kind === "longs" &&
+                    b.area === "us" &&
+                    b.days === 21 &&
+                    b.count === 5 &&
+                    !b.symbols.length,
+                ),
+            ),
+          )
+          .find(Boolean);
+        if (hunter) return enter(hunter);
+      }
       const preset = localTemplate(i);
       const existing = items.find(
         (v) =>
@@ -622,7 +663,11 @@ window.cwfViews = function (env) {
       });
       if (base !== active || !valid(field)) return;
       prior = q.slice(0, 600) + " " + res.message;
-      answer(res.program ? "Saved · " + res.program.blocks.map(caption).join(" + ") : res.message);
+      answer(
+        res.program
+          ? "Built by " + model() + " · " + res.program.blocks.map(caption).join(" + ")
+          : res.message,
+      );
       inputDraft = "";
       field.value = "";
       if (res.program) {
@@ -787,7 +832,7 @@ window.cwfViews = function (env) {
       ? `<a class="headline" href="${esc(h.link)}" target="_blank" rel="noopener noreferrer"><span>${esc(h.title)}</span><small>${esc(h.host)} · ${esc(h.date)}</small></a>`
       : `<small>No cached headline</small>${btn("buy", "Fetch news · 5 credits", "news:" + t, "link")}`;
   }
-  function candles(bars, n = 28) {
+  function candles(bars, n = 28, study) {
     const data = (bars || []).slice(-n);
     if (
       data.length < 2 ||
@@ -799,7 +844,15 @@ window.cwfViews = function (env) {
     const lo = Math.min(...data.map((x) => x[6])),
       hi = Math.max(...data.map((x) => x[5]));
     const y = (v) => 3 + ((hi - v) * 51) / (hi - lo || 1);
-    return `<svg class="candles" viewBox="0 0 ${data.length * 6} 58" preserveAspectRatio="none" role="img" aria-label="Daily candles through ${esc(data.at(-1)[0])}">${data.map(([d, c, , a, o, h, l], i) => `<g class="${c >= o ? "pos" : "neg"}"><title>${esc(d)} · O ${fmt(o)} · H ${fmt(h)} · L ${fmt(l)} · C ${fmt(c)}</title><path stroke="currentColor" d="M${6 * i + 3} ${y(h)}V${y(l)}"/><rect x="${6 * i + 1}" y="${Math.min(y(o), y(c))}" width="4" height="${Math.max(Math.abs(y(o) - y(c)), 1)}" fill="currentColor"/></g>`).join("")}</svg>`;
+    const guides = ["support", "resistance"]
+      .map((k) => study?.levels?.find((l) => l.kind === k && l.price >= lo && l.price <= hi))
+      .filter(Boolean)
+      .map(
+        (l) =>
+          `<line class="mini-level" x1="0" x2="100%" y1="${y(l.price)}" y2="${y(l.price)}" stroke="${l.kind === "support" ? "#5ef6c6" : "#ff8b98"}" stroke-width="1.5" stroke-dasharray="4 2"><title>${l.strength} ${l.kind} ${fmt(l.price)}</title></line>`,
+      )
+      .join("");
+    return `<svg class="candles" viewBox="0 0 ${data.length * 6} 58" preserveAspectRatio="none" role="img" aria-label="Daily candles through ${esc(data.at(-1)[0])}">${guides}${data.map(([d, c, , a, o, h, l], i) => `<g class="${c >= o ? "pos" : "neg"}"><title>${esc(d)} · O ${fmt(o)} · H ${fmt(h)} · L ${fmt(l)} · C ${fmt(c)}</title><path stroke="currentColor" d="M${6 * i + 3} ${y(h)}V${y(l)}"/><rect x="${6 * i + 1}" y="${Math.min(y(o), y(c))}" width="4" height="${Math.max(Math.abs(y(o) - y(c)), 1)}" fill="currentColor"/></g>`).join("")}</svg>`;
   }
   function movement(report, b) {
     const previous = report?.previous;
@@ -859,7 +912,20 @@ window.cwfViews = function (env) {
     const units = n + " credit" + (n === 1 ? "" : "s");
     return `<div class="list-tools"><span>${r.missing?.length === b.symbols.length ? "List saved · " + n + " symbols" : r.coverage + " of " + r.total + " histories aligned"} ${r.coverage && r.unknownSector ? `<small> · ${r.unknownSector} without sector</small>` : ""}</span><div class="line">${btn("configure", "Edit list", i, "link")}${btn("listPrices", r.missing?.length ? "Load " + n + " missing · " + units : "Update prices · " + units, i, "link")}</div></div>`;
   }
+  function linkedChart() {
+    return current()?.blocks.findIndex((b) => b.kind === "candles" && !b.symbols.length) ?? -1;
+  }
+  function selectStock(symbol) {
+    const linked = current().blocks.some(
+      (b) => ["candles", "fundamentals", "risk", "news", "simulation"].includes(b.kind) && !b.symbols.length,
+    );
+    if (!linked) return openStock(symbol);
+    selected = symbol;
+    if (linkedChart() >= 0) nextScroll = "chart";
+    render();
+  }
   function rankRows(names, report, b, i) {
+    const pick = linkedChart() >= 0 ? "selectStock" : "ticker";
     const cc = (t) => rows.get(t),
       m = movement(report, b);
     const titles = report ? `${b.days}D return` : "5D return";
@@ -892,7 +958,7 @@ window.cwfViews = function (env) {
        const test = s?.review,
          plan = planFor(test);
        const status = test?.problem
-         ? `<small class="warn">${test?.anomaly ? "Check gap" : "Check prices"}</small>`
+         ? `<small class="warn" title="${esc(test.problem)}">${test?.anomaly ? "Check gap" : "Check prices"}</small>`
          : plan
            ? `<small>${rec?.side && rec.side !== plan.side ? "Countertrend" : (plan.side === "long" ? "Long" : "Short") + " stop " + fmt(plan.stop)}</small>`
            : `<small>${v ? "Mixed" : "Missing close"}</small>`;
@@ -900,8 +966,8 @@ window.cwfViews = function (env) {
        const technical = same && !test?.problem && test?.facts?.setup;
        const trigger = technical && plan && plan.side === rec?.side ? plan.trigger : null;
        return `<div class="rank-grid stock-row ${t === selected ? "selected" : ""}" data-stock="${esc(t)}">
-      <div><div class="line">${report ? btn("why", String(j + 1), i + ":" + t, "rank-no") : ""}${btn("ticker", t, t, "ticker")}</div><small>${m && m.delta(t) !== 0 ? `<span class="rank-delta ${m.delta(t) === null ? "pos" : sign(m.delta(t))}">${m.delta(t) === null ? "New" : (m.delta(t) > 0 ? "↑" : "↓") + Math.abs(m.delta(t))}</span>` : ""}${rec?.sector || r?.company?.name ? esc(rec?.sector || r?.company?.name) : report ? `<span class="slot-number">#${j + 1} · </span>${b.days}D` : esc(v?.date)}</small></div>
-      <button data-act="ticker" data-id="${esc(t)}" class="mini">${candles(s?.bars)}</button>
+      <div><div class="line">${report ? btn("why", String(j + 1), i + ":" + t, "rank-no") : ""}${btn(pick, t, t, "ticker")}</div><small>${m && m.delta(t) !== 0 ? `<span class="rank-delta ${m.delta(t) === null ? "pos" : sign(m.delta(t))}">${m.delta(t) === null ? "New" : (m.delta(t) > 0 ? "↑" : "↓") + Math.abs(m.delta(t))}</span>` : ""}${rec?.sector || r?.company?.name ? esc(rec?.sector || r?.company?.name) : report ? `<span class="slot-number">#${j + 1} · </span>${b.days}D` : esc(v?.date)}</small></div>
+      <button data-act="${pick}" data-id="${esc(t)}" aria-label="View ${esc(t)}" class="mini">${candles(s?.bars, 28, r?.levels)}</button>
       <div><b>${gain(rec?.momentum ?? v?.week)}</b><small>${b.days === 21 && report ? "5D " + pct(rec?.week) : "1D " + pct(v?.day)}</small></div>
       <div><b>${fmt(rec?.price ?? v?.close)}</b>${same ? status : '<small class="warn">Check data</small>'}</div>
       <div>${liquidity ? `<b>${short(rec.turnover)}</b><small>${short(rec.volume)} shares · 20D</small>` : report && !facts(t).values.length ? "<small>No ratios saved</small>" : fundamentals(t, true)}</div>
@@ -939,7 +1005,7 @@ window.cwfViews = function (env) {
     }
     return [...out.values()].filter((r) => !minutes || r[7] === minutes / 5);
   }
-  function plot(node, bars, ticker, tape, daily) {
+  function plot(node, bars, ticker, tape, interval) {
     const fxPair = ticker.endsWith(".FOREX");
     const tv = window.LightweightCharts;
     const timed = typeof bars[0][0] === "number";
@@ -1001,7 +1067,8 @@ window.cwfViews = function (env) {
       ticker,
       tape,
       node.parentNode.querySelector(".track-price"),
-      daily ? bars : null,
+      bars,
+      interval,
     );
     charts.push({
       remove() {
@@ -1186,8 +1253,8 @@ window.cwfViews = function (env) {
           env.info().brief.report?.[t.endsWith(".PA") ? "fr" : t.endsWith(".US") ? "us" : ""]?.expected;
         const date = stock?.tape?.date;
         const behind = !timed && date && expected && date < expected;
-        node.innerHTML = `<div class="block-chart-head"><div class="ohlc"></div>${(b.interval === "1D" ? env.alerts.zones() : "") + (!timed && stock?.tape ? env.alerts.button() : "")}</div><div class="tv-slot"></div><div class="chart-meta"><small class="${behind ? "warn" : ""}">${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : esc(date || "Through last available close")} ${behind ? btn("buy", "Stale · Update 1 credit", "prices:" + t, "link") : ""}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
-        plot(node.querySelector(".tv-slot"), data, t, stock?.tape, b.interval === "1D");
+        node.innerHTML = `<div class="block-chart-head"><div class="ohlc"></div>${env.alerts.zones() + (!timed && stock?.tape ? env.alerts.button() : "")}</div><div class="tv-slot"></div><div class="chart-meta"><small class="${behind ? "warn" : ""}">${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : esc(date || "Through last available close")} ${behind ? btn("buy", "Stale · Update 1 credit", "prices:" + t, "link") : ""}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
+        plot(node.querySelector(".tv-slot"), data, t, stock?.tape, b.interval);
         input = chartReading(el, data, t, b.interval);
         if (!input) {
           const note = el.querySelector(".appraisal p");
@@ -1302,7 +1369,8 @@ window.cwfViews = function (env) {
     );
     if (n === epoch && scroll && $("#canvas")) {
       const canvas = $("#canvas");
-      if (scroll === "last") elements.at(-1)?.scrollIntoView({ block: "nearest" });
+      if (scroll === "chart") elements[linkedChart()]?.scrollIntoView({ block: "nearest" });
+      else if (scroll === "last") elements.at(-1)?.scrollIntoView({ block: "nearest" });
       else canvas.scrollTop = scroll;
     }
   }
@@ -1642,6 +1710,8 @@ window.cwfViews = function (env) {
         window.cwfPreview($("#preview"), true);
         return;
       }
+      case "selectStock":
+        return selectStock(v);
       case "newList":
         return configure(block("longs", { area: v === "fr" ? "fr" : "us" }), -1, true);
       case "newView":
@@ -1833,17 +1903,7 @@ window.cwfViews = function (env) {
     if (e.target.closest("#rail [data-act]:not([data-act=rail],[data-act=deleteView])"))
       document.body.classList.remove("rail-open");
     const row = e.target.closest("[data-stock]");
-    if (row && !e.target.closest("button,a")) {
-      selected = row.dataset.stock;
-      if (
-        current().blocks.some(
-          (b) =>
-            ["candles", "fundamentals", "risk", "news", "simulation"].includes(b.kind) && !b.symbols.length,
-        )
-      )
-        render();
-      else safely(() => openStock(selected));
-    }
+    if (row && !e.target.closest("button,a")) safely(() => selectStock(row.dataset.stock));
   });
   document.addEventListener("submit", (e) => {
     if (e.target.id === "compose") {

@@ -13,6 +13,12 @@ fixture = runpy.run_path(str(root / "examples/try_cwf.py"))["fixture"]
 
 
 def browse(exe, out=None):
+    # Reopening Swing Hunter preserves its edits. Each size needs a fresh library.
+    for w, h in [(1440, 900), (1280, 720), (390, 844)]:
+        exercise(exe, out, w, h)
+
+
+def exercise(exe, out, w, h):
     with tempfile.TemporaryDirectory() as temp:
         env = {
             k: v
@@ -31,10 +37,10 @@ def browse(exe, out=None):
             url = process.stdout.readline().strip()
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(headless=True)
-                for w, h in [(1440, 900), (1280, 720), (390, 844)]:
-                    page = browser.new_page(
-                        viewport={"width": w, "height": h}, has_touch=w < 500
-                    )
+                with browser.new_context(
+                    viewport={"width": w, "height": h}, has_touch=w < 500
+                ) as context:
+                    page = context.new_page()
                     page.set_default_timeout(6000)
                     errors = []
                     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -91,6 +97,7 @@ def browse(exe, out=None):
                     page.locator(".rank-table").wait_for()
                     assert page.locator(".stock-row").count() == 5
                     assert page.locator(".stock-row .candles").count() == 5
+                    assert page.locator(".stock-row .mini-level").count() > 0
                     assert page.locator(".stock-row .headline").count() == 5
                     assert page.locator(".stock-row .fund-grid").count() == 5
                     capture("swing")
@@ -113,7 +120,10 @@ def browse(exe, out=None):
                     action("commitBlock").click()
                     page.locator(".tv-slot canvas").first.wait_for()
                     assert page.locator("[data-grain]").input_value() == "1W"
-                    page.locator(".stock-row").nth(1).locator("small").first.click()
+                    study = page.locator("[data-kind=candles] .zones[data-count]")
+                    study.wait_for()
+                    assert "1W" in study.get_attribute("title")
+                    page.locator(".stock-row").nth(1).locator(".ticker").click()
                     page.locator(".tv-slot canvas").first.wait_for()
                     assert (
                         page.locator(".stock-row")
@@ -123,7 +133,8 @@ def browse(exe, out=None):
                         in page.locator("[data-kind=candles] .binding").inner_text()
                     )
                     page.locator("[data-grain]").select_option("1D")
-                    page.wait_for_timeout(300)
+                    page.locator('[data-kind=candles] .zones[title^="1D"]').wait_for()
+                    assert int(study.get_attribute("data-count")) > 0
                     if w > 950:
                         page.locator("[data-kind=candles] .handle").drag_to(
                             page.locator("[data-kind=longs] .block-top")
@@ -144,6 +155,12 @@ def browse(exe, out=None):
                     page.locator("#viewList [data-act=view]").last.click()
                     page.locator('[data-index="0"][data-kind=candles]').wait_for()
                     assert page.locator("[data-grain]").input_value() == "1D"
+                    sidebar()
+                    page.locator("[data-nav=home]").click()
+                    action("idea", 0).click()
+                    page.locator('[data-index="0"][data-kind=candles]').wait_for()
+                    assert page.locator(".view-name").inner_text() == "Swing Hunter"
+                    assert page.locator("#viewList .view-open").count() == 1
                     sidebar()
                     page.locator("[data-nav=brief]").click()
                     page.locator(".market.active").wait_for()
@@ -245,6 +262,13 @@ def browse(exe, out=None):
                         action("newView").first.click()
                         request_view("Monitor EUR/USD, GBP/USD and macro yields.")
                         page.locator(".fx-item").first.wait_for()
+                        assert page.locator(".fx-item").count() == 2
+                        assert page.locator("[data-kind=macro]").count() == 1
+                        request_view(
+                            "Keep the current dashboard and add a blank note for my trading thesis."
+                        )
+                        page.locator("[data-memo]").wait_for()
+                        assert page.locator("[data-memo]").input_value() == ""
                         assert page.locator(".fx-item").count() == 2
                         assert page.locator("[data-kind=macro]").count() == 1
                         action("newView").first.click()

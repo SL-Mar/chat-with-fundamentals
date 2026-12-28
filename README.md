@@ -41,7 +41,7 @@ To try a single symbol online, open **More tools → Getting started → Try pub
 
 ### Explore the full workspace with fictional data
 
-![Swing watch with daily candles, return, price, financial ratios and dated headlines](docs/swing-watch.png)
+![Swing Hunter with daily candles, return, price, financial ratios and dated headlines](docs/swing-watch.png)
 
 *All screenshots show generated examples.* After building CWF, run the following command using Python 3.11 or later. This launches a separate practice workspace with two market archives.
 
@@ -103,7 +103,7 @@ Simple momentum requests, linked daily, weekly or monthly charts and named FX pa
 2. **Press ↻** beside Database to reread the local market archives, update the active chart and recheck alerts. CWF also checks the status every five minutes while visible and when you return to the window. If an archive remains stale, its importer must finish first. The stock scanner reads the full archive. Downloading an ETF updates that instrument only.
 3. **Choose Market briefing** and switch between France, the US, Longs and Shorts. Select a row to change charts. Select its rank for evidence, or its ticker for the company and Chat. The date and usable stock count tell you which session and universe you are viewing.
 4. **Open Scanner** for the full selection. Use the arrow keys to browse and Enter to open a company. Inspect exclusions or try “Pick three US longs within 3% of their 20-day closing high, favor strong 21-day momentum.” Check the interpreted filters, candidate table and highlighted fields before using a result.
-5. **Use the chart** to review daily OHLC, volume, moving averages and recent news. Select **S/R** to inspect repeated pivots and their dates. Round news markers open the dated sources and close changes. A matching date alone does not establish a catalyst.
+5. **Use the chart** to review daily OHLC, volume, moving averages and recent news. Hover over a line to highlight its tests. Click it for the dates or use **S/R** to inspect every level and change the strength filter. Solid lines mark major levels, dashed lines intermediate and dotted lines minor. Numbers such as S1 and R2 indicate proximity to the last close. **Show every line** reveals levels hidden to prevent overlaps at the current zoom. Round news markers open the dated sources and close changes. A matching date alone does not establish a catalyst.
 6. **Set a price alert** with **Track** and a click or tap on the chart. On desktop you can also right-click a price and confirm the level. Drag its label to move it. Use × to remove it. Alerts compare future saved daily closes with the fixed threshold. An intraday crossing can pass without an alert. The desktop app checks every minute while running and the optional briefing task checks at its scheduled time.
 
 The **Database status** panel shows the estimated EODHD cost for each instrument. With a configured local key you can enable **Allow one-click EODHD updates** in that window. In this mode **Load now** immediately confirms a single request for the symbol on that row. It resets on reload. The ordinary refresh arrow never requests EODHD data. A successful news check can return zero recent stories. CWF preserves previously saved headlines with their original dates.
@@ -156,7 +156,7 @@ The scheduled rules briefing shows five longs and five shorts per market when en
 
 The broader score uses one-day and five-day benchmark direction, the fraction advancing and the fraction above the 20-day average. Each contributes +25, 0 or −25, with half the universe as the breadth threshold. A score of +50 or more is bullish. At −50 or less it is bearish. Coverage below 90% or a missing benchmark leaves the score unavailable.
 
-The Rust [market reader](src/brief.rs), [ranking](src/screen.rs) and [technical levels](src/invalidation.rs) are the reference implementation. The separate **Paper backtest** uses your imported series and editable filters. It requires the benchmark and a 126-session pre-month history.
+The Rust [market reader](src/brief.rs), [ranking](src/screen.rs), [support and resistance](src/technical.rs) and [trade plan](src/invalidation.rs) show the calculations. The separate **Paper backtest** uses your imported series and editable filters. It requires the benchmark and a 126-session pre-month history.
 
 ## Full-market setup and schedule
 

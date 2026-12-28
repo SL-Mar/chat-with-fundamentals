@@ -487,8 +487,11 @@ pub fn records(input: Value, workspace: Option<&Workspace>) -> Check<Value> {
         let info = workspace.and_then(|w| w.facts(t)).unwrap_or_default();
         let profile = cached(&cache, "accounts", t).map(|p| p["value"].clone());
         let (news, check) = headlines(&cache, t, &today);
-        rows[t] =
-            json!({"prices":chart,"company":info,"news":news,"profile":profile,"newsCheck":check});
+        let levels: Option<Value> = chart["bars"].as_array().and_then(|bars| {
+            let slice = &bars[bars.len().saturating_sub(252)..];
+            crate::technical::study(serde_json::from_value(json!(slice)).ok()?).ok()
+        });
+        rows[t] = json!({"levels":levels,"prices":chart,"company":info,"news":news,"profile":profile,"newsCheck":check});
     }
     Ok(rows)
 }
@@ -554,10 +557,47 @@ pub(crate) async fn structured(
     serde_json::from_str(reply["message"]["content"].as_str().unwrap_or_default())
         .map_err(|_| INVALID)
 }
+// A stock count is not a lookback. Only use a single unambiguous time
+// expression, leaving distinct periods on different blocks to the compiler.
+fn explicit_period(lower: &str) -> Option<usize> {
+    let normalized = lower
+        .replace("twenty-one", "21")
+        .replace("twenty one", "21");
+    let mut words = normalized
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .peekable();
+    let mut period = None;
+    while let Some(word) = words.next() {
+        let n = if let Some(raw) = word.strip_suffix('d') {
+            raw.parse().ok()
+        } else if matches!(
+            words.peek(),
+            Some(&("session" | "sessions" | "day" | "days"))
+        ) {
+            match word {
+                "one" => Some(1),
+                "five" => Some(5),
+                _ => word.parse().ok(),
+            }
+        } else {
+            None
+        };
+        if let Some(n) = n {
+            if period.is_some_and(|prior| prior != n) {
+                return None;
+            }
+            period = Some(n);
+        }
+    }
+    period
+}
+
 // Resolve ambiguous defaults for common first requests. Never add unsupported
 // securities to a ranking or convert a list into five redundant panels.
 fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
     let lower = q.to_ascii_lowercase();
+    let period = explicit_period(&lower);
     let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
     let named = |w: &str| lower.split(|c: char| !c.is_alphanumeric()).any(|s| s == w);
     if p.name.contains('_') {
@@ -570,6 +610,78 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
         "ai review",
         "what could invalidate",
     ]);
+    // A spread has two legs, but each standalone price chart has only one.
+    // Bind explicitly supplied symbols even if the model combines both legs.
+    if new && has(&["pairs", "pair ", "spread"]) {
+        let mut tickers = Vec::new();
+        for token in q
+            .to_uppercase()
+            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-' | '_'))
+        {
+            let ticker = token.trim_matches('.');
+            if (ticker.ends_with(".US") || ticker.ends_with(".PA"))
+                && symbol(ticker)
+                && !tickers.iter().any(|t| t == ticker)
+            {
+                tickers.push(ticker.to_owned());
+            }
+        }
+        if tickers.len() == 2
+            && named("spread")
+            && !p.blocks.iter().any(|b| b.kind == "pairs")
+            && let Some(b) = p
+                .blocks
+                .iter_mut()
+                .find(|b| b.kind == "candles" && b.symbols == tickers)
+        {
+            b.kind = "pairs".into();
+            b.interval = "1D".into();
+            b.width = "full".into();
+        }
+        if tickers.len() == 2 && p.blocks.iter().any(|b| b.kind == "pairs") {
+            let each = has(&[
+                "each stock",
+                "each leg",
+                "each symbol",
+                "both legs",
+                "each company",
+            ]) && has(&["chart", "candle"]);
+            for b in &mut p.blocks {
+                if b.kind == "pairs" {
+                    b.symbols = tickers.clone();
+                    if let Some(n) = [20, 60, 120, 252]
+                        .into_iter()
+                        .find(|n| named(&n.to_string()))
+                    {
+                        b.days = n;
+                    }
+                }
+            }
+            if each {
+                let mut chart = p
+                    .blocks
+                    .iter()
+                    .find(|b| b.kind == "candles")
+                    .unwrap_or(&p.blocks[0])
+                    .clone();
+                chart.kind = "candles".into();
+                chart.width = "half".into();
+                chart.interval = if has(&["weekly"]) {
+                    "1W"
+                } else if has(&["monthly"]) {
+                    "1M"
+                } else {
+                    "1D"
+                }
+                .into();
+                p.blocks.retain(|b| b.kind != "candles");
+                for ticker in tickers {
+                    chart.symbols = vec![ticker];
+                    p.blocks.push(chart.clone());
+                }
+            }
+        }
+    }
     let mut unique = std::collections::BTreeSet::new();
     if new
         && has(&["momentum", "strongest", "swing candidates", "weakest"])
@@ -598,19 +710,52 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
                 }
                 b.symbols.clear();
                 b.appraisal = ai;
-                b.width = "full".into();
-                b.days = if has(&["5-day", "5 session", "five-day", "5d "]) {
-                    5
+                b.width = if has(&["side by side", "side-by-side", "on the left"]) {
+                    "half"
                 } else {
-                    21
-                };
+                    "full"
+                }
+                .into();
+                b.days = period
+                    .filter(|n| matches!(n, 5 | 21))
+                    .unwrap_or(if b.days == 5 { 5 } else { 21 });
                 return unique.insert((b.kind.clone(), b.area.clone()));
+            }
+            if has(&["linked", "separate", "beside", "alongside"]) {
+                match b.kind.as_str() {
+                    "news" => return has(&["news", "headlines", "stories"]),
+                    "fundamentals" => {
+                        return has(&["fundamental", "financial", "balance sheet", "accounts"]);
+                    }
+                    "risk" => return has(&["risk", "size", "sizing"]),
+                    "candles" if has(&["linked"]) => {
+                        b.symbols.clear();
+                        b.width = "full".into();
+                        return true;
+                    }
+                    _ => {}
+                }
             }
             !matches!(
                 b.kind.as_str(),
                 "news" | "fundamentals" | "candles" | "watchlist"
             ) || has(&["separate", "linked", "beside", "alongside"])
         });
+        // Keep the selected instrument visible while stepping through a shortlist.
+        if has(&["linked"])
+            && !has(&["stack", "below", "above", "full width", "full-width"])
+            && p.blocks.len() == 2
+            && p.blocks.iter().any(|b| b.kind == "candles")
+        {
+            for b in &mut p.blocks {
+                let chart = b.kind == "candles";
+                b.width = if chart { "full" } else { "half" }.into();
+                b.size = Some(Size {
+                    span: if chart { 4 } else { 2 },
+                    height: 0,
+                });
+            }
+        }
     }
     if new
         && has(&["forex", "fx ", "eur/", "gbp/", "usd/"])
@@ -658,6 +803,25 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
     if new && !has(&["note", "thesis", "memo"]) && p.blocks.len() > 1 {
         p.blocks.retain(|b| b.kind != "note");
     }
+    // A single-stock study can show the price and news beside the simulation.
+    if new
+        && !has(&["stack", "full-width", "full width", "below", "above"])
+        && let [chart, news, fan] = p.blocks.as_mut_slice()
+        && chart.kind == "candles"
+        && news.kind == "news"
+        && fan.kind == "simulation"
+        && chart.symbols == news.symbols
+        && news.symbols == fan.symbols
+    {
+        for b in [chart, news, fan] {
+            let compact = b.kind == "simulation";
+            b.width = if compact { "half" } else { "full" }.into();
+            b.size = Some(Size {
+                span: if compact { 2 } else { 4 },
+                height: 0,
+            });
+        }
+    }
     if p.blocks.len() == 1 {
         let b = &mut p.blocks[0];
         if new {
@@ -674,6 +838,12 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
         }
     }
     for b in &mut p.blocks {
+        if b.kind == "heatmap"
+            && has(&["heatmap", "heat map"])
+            && let Some(n @ (1 | 5 | 21)) = period
+        {
+            b.days = n;
+        }
         if new && ai && b.kind == "candles" {
             b.appraisal = true;
         }
@@ -847,6 +1017,99 @@ mod tests {
     use super::*;
     fn program() -> Value {
         json!({"name":"My View","blocks":[{"kind":"candles","area":"us","count":5,"days":21,"symbols":["SPY.US"],"interval":"1W","width":"full","appraisal":true}]})
+    }
+    #[test]
+    fn single_stock_study_keeps_simulation_beside_prices_and_news() {
+        let mut p: Program = serde_json::from_value(program()).unwrap();
+        let base = p.blocks[0].clone();
+        for kind in ["news", "simulation"] {
+            p.blocks.push(Block {
+                kind: kind.into(),
+                days: 5,
+                ..base.clone()
+            });
+        }
+        normalize(
+            &mut p,
+            "Build a dashboard for SPY.US with chart, news and simulation",
+            true,
+            "us",
+        );
+        p.validate().unwrap();
+        assert_eq!(
+            p.blocks
+                .iter()
+                .map(|b| b.size.as_ref().unwrap().span)
+                .collect::<Vec<_>>(),
+            [4, 4, 2]
+        );
+    }
+
+    #[test]
+    fn requested_sessions_apply_to_both_heatmaps() {
+        assert_eq!(explicit_period("five strongest stocks"), None);
+        assert_eq!(explicit_period("5-day leaders and a 21d sector map"), None);
+        assert_eq!(
+            explicit_period("five stocks over twenty-one sessions"),
+            Some(21)
+        );
+        let mut p: Program = serde_json::from_value(program()).unwrap();
+        p.blocks[0].kind = "heatmap".into();
+        p.blocks.push(p.blocks[0].clone());
+        p.blocks[1].area = "fr".into();
+        normalize(
+            &mut p,
+            "Two five-session sector heatmaps, US and France",
+            true,
+            "fr",
+        );
+        p.validate().unwrap();
+        assert!(p.blocks.iter().all(|b| b.days == 5));
+        normalize(&mut p, "Change both heatmaps to 1D", false, "fr");
+        assert!(p.blocks.iter().all(|b| b.days == 1));
+    }
+
+    #[test]
+    fn linked_chart_and_shortlist_share_a_row_unless_stacked() {
+        for stacked in [false, true] {
+            let mut p: Program = serde_json::from_value(program()).unwrap();
+            let mut list = p.blocks[0].clone();
+            list.kind = "longs".into();
+            p.blocks.insert(0, list);
+            let mut q = "Show the strongest French stocks with a linked chart".to_owned();
+            if stacked {
+                q.push_str(" below the list");
+            }
+            normalize(&mut p, &q, true, "fr");
+            p.validate().unwrap();
+            assert_eq!(p.blocks.len(), 2);
+            assert!(p.blocks.iter().all(|b| b.symbols.is_empty()));
+            let widths = p
+                .blocks
+                .iter()
+                .map(|b| b.size.as_ref().map_or(6, |s| s.span))
+                .collect::<Vec<_>>();
+            assert_eq!(widths, if stacked { [6, 6] } else { [2, 4] });
+        }
+    }
+    #[test]
+    fn bind_pair_legs_to_individual_charts() {
+        let mut p: Program = serde_json::from_value(program()).unwrap();
+        p.blocks[0].symbols = vec!["MC.PA".into(), "OR.PA".into()];
+        p.blocks = vec![p.blocks[0].clone(); 3];
+        normalize(
+            &mut p,
+            "Build a pairs dashboard for MC.PA and OR.PA with a 60-session spread and one daily candlestick chart for each stock.",
+            true,
+            "fr",
+        );
+        p.validate().unwrap();
+        assert_eq!(p.blocks.len(), 3);
+        assert_eq!(p.blocks[0].kind, "pairs");
+        assert_eq!(p.blocks[0].days, 60);
+        assert_eq!(p.blocks[1].symbols, ["MC.PA"]);
+        assert_eq!(p.blocks[2].symbols, ["OR.PA"]);
+        assert!(p.blocks.iter().all(|b| b.interval == "1D"));
     }
     #[test]
     fn one_momentum_screen_and_two_fx_blocks() {

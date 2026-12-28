@@ -102,7 +102,7 @@ def seed(folder, archive=True):
             ticker = code + ".US"
             db.executemany(
                 "INSERT INTO bars VALUES(?,?,?,?,?,?,?,NULL)",
-                [(code, d, c, v, o, h, l) for d, c, v, _, o, h, l in bars],
+                [(code, d, c, v, o, h, low) for d, c, v, _, o, h, low in bars],
             )
             cache.execute(
                 "INSERT INTO cache VALUES(?,?,?,?)",
@@ -177,7 +177,7 @@ def snapshot(exe):
                 series = call("chart", {"symbol": sym})
                 assert series["tape"]["date"] == SESSION and series["review"]["levels"]
                 data["companies"][sym] = dict(
-                    bars=[[d, c, v, o, h, l] for d, c, v, _, o, h, l in bars[-40:]],
+                    bars=[[d, c, v, o, h, low] for d, c, v, _, o, h, low in bars[-40:]],
                     levels=series["review"]["levels"],
                     setup=series["review"]["facts"]["setup"],
                     side=series["review"]["facts"]["side"],
@@ -237,7 +237,7 @@ def html(data):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Swing watch · Chat with Fundamentals</title>
+<title>Swing Hunter · Chat with Fundamentals</title>
 <style>body{{margin:0;background:#101010;color:#eee}}main{{max-width:1260px;margin:auto;padding:clamp(12px,3vw,42px)}}{css}</style>
 </head>
 <body><main id="preview"></main><noscript>Enable JavaScript to explore this offline sample.</noscript>

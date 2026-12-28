@@ -67,9 +67,25 @@ def exercise(page, folder, url):
     node(".event-dot").first.click()
     expect(node(".catalyst-list a").first).to_be_visible()
     button("close").click()
-    node(".zones").click()
+    levels = node(".zones[data-count]")
+    levels.wait_for()
+    assert int(levels.get_attribute("data-count")) > 2
+    assert int(levels.get_attribute("data-shown")) > 0
+    levels.click()
     expect(node("#modalHeading")).to_have_text("Support and resistance")
+    expect(node(".sr-row")).to_have_count(int(levels.get_attribute("data-count")))
+    node("#srGrade").select_option("2")
+    expect(node("#srGrade")).to_have_value("2")
+    assert not node('.sr-row:not([data-strength="Major"])').filter(
+        has_text="On chart"
+    ).count()
+    node("#srGrade").select_option("0")
+    previous = int(levels.get_attribute("data-shown"))
+    node("#srDense").check()
+    expect(node("#srDense")).to_be_checked()
+    assert int(levels.get_attribute("data-shown")) >= previous
     button("toggleZones").click()
+    expect(levels).to_have_attribute("data-shown", "0")
     expect(node(".zones")).to_have_attribute("aria-pressed", "false")
     chart = node("#brief-plot #chart")
     chart.click(button="right", position={"x": 180, "y": 61})

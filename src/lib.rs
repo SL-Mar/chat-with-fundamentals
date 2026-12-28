@@ -107,6 +107,7 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
     match op {
         "data"|"fx" if std::env::var_os("CWF_EXAMPLE").is_some()=>Err("External data is disabled in this practice session."),
         "compare" => sdk::compare(decode(input)?,chrono::Utc::now().with_timezone(&chrono_tz::Europe::Paris).date_naive()),
+        "levels" => technical::study(decode(input)?),
         "context" => tokio::task::spawn_blocking(move||technical::context(decode(input)?))
             .await.map_err(|_|"Chart context interrupted.")?,
         "preferences" => {

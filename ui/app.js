@@ -399,7 +399,7 @@
     return panel(
       "Sector heatmap",
       `<div class="pad stack">
-      <div class="spread"><p>Equal-weight returns · ${esc(b.date)} · Select a sector to see its stocks.</p>
+      <div class="spread"><p>${days}D equal-weight returns · ${esc(b.date)} · Select a sector</p>
       ${btn("sector", "All sectors", "", current ? "link" : "active")}</div>
       <div class="tiles">${groups
         .map(
@@ -686,7 +686,7 @@
       <div class="periods">${[22, 63, 120, 252].map((v, i) => `<button data-period="${v}">${["1M", "3M", "6M", "1Y"][i]}</button>`).join("")}
       <button data-expand title="Expand chart" aria-label="Expand chart" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="16" height="16" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
       <div class="studies">
-        <b>1D</b>${study(20, "SMA 20 " + fmt(t.sma20, n))}${study(50, "SMA 50 " + fmt(t.sma50, n))}${study("vol", "Vol.")}${levels ? study("levels", "Levels") : ""}${alerts.zones()}${alerts.button()}
+        <b>1D</b>${study(20, "SMA 20 " + fmt(t.sma20, n))}${study(50, "SMA 50 " + fmt(t.sma50, n))}${study("vol", "Vol.")}${levels ? study("levels", "Plan") : ""}${alerts.zones()}${alerts.button()}
       </div>
       <div id="reading" class="candle-info"></div>
       <div id="chart" role="img" aria-label="Daily prices, volume and moving averages for ${esc(symbol)}"></div>
@@ -954,13 +954,23 @@
       if (current !== focus || page !== "company") return;
       const lines = [current + " · " + stock.tape.date];
       for (const field of ["support", "resistance"]) {
-        const level = levels[field];
+        const near = (levels.levels || []).filter((l) => l.kind === field).slice(0, 3);
         lines.push(
           (field === "support" ? "Support" : "Resistance") +
             " · " +
-            (level
-              ? fmt(level.price, stock.tape.close < 1 ? 4 : 2) + " · " + level.dates.length + " tests"
-              : "No repeated level"),
+            (near.length
+              ? near
+                  .map(
+                    (l) =>
+                      fmt(l.price, stock.tape.close < 1 ? 4 : 2) +
+                      " (" +
+                      l.strength +
+                      ", " +
+                      l.dates.length +
+                      (l.dates.length === 1 ? " test)" : " tests)"),
+                  )
+                  .join(", ")
+              : "No confirmed level"),
         );
       }
       lines.push(levels.problem || "Select S/R to see the pivot dates and the calculation.");

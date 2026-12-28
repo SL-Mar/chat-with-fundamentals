@@ -112,7 +112,7 @@ window.cwfPreview = (host, inApp = false) => {
         );
     host.innerHTML = `<div class="replay">
      <div class="mast"><div class="wordmark">${logo}<strong>Chat with Fundamentals</strong></div><div class="fiction">Fictional data · ${date(snapshot.date)} ${snapshot.date.slice(0, 4)}</div></div>
-     <div class="controls"><div><h1>Swing watch</h1><p>${names.length} US symbols · Daily closes</p></div>
+     <div class="controls"><div><h1>Swing Hunter</h1><p>${names.length} US symbols · Daily closes</p></div>
        <div class="switches"><div class="toggle" role="group" aria-label="Direction">${tab("side", "longs", "Longs", side)}${tab("side", "shorts", "Shorts", side)}</div>
        <div class="toggle" role="group" aria-label="Return period">${tab("days", 5, "5 sessions", period)}${tab("days", 21, "21 sessions", period)}</div></div>
      </div>

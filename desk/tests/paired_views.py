@@ -203,8 +203,8 @@ def exercise(exe, folder, photos):
             check_icons(phone, True)
             remove(phone, "FX & macro", True)
             assert phone.locator(".stock-row").count() == 5
-            assert phone.locator(".view-name").inner_text() == "Swing watch"
-            remove(phone, "Swing watch", True)
+            assert phone.locator(".view-name").inner_text() == "Swing Hunter"
+            remove(phone, "Swing Hunter", True)
             phone.locator(".chat-welcome").wait_for()
             pc.reload()
             pc.locator("#compose").wait_for()
@@ -215,7 +215,7 @@ def exercise(exe, folder, photos):
             pc.locator("[data-act=cloneView]").click()
             pc.locator("#viewList .view-entry").nth(1).wait_for()
             pc.locator(".view-name").click()
-            pc.locator("#viewTitle").fill("Swing watch")
+            pc.locator("#viewTitle").fill("Swing Hunter")
             pc.locator("[data-act=nameView]").click()
             badges = pc.locator("#viewList .copy-id")
             badges.nth(1).wait_for()
@@ -223,7 +223,7 @@ def exercise(exe, folder, photos):
             tags = badges.all_inner_texts()
             assert len(set(tags)) == 2
             active_tag = pc.locator("#viewList .current .copy-id").inner_text()
-            assert pc.locator(".view-name").inner_text() == "Swing watch " + active_tag
+            assert pc.locator(".view-name").inner_text() == "Swing Hunter " + active_tag
             phone.reload()
             phone.locator("#compose").wait_for()
             phone.locator("#railShow").click()
@@ -238,14 +238,14 @@ def exercise(exe, folder, photos):
             if photos:
                 pc.screenshot(path=str(photos / "duplicates.png"))
                 phone.screenshot(path=str(photos / "duplicates-phone.png"))
-            remove(pc, "Swing watch " + next(t for t in tags if t != active_tag), True)
+            remove(pc, "Swing Hunter " + next(t for t in tags if t != active_tag), True)
             assert badges.count() == 0
-            assert pc.locator(".view-name").inner_text() == "Swing watch"
+            assert pc.locator(".view-name").inner_text() == "Swing Hunter"
             assert (
                 pc.locator(".view-head .view-delete").get_attribute("aria-label")
-                == "Delete View “Swing watch”"
+                == "Delete View “Swing Hunter”"
             )
-            remove(pc, "Swing watch", True)
+            remove(pc, "Swing Hunter", True)
             pc.locator(".chat-welcome").wait_for()
             assert not errors, errors[:2]
             browser.close()

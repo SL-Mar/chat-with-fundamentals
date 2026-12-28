@@ -57,12 +57,12 @@ window.cwfAlerts = function ({ api, esc, fmt, say, safely, btn, popup, gain }) {
   }
   const button = () =>
     `<button type="button" class="track-price" aria-pressed="false" title="Place an alert on a future daily close"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="15" height="15"><path d="M4 13c1-1 1-3 1-5a5 5 0 0 1 10 0c0 2 0 4 1 5l1 1H3zM8 16q2 3 4 0"/></svg> Track</button>`;
-  function bind(node, chart, series, symbol, tape, track, bars) {
-    if (!track || !tape?.date || !(tape.close > 0)) return () => {};
+  function bind(node, chart, series, symbol, tape, track, bars, interval = "1D") {
     const tv = window.LightweightCharts;
     const daily = bars?.length
-      ? window.cwfDaily({ api, esc, fmt, popup, btn, gain }, node, chart, series, symbol, bars)
+      ? window.cwfDaily({ api, esc, fmt, popup, btn, gain }, node, chart, series, symbol, bars, interval)
       : null;
+    if (!track || !tape?.date || !(tape.close > 0)) return () => daily?.remove();
     const digits = symbol.endsWith(".FOREX") ? 5 : tape.close < 1 ? 4 : 2;
     const layer = document.createElement("div");
     node.classList.add("alert-host");
