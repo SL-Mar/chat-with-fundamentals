@@ -35,7 +35,11 @@ computer and opens your default browser. Keep its private address to yourself.
 Try the offline demo first. No accounts or model installation required.
 Choose Use your own data to save a personal EODHD key. Type a ticker such as
 AF.PA or AAPL.US into Chat and review the cost of a daily price import.
-Market-wide screens require a separate local archive.
+Full-universe momentum screens require a separate local archive.
+
+Try “What are the five biggest French caps?” Review the Paris listing filter
+and estimated credits before running the EODHD lookup. For other questions,
+Ask data uses Ollama locally or offers an optional reviewed OpenRouter call.
 
 An OpenRouter key is optional. Type a layout request and select AI View.
 Try “Build a daily and weekly AAPL.US chart with the latest headlines.”

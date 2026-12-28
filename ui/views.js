@@ -114,6 +114,20 @@ window.cwfViews = function (env) {
     ...props,
   });
   const sdk = window.cwfSDK(env, block);
+  const marketChat = window.cwfMarket(env, async (name, symbols) => {
+    const program = {
+      name: name.slice(0, 52),
+      blocks: [block("watchlist", { symbols }), block("candles", { symbols: [] })],
+    };
+    const out = await api("views", { action: "save", program, id: 0, rev: 0 });
+    items = out.items;
+    sidebar();
+    enter(
+      items.find((v) => v.id === out.saved),
+      symbols[0],
+      "Saved the tickers from your lookup.",
+    );
+  });
   async function buildComparison(q) {
     const p = sdk.compile(q);
     if (!p) return false;
@@ -264,7 +278,7 @@ window.cwfViews = function (env) {
     return `<form class="composer ${landing ? "landing" : ""}" id="compose">
    <textarea rows="${landing ? 2 : 1}" maxlength="850" aria-label="Ask CWF" placeholder="${landing ? "Ask about a stock or describe a View…" : "Change this View or ask about a stock…"}">${esc(inputDraft)}</textarea>
    <div class="spread">${landing ? btn("blockPicker", "＋ Block", "", "ghost") : btn("blockPicker", "＋", "", "ghost")}
-   ${landing ? `<small class="engine">${esc(model() || "Local tools")}</small>` : ""}
+   ${landing ? (env.setup.state().canConfigure ? btn("askMarket", "Ask data", "", "ghost market-prompt") : `<small class="engine">${esc(model() || "Local tools")}</small>`) : ""}
    ${env.setup.state().coders?.length ? btn("cloudView", "AI View", "", "coder-trigger") : ""}
    <button type="submit" class="send" aria-label="Send request" ${designing ? "disabled" : ""}>${designing ? "…" : "↑"}</button></div></form>`;
   }
@@ -593,6 +607,7 @@ window.cwfViews = function (env) {
     if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
       throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
     if (await buildComparison(q)) return;
+    if (i < 0 && (await marketChat.ask(q, selected))) return;
     const base = active;
     const scan = q.match(
       /^(?:ask (?:the )?scanner|scan(?:ner)?|pick (?:me )?(?=(?:\d|one|two|three|four|five)))\s*[:\s]\s*(.+)$/i,
@@ -1832,6 +1847,8 @@ window.cwfViews = function (env) {
       case "home":
         enterHome();
         return;
+      case "askMarket":
+        return marketChat.ask($("#compose textarea").value.trim(), selected, true);
       case "openPreview": {
         popup("Interactive demo", `<div id="preview" data-connected="${connected() ? "yes" : "no"}"></div>`);
         window.cwfPreview($("#preview"), true);
@@ -2079,6 +2096,7 @@ window.cwfViews = function (env) {
     summary,
     briefingNews,
     buildComparison,
+    askMarket: marketChat.ask,
     load,
     facts,
     fundamentals,

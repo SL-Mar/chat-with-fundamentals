@@ -79,14 +79,26 @@ Each provider is optional. The **Settings → Manage keys** dialog saves, replac
 
 | Provider | Used for | Private file on Linux |
 | --- | --- | --- |
-| [EODHD](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis) | Requested imports of prices, accounts and headlines | `~/.config/cwf/eodhd.key` |
-| [OpenRouter](https://openrouter.ai/settings/keys) | Custom View generation after review | `~/.config/cwf/openrouter.key` |
+| [EODHD](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis) | Reviewed data imports and EODHD MCP questions | `~/.config/cwf/eodhd.key` |
+| [OpenRouter](https://openrouter.ai/settings/keys) | Custom Views and data planning after review | `~/.config/cwf/openrouter.key` |
 
 Saved keys are unencrypted files with mode `0600`. CWF refuses symlinks, hard links and files open to other users. For an isolated workspace with `CWF_HOME` set, both files live in that directory. The import dialog can also accept a temporary EODHD key. The browser sends the password input to the local Rust process. Saved values are never sent back to the interface, the View database or model prompts. Keep credentials and personal information out of Chat.
 
-**OpenRouter** receives one prompt plus the active market and existing block settings, including symbols, for each confirmed request. The dialog shows the input before sending it. Layout titles, note contents, holdings, journal records, stored prices and chat history are excluded from the automatic context. OpenRouter and its selected provider process the approved input remotely. Choose [Qwen3 Coder](https://openrouter.ai/qwen/qwen3-coder) or [GPT‑5.4 Mini](https://openrouter.ai/openai/gpt-5.4-mini) at review. Check current pricing on the model pages. CWF requests [structured output](https://openrouter.ai/docs/guides/features/structured-outputs), blocks automatic retries and validates the result against the [View SDK](docs/VIEW-SDK.md). A declined or failed request leaves the previous View intact. A provider may bill for a response even if it fails validation.
+**OpenRouter** for **AI View** receives one prompt plus the active market and existing block settings, including symbols, for each confirmed request. The dialog shows the input before sending it. Layout titles, note contents, holdings, journal records, stored prices and chat history are excluded from the automatic context. OpenRouter and its selected provider process the approved input remotely. Choose [Qwen3 Coder](https://openrouter.ai/qwen/qwen3-coder) or [GPT‑5.4 Mini](https://openrouter.ai/openai/gpt-5.4-mini) at review. Check current pricing on the model pages. CWF requests [structured output](https://openrouter.ai/docs/guides/features/structured-outputs), blocks automatic retries and validates the result against the [View SDK](docs/VIEW-SDK.md). A declined or failed request leaves the previous View intact. A provider may bill for a response even if it fails validation.
 
-Key management and OpenRouter inference are desktop-only. Practice sessions cannot call the paid coder. Set `CWF_NO_MODEL=1` to disable both local and hosted inference. Market briefings, company questions, scanner analysis and AI appraisals remain local.
+Key management and OpenRouter inference are desktop-only. Practice sessions cannot call the paid coder. Set `CWF_NO_MODEL=1` to disable both local and hosted inference. Market briefings, analysis of loaded accounts, scanner analysis and AI appraisals remain local.
+
+### Ask a market question
+
+Try **What are the five biggest French caps?** in desktop Chat. A direct rule proposes the [stock screener](https://eodhd.com/financial-apis/stock-market-screener-api) on Paris listings, sorted by market capitalization. This is a listing venue filter, so it can include foreign issuers. Check the venue, metric and filters before approving the lookup. A table shows the returned symbols, companies, values, units and retrieval time. The retrieval time describes the request. Individual data points can be older.
+
+For other questions use **Ask data**. Examples include “Which five US technology stocks have the highest dividend yield?”, “What was the last dividend for MC.PA?” and “Show annual inflation in France for the latest five observations.” You can ask the same kinds of questions in the main Chat. Use **AI View** when you want a layout.
+
+- CWF supports one read per question through [EODHD MCP](https://eodhd.com/lp/eodhd-mcp-server). The nine supported tools cover screening, instrument search, daily prices, dividends, splits, news, earnings dates, company highlights and valuation, and selected macro series. Coverage varies by plan. Some tools make multiple upstream calls. Credit estimates are shown before confirmation.
+- Simple market-cap rankings work without a model. Other questions use the selected local Ollama model. With OpenRouter configured, **Ask data** offers a hosted planner. Only the approved question, current date, active market, selected symbol and tool instructions go to the model. The lookup requires separate approval. Market data stays out of hosted inference.
+- The Rust client validates the proposed parameters, checks the tool against EODHD's catalog and sends the reviewed arguments using the saved key. Provider errors leave the workspace intact. Check usage before retrying an interrupted request.
+- **Explain locally** uses the selected local model to interpret a result. Verify its interpretation against the returned figures. A result containing up to ten symbols can be saved as a watchlist with a linked chart. It keeps those symbols until edited. Reopening it never repeats the screen.
+- The offline demo and paired phone cannot start MCP requests. Market-wide momentum rankings in Swing Hunter still use the separate daily archive.
 
 ### Review market data costs
 
@@ -95,6 +107,10 @@ Key management and OpenRouter inference are desktop-only. Practice sessions cann
 | Daily [prices](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) | 1 per symbol |
 | [Financials](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds) or ETF holdings | 10 per symbol |
 | [Headlines](https://eodhd.com/financial-apis/stock-market-financial-news-api) or sector search | 5 per request |
+| MCP instrument search, prices, dividends, splits or earnings calendar | 1 per lookup |
+| MCP news or market screening | 5 per lookup |
+| MCP macro indicator | 10 per lookup |
+| MCP company highlights and valuation | 20 estimated for general information and selected sections |
 | [SPY five-minute history](https://eodhd.com/financial-apis/intraday-historical-data-api) | 5 per request |
 
 Check [current limits](https://eodhd.com/financial-apis/api-limits) and your data rights. Opening a View reads local data. Updating a paid source requires confirmation. Missing news means there is no cached coverage for that symbol. It says nothing about whether an event occurred. A date accompanies each available headline.

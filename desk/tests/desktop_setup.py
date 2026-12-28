@@ -51,6 +51,7 @@ def run(browser, exe, folder, photos):
         errors = []
         calls = []
         data = []
+        reads = []
         page.on("pageerror", lambda e: errors.append(type(e).__name__))
 
         def isolate(route):
@@ -60,6 +61,34 @@ def run(browser, exe, folder, photos):
                 return route.abort()
             if r.url.endswith("/api/models"):
                 return route.fulfill(json=[])
+            if r.url.endswith("/api/market_read"):
+                reads.append(r.post_data_json)
+                return route.fulfill(
+                    json={
+                        "title": "Top 5 by market cap",
+                        "scope": "Paris (.PA) listings, regardless of headquarters",
+                        "name": "stock_screener",
+                        "unit": "EUR",
+                        "note": "Test data",
+                        "retrieved": "2026-01-08 10:00 UTC",
+                        "columns": ["Company", "Market cap", "Sector"],
+                        "rows": [
+                            {
+                                "ticker": f"EX{i}.PA",
+                                "cells": [
+                                    f"Example {i}",
+                                    (10 - i) * 10**9,
+                                    "Industrials",
+                                ],
+                            }
+                            for i in range(1, 6)
+                        ],
+                    }
+                )
+            if r.url.endswith("/api/market_plan") and r.post_data_json.get("confirmed"):
+                return route.fulfill(
+                    status=400, json={"error": "No paid planner calls in this test"}
+                )
             if r.url.endswith("/api/data"):
                 data.append(1)
                 return route.abort()
@@ -138,6 +167,48 @@ def run(browser, exe, folder, photos):
         page.reload()
         expect(el("#connection")).to_contain_text("Import data")
         prompt = el("#compose textarea")
+        for wording in (
+            "the 5 biggest french cap",
+            "What are the five largest French companies by market capitalization?",
+            "Les 5 plus grosses capitalisations françaises",
+        ):
+            prompt.fill(wording)
+            prompt.press("Enter")
+            expect(el("#market-run")).to_be_visible()
+            expect(el(".market-answer")).to_contain_text("Paris (.PA)")
+            expect(el(".market-answer pre")).to_contain_text(
+                "market_capitalization.desc"
+            )
+            expect(el(".market-answer")).to_contain_text("5 estimated API credits")
+            button("close").click()
+            assert not reads and not calls and not data
+        prompt.fill("What was French inflation in 2023?")
+        button("askMarket").click()
+        expect(el("#plan-market")).to_be_visible()
+        expect(el(".market-answer")).to_contain_text("One paid model request")
+        button("close").click()
+        assert not reads and not data
+        prompt.fill("the 5 biggest french cap")
+        prompt.press("Enter")
+        expect(el("#market-run")).to_be_visible()
+        shot("market-review")
+        el("#market-run").click()
+        expect(el(".market-symbol")).to_have_count(5)
+        expect(el(".market-scroll")).to_contain_text("9.00 B")
+        expect(el(".market-answer")).to_contain_text("EUR")
+        assert len(reads) == 1 and reads[0]["confirmed"] and reads[0]["units"] == 5
+        assert reads[0]["query"]["subject"] == "PA" and reads[0]["query"]["limit"] == 5
+        for width, height in [(1366, 768), (390, 844), (320, 640)]:
+            page.set_viewport_size({"width": width, "height": height})
+            shot("market-results-" + str(width))
+            assert el(".market-scroll").evaluate("n=>n.scrollWidth<=n.clientWidth+1")
+            assert el("dialog").evaluate("n=>n.scrollWidth<=n.clientWidth+1")
+        page.set_viewport_size({"width": 1366, "height": 768})
+        button("close").click()
+        print(
+            "PASS French and English market-cap routing, exact lookup, cost and hosted approval, mobile results",
+            flush=True,
+        )
         prompt.fill("AF.PA")
         prompt.press("Enter")
         expect(el("#kind")).to_have_value("prices")
@@ -229,6 +300,17 @@ def run(browser, exe, folder, photos):
             flush=True,
         )
         button("close").click()
+        prompt.fill("top 5 French market caps")
+        prompt.press("Enter")
+        el("#market-run").click()
+        el("#market-save").click()
+        expect(el('[data-kind="watchlist"]')).to_have_count(1)
+        expect(el('[data-kind="candles"]')).to_have_count(1)
+        assert not data and not errors and len(reads) == 2
+        print(
+            "PASS save screener response as linked watchlist without a data purchase",
+            flush=True,
+        )
         el("#status").click()
         button("quitCwf").click()
         expect(el("h1")).to_have_text("CWF closed")

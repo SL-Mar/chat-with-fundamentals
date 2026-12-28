@@ -1,0 +1,100 @@
+.market-answer {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+#modal:has(.market-answer) {
+  width: min(94vw, 710px);
+}
+#modal:has(.market-answer) > .stack {
+  min-width: 0;
+}
+.market-answer small {
+  line-height: 1.55;
+}
+.market-answer pre,
+.market-question {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  max-height: 25vh;
+  overflow-y: auto;
+  border-radius: 8px;
+  background: #171717;
+  border: 1px solid #343434;
+  margin: 0;
+}
+.market-scroll {
+  overflow: auto;
+  max-height: 50vh;
+  min-width: 0;
+}
+.market-scroll table {
+  font-size: 13px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.market-scroll :is(td, th) {
+  padding: 8px;
+  text-align: left;
+}
+.market-scroll th {
+  text-transform: capitalize;
+}
+.market-scroll td {
+  white-space: normal;
+  min-width: 72px;
+}
+.market-scroll td:first-child {
+  min-width: 0;
+}
+.market-scroll strong {
+  white-space: nowrap;
+  color: #85d9b8;
+}
+.market-scroll .market-symbol {
+  font-size: inherit;
+  padding: 0;
+}
+.composer .market-prompt {
+  margin-left: auto;
+  color: #b5cce6;
+  white-space: nowrap;
+}
+.market-sector {
+  display: none;
+}
+@media (max-width: 520px) {
+  .market-ranks tr > :last-child {
+    display: none;
+  }
+  .market-ranks .market-sector {
+    display: block;
+    font-size: 11px;
+    color: #aaa;
+    line-height: 1.2;
+    margin-top: 3px;
+  }
+  .market-ranks :is(td, th):nth-child(3) {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .market-ranks th:nth-child(4) {
+    white-space: normal;
+  }
+  .market-ranks td:nth-child(2) {
+    min-width: 0;
+  }
+
+  .market-scroll :is(td, th) {
+    padding: 7px 4px;
+    font-size: 12px;
+  }
+  .market-scroll td {
+    min-width: 60px;
+  }
+  .composer .market-prompt {
+    font-size: 12px;
+    padding: 4px;
+  }
+}

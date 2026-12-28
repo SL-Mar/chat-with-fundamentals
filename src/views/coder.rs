@@ -20,7 +20,7 @@ pub(crate) struct Request {
     confirmed: bool,
 }
 
-fn sensitive(text: &str) -> bool {
+pub(crate) fn sensitive(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     [
         "sk-or-",
@@ -67,6 +67,37 @@ impl Request {
         }
         Ok(json!({"request":self.question,"area":self.area,"current":current}))
     }
+}
+
+pub(crate) async fn market_plan(
+    c: &Client,
+    model: &str,
+    guide: &str,
+    input: Value,
+    schema: Value,
+) -> Check<Value> {
+    if !MODELS.contains(&model) {
+        return Err("Choose a supported market planner.");
+    }
+    let key = credential::coder().ok_or("Set up OpenRouter in Settings first.")?;
+    let payload = json!({"model":model,"stream":false,"max_tokens":800,
+        "provider":{"require_parameters":true,"allow_fallbacks":false,"data_collection":"deny"},
+        "messages":[{"role":"system","content":guide},{"role":"user","content":input.to_string()}],
+        "response_format":{"type":"json_schema","json_schema":{"name":"market_query","strict":true,"schema":schema}}});
+    let reply = receive(
+        c.post(ENDPOINT)
+            .timeout(Duration::from_secs(60))
+            .bearer_auth(key.as_str())
+            .json(&payload),
+        64000,
+    )
+    .await?;
+    let choice = &reply["choices"][0];
+    if choice["finish_reason"] != "stop" || !choice["message"]["refusal"].is_null() {
+        return Err("The planner did not finish. No market data requested.");
+    }
+    serde_json::from_str(choice["message"]["content"].as_str().unwrap_or_default())
+        .map_err(|_| "Invalid market plan. No market data requested.")
 }
 
 fn body(model: &str, preview: &Value) -> Value {

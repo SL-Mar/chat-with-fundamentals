@@ -8,6 +8,7 @@ pub mod data;
 mod fx;
 mod hourly;
 mod invalidation;
+mod market;
 mod narrative;
 mod news;
 mod pairs;
@@ -130,6 +131,20 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             let change:credential::Change=decode(input)?;
             change.apply()?;
             Ok(providers(&state))
+        }
+        "market_plan" => {
+            if !desktop_access(&state) {return Err("Ask market questions in your desktop session.");}
+            let hosted=input["hosted"]==true;
+            if hosted&&!coder_access(&state) {return Err("OpenRouter is disabled in this session.");}
+            let _slot=if input.get("query").is_some_and(|q|q.is_object()){None}
+                else if hosted{Some(state.coding.try_acquire().map_err(|_|"Another planner request is in progress.")?)}
+                else{Some(state.generation.try_acquire().map_err(|_|"The local model is busy.")?)};
+            market::plan(&state.client,decode(input)?).await
+        }
+        "market_read" => {
+            if !desktop_access(&state) {return Err("Market data requests are disabled here.");}
+            let _slot=state.downloads.try_acquire().map_err(|_|"A download is in progress.")?;
+            market::execute(&state.client,decode(input)?).await
         }
         "view_coder" => {
             if !coder_access(&state) {return Err("OpenRouter is disabled in this session.");}

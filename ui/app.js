@@ -354,7 +354,7 @@
  <div class="actions">${btn("models", "Refresh models")}<span class="muted">127.0.0.1 · port 11434</span></div>
  <details><summary>What the models can see</summary>
  <p>Local Ollama uses the current question and selected records, filters or market signals. View generation uses your request and layout. Journal entries and private note contents stay out of automatic context.</p>
- <p>The optional OpenRouter coder only receives the prompt and layout fields you review. No automatic cloud inference. Keep sensitive information out of prompts.</p></details>
+ <p>OpenRouter receives the prompt and context you review. EODHD receives the lookup parameters you approve. No automatic cloud inference. Keep sensitive information out of prompts.</p></details>
  <label class="check"><input id="keep" type="checkbox" ${keep ? "checked" : ""} ${db ? "" : "disabled"}>Remember my data in this browser</label>
  <p>Imported data is stored unencrypted in this browser profile. Keys and conversations are excluded. ${shared ? "Paris and US plans, tracked trends and watchlists are stored separately on the PC. A paired phone can access them when configured. Clearing this checkbox keeps these records." : "This option also stores plans in this browser. Each port has its own storage."}</p>
  <p>Saved Views and data explicitly cached by their blocks stay on this computer, separate from browser storage.</p><p>Scheduled briefings stay in CWF’s private folder, independently of this browser. Both times follow Paris time. Prices come from the latest close.</p>
@@ -976,6 +976,7 @@
       throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
     if (sending) return;
     if (await views.buildComparison(q)) return;
+    if (await views.askMarket(q, focus, false, true)) return;
     if (/^((ask (the )?)?scan(ner)?\b|pick (me )?(\d|one|two|three|four|five)\b)/i.test(q))
       return startScanner(q.replace(/^(ask (the )?)?scan(ner)?\s*[: ]?\s*/i, ""));
     if (
