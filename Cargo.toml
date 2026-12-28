@@ -26,6 +26,7 @@ zeroize = "1"
 roxmltree = "0.21.3"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 

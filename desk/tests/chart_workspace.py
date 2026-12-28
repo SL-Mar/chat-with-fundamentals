@@ -370,6 +370,7 @@ def check_live(page, url):
     })()""")
     page.goto(url + "/brief")
     node = page.locator
+    expect(node("#connection")).to_have_text("EODHD key found")
     trigger = node(".live-trigger")
     trigger.click()
     expect(node("[data-start-live]")).to_be_visible()
@@ -388,6 +389,12 @@ def check_live(page, url):
     saved_quote = node(".price-head .quote").inner_text()
     page.evaluate("emit({state:'waiting'})")
     expect(strip).to_contain_text("No trades received")
+    expect(node(".socket-rtt")).to_have_text("Checking socket…")
+    page.evaluate("emit({state:'waiting',socket:{rttMs:165,checkedAt:Date.now()}})")
+    expect(node(".socket-rtt")).to_have_text("Ping 165 ms")
+    expect(node(".event-age")).to_have_count(0)
+    page.evaluate("emit({state:'waiting',socket:{rttMs:165,checkedAt:Date.now()-16000}})")
+    expect(node(".socket-rtt")).to_have_text("Checking socket…")
     assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
     page.evaluate("""() => {
         window.tick = {state:'trade',start:Date.now()-4000,price:98,size:23,
@@ -457,11 +464,17 @@ def check_live(page, url):
     expect(node(".minute-values")).to_contain_text("C 97.00")
     expect(node(".minute-values")).to_contain_text("Vol 2")
     expect(strip).to_contain_text("Vol 102")
-    page.evaluate("emit({...tick,t:Date.now()-90000})")
+    # Let the price cross 60 seconds with no new chart frame.
+    page.evaluate("emit({...tick,t:Date.now()-59250,socket:{checkedAt:Date.now(),rttMs:91}})")
     expect(strip).to_contain_text("Last trade")
+    expect(node(".event-age")).to_contain_text("1m")
+    expect(node(".socket-rtt")).to_have_text("Ping 91 ms")
+    expect(node(".switch-feed")).to_be_visible()
     expect(node("#reading")).to_contain_text("Partial")
     page.evaluate("emit({state:'reconnecting'})")
     expect(strip).to_contain_text("will restart")
+    expect(node(".event-age")).to_have_count(0)
+    expect(node(".socket-rtt")).to_have_count(0)
     expect(node(".price-head .quote")).to_have_text(saved_quote)
     assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
     page.evaluate("emit({...tick,t:Date.now()})")
@@ -535,6 +548,11 @@ def check_live(page, url):
     }""")
     expect(node(".minute-idle")).to_contain_text("already 15m 00s old")
     expect(node(".event-age")).to_contain_text("15m")
+    page.evaluate("emit({...prior,socket:{checkedAt:Date.now(),rttMs:180}})")
+    expect(node(".socket-rtt")).to_have_text("Ping 180 ms")
+    assert node(".event-age").get_attribute("data-price-time") == str(page.evaluate("prior.t"))
+    expect(node(".event-age")).to_contain_text("15m")
+    expect(strip).to_have_class("live-strip quiet")
     expect(strip).to_contain_text("Last trade 98.00")
     expect(node(".switch-feed")).to_contain_text("Switch to midpoint")
     expect(node(".minute-values")).to_have_attribute("data-time", "")
@@ -558,7 +576,11 @@ def check_live(page, url):
     expect(node(".minute-idle")).to_be_hidden()
     assert page.evaluate("window.historyCalls.length") == 2
     assert len(page.evaluate("window.subs")) == stream_count
-    page.evaluate("emit({...tick,t:Date.now(),received:Date.now()})")
+    page.evaluate("emit({...tick,t:Date.now(),received:Date.now(),socket:{unverified:true}})")
+    expect(node(".socket-rtt")).to_have_text("Ping unconfirmed")
+    expect(node(".event-age")).to_contain_text("ago")
+    expect(strip).to_have_class("live-strip")
+    print("PASS independent price age, ping, loss of confirmation and reconnect", flush=True)
     expect(strip).to_contain_text("Vol 102")
     expect(node(".minute-values")).to_contain_text("C 97.00")
     expect(node(".switch-feed")).to_have_count(0)
@@ -593,7 +615,7 @@ def check_live(page, url):
     expect(node(".minute-recent")).to_be_hidden()
     page.evaluate("""() => {
         const t=Date.now();
-        window.quote={state:'quote',t,bid:100,ask:100.02,bidSize:8,askSize:9,
+        window.quote={state:'quote',t,socket:{rttMs:172,checkedAt:t},bid:100,ask:100.02,bidSize:8,askSize:9,
             updates:1,mid:100.01,minutes:[{time:Math.floor(t/60000)*60,
             open:100.01,high:100.01,low:100.01,close:100.01,updates:1}]};
         emit(quote);
@@ -603,6 +625,8 @@ def check_live(page, url):
     expect(strip).to_contain_text("Bid 100.00 × 8")
     expect(strip).to_contain_text("Ask 100.02 × 9")
     expect(strip).to_contain_text("Spread 0.02")
+    expect(node(".socket-rtt")).to_have_text("Ping 172 ms")
+    expect(node(".event-age")).to_contain_text("ago")
     page.evaluate("""() => {
         Object.assign(quote,{t:quote.t+10,bid:100.03,ask:100.04,mid:100.035,updates:5});
         Object.assign(quote.minutes[0],{high:100.05,low:99.98,close:100.035,updates:5});

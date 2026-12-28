@@ -950,10 +950,22 @@ button.live-trigger {
 .minute-idle .minute-recent {
   margin-top: 6px;
 }
-.live-strip .event-age {
+.live-strip .socket-rtt {
+  font-size: 11px;
+  white-space: nowrap;
   color: #ffd39d;
+  cursor: help;
+}
+.live-strip .socket-rtt[data-checked] {
+  color: #9bd8c5;
+}
+.live-strip .event-age {
+  color: #ceebf3;
   font-weight: 600;
   white-space: nowrap;
+}
+.live-strip.quiet .event-age {
+  color: #ffd39d;
 }
 .awaiting-price.show-minutes .minute-info:has(.minute-values[data-time=""]) {
   display: none;

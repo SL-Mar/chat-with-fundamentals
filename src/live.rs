@@ -1,5 +1,6 @@
 //! One explicit, transient trade subscription per local CWF workspace.
 //! Local clients receive chart values, feed status and an opaque transfer ID.
+mod heartbeat;
 mod quotes;
 mod slot;
 use crate::{
@@ -18,7 +19,7 @@ use std::collections::BTreeMap;
 use std::{convert::Infallible, time::Duration};
 use tokio::{
     sync::watch,
-    time::{interval, sleep, timeout},
+    time::{Instant, interval, sleep, timeout},
 };
 use tokio_tungstenite::{
     connect_async_with_config,
@@ -437,6 +438,11 @@ fn refusal(code: u64) -> &'static str {
     }
 }
 
+// A wedged write must not suspend the timeout checks in the read loop.
+async fn written(operation: impl Future<Output = Result<(), Error>>) -> bool {
+    matches!(timeout(Duration::from_secs(3), operation).await, Ok(Ok(())))
+}
+
 async fn pump<S>(
     mut socket: tokio_tungstenite::WebSocketStream<S>,
     feed: &Feed,
@@ -447,52 +453,68 @@ where
 {
     let mut subscribed = false;
     let mut window = StreamWindow::default();
+    let mut heartbeat = heartbeat::Heartbeat::new();
+    let auth_deadline = Instant::now() + Duration::from_secs(12);
     let mut flush = interval(Duration::from_millis(250));
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = false;
-    let mut ticks = 0;
-    let mut quiet = 0;
+    let mut refresh = Instant::now();
     loop {
         tokio::select! {
-            _=flush.tick()=>{
-                ticks+=1;
-                quiet+=1;
-                if !subscribed && ticks>=48{return "disconnect";}
-                if quiet>=240{return "disconnect";}
-                if quiet==100 && socket.send(Message::Ping(Bytes::new())).await.is_err(){return "disconnect";}
-                if subscribed && (dirty || ticks%16==0) {
-                    send(out,window.snapshot(feed));
-                    dirty=false;
+            _ = flush.tick() => {
+                let now = Instant::now();
+                if !subscribed {
+                    if now >= auth_deadline { return "disconnect"; }
+                    continue;
+                }
+                match heartbeat.poll(now) {
+                    Err(()) => return "disconnect",
+                    Ok(Some(ping)) => {
+                        if !written(socket.send(ping)).await { return "disconnect"; }
+                    }
+                    Ok(None) => {}
+                }
+                if dirty || now >= refresh {
+                    let mut frame = window.snapshot(feed);
+                    frame["socket"] = heartbeat.snapshot();
+                    send(out, frame);
+                    dirty = false;
+                    refresh = now + Duration::from_secs(4);
                 }
             }
-            msg=socket.next()=>{
-                let Some(Ok(msg))=msg else{return "disconnect";};
-                quiet=0;
-                match msg{
-                    Message::Close(_)=>return "disconnect",
-                    Message::Ping(_)=>{
-                        if socket.flush().await.is_err(){return "disconnect";}
+            msg = socket.next() => {
+                let Some(Ok(msg)) = msg else { return "disconnect"; };
+                match msg {
+                    Message::Close(_) => return "disconnect",
+                    Message::Ping(_) => {
+                        if !written(socket.flush()).await { return "disconnect"; }
                     }
-                    Message::Text(text)=>{
-                        let Ok(v)=serde_json::from_str::<Value>(&text) else {continue;};
-                        if let Some(code)=v["status_code"].as_u64(){
+                    Message::Pong(payload) => {
+                        dirty |= heartbeat.acknowledge(&payload, Instant::now());
+                    }
+                    Message::Text(text) => {
+                        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue; };
+                        if let Some(code) = v["status_code"].as_u64().or_else(||v["status"].as_u64()) {
                             if code == 422 && v["message"] == "Symbols limit reached" {
                                 return "limit";
                             }
-                            if code!=200 {return refusal(code);}
+                            if code != 200 { return refusal(code); }
                             if !subscribed {
-                                window=StreamWindow::new(chrono::Utc::now().timestamp_millis());
-                                if socket.send(feed.subscribe()).await.is_err(){return "disconnect";}
-                                subscribed=true;
-                                status(out,"waiting");
+                                window = StreamWindow::new(chrono::Utc::now().timestamp_millis());
+                                if !written(socket.send(feed.subscribe())).await { return "disconnect"; }
+                                subscribed = true;
+                                status(out, "waiting");
+                                refresh = Instant::now() + Duration::from_secs(4);
                             }
                         } else if subscribed {
-                            let now=chrono::Utc::now().timestamp_millis();
-                            let tick=window.record(feed,&v,now);
-                            dirty |= tick.is_some();
+                            let now = chrono::Utc::now().timestamp_millis();
+                            if window.record(feed, &v, now).is_some() {
+                                heartbeat.observed_price();
+                                dirty = true;
+                            }
                         }
                     }
-                    _=>{}
+                    _ => {}
                 }
             }
         }
@@ -522,6 +544,35 @@ async fn connect(feed: &Feed, key: &str, out: &Out) -> &'static str {
             refusal(res.status().as_u16().into())
         }
         _ => "disconnect",
+    }
+}
+
+// Keep both retries available on long-lived charts after a stable connection.
+// The connection future (and its socket) is dropped before a retry starts.
+// Handshake and authorization are bounded well below the reset interval.
+async fn supervise<F>(out: &Out, mut open: impl FnMut() -> F)
+where
+    F: Future<Output = &'static str>,
+{
+    let mut retries = 0;
+    status(out, "connecting");
+    loop {
+        let start = Instant::now();
+        let result = open().await;
+        if result != "disconnect" {
+            status(out, result);
+            return;
+        }
+        if start.elapsed() >= Duration::from_secs(90) {
+            retries = 0;
+        }
+        if retries == 2 {
+            status(out, "disconnected");
+            return;
+        }
+        retries += 1;
+        status(out, "reconnecting");
+        sleep(Duration::from_secs(1 << retries)).await;
     }
 }
 
@@ -609,19 +660,9 @@ pub(crate) async fn start(req: Request) -> Response {
     let (out, rx) = watch::channel(Bytes::new());
     tokio::spawn(async move {
         tokio::select! {
-            _=out.closed()=>(),
-            _=guard.moved()=>status(&out, "moved"),
-            _=async{
-                for attempt in 0..3 {
-                    if attempt>0 {
-                        status(&out,"reconnecting");
-                        sleep(Duration::from_secs(1<<attempt)).await;
-                    }else{status(&out,"connecting");}
-                    let result=connect(&feed,&key,&out).await;
-                    if result!="disconnect" {status(&out,result);return;}
-                }
-                status(&out,"disconnected");
-            }=>()
+            _ = out.closed() => (),
+            _ = guard.moved() => status(&out, "moved"),
+            _ = supervise(&out, || connect(&feed, &key, &out)) => (),
         }
     });
     let body = stream::unfold(rx, |mut rx| async move {
@@ -904,6 +945,64 @@ mod tests {
         assert_eq!(fresh["minutes"][0]["low"], 11.5);
         assert_eq!(fresh["mid"], 11.5);
         assert_eq!(fresh["received"], now + 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consecutive_failures_back_off_and_stop_but_recovery_renews_retries() {
+        let (out, rx) = watch::channel(Bytes::new());
+        let start = Instant::now();
+        let mut attempts = Vec::new();
+        supervise(&out, || {
+            attempts.push(start.elapsed().as_secs());
+            let stable = attempts.len() == 3;
+            async move {
+                if stable {
+                    sleep(Duration::from_secs(90)).await;
+                }
+                "disconnect"
+            }
+        })
+        .await;
+        assert_eq!(attempts, [0, 2, 6, 98, 102]);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&rx.borrow()).unwrap()["state"],
+            "disconnected"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unanswered_socket_reconnects_once_and_stops_on_denial() {
+        let (out, rx) = watch::channel(Bytes::new());
+        let start = Instant::now();
+        let mut attempts = 0;
+        let feed = Feed::new("AF.PA").unwrap();
+        supervise(&out, || {
+            attempts += 1;
+            let number = attempts;
+            let out = out.clone();
+            let feed = &feed;
+            async move {
+                let (a, b) = tokio::io::duplex(8192);
+                let mut server = WebSocketStream::from_raw_socket(a, Role::Server, None).await;
+                let client = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
+                let msg = if number == 1 {
+                    json!({"status_code":200})
+                } else {
+                    json!({"status":403})
+                };
+                server.send(Message::text(msg.to_string())).await.unwrap();
+                pump(client, feed, &out).await
+            }
+        })
+        .await;
+        assert_eq!(attempts, 2);
+        assert!(
+            start.elapsed() >= Duration::from_secs(10) && start.elapsed() < Duration::from_secs(11)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&rx.borrow()).unwrap()["state"],
+            "denied"
+        );
     }
 
     #[tokio::test]

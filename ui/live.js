@@ -210,15 +210,33 @@ window.cwfLive = (() => {
       strip.hidden = false;
       strip.classList.toggle("quiet", error);
       strip.textContent = s;
+      strip.removeAttribute("title");
     }
     const field = (s, strong = false) => {
       const el = document.createElement(strong ? "b" : "span");
       el.textContent = s;
       return el;
     };
+    function socketLabel(socket) {
+      const label = field(socket?.unverified ? "Ping unconfirmed" : "Checking socket…");
+      label.className = "socket-rtt";
+      label.title = "Waiting for a matching reply from the EODHD WebSocket.";
+      if (Number.isFinite(socket?.rttMs) && Number.isFinite(socket.checkedAt)) {
+        label.dataset.checked = String(socket.checkedAt);
+        label.textContent = "Ping " + socket.rttMs + " ms";
+        label.title =
+          "EODHD socket round trip at " +
+          time.format(socket.checkedAt) +
+          " local time. Price age is shown separately.";
+      }
+      return label;
+    }
     function updateAge() {
       const age = strip.querySelector("[data-price-time]");
       if (age) age.textContent = elapsed(Date.now() - Number(age.dataset.priceTime)) + " ago";
+      // A stalled local stream must not leave the previous ping looking current.
+      const ping = strip.querySelector("[data-checked]");
+      if (ping && Date.now() - Number(ping.dataset.checked) >= 14000) ping.replaceWith(socketLabel(null));
     }
     function ageLabel(d) {
       const age = field("");
@@ -243,7 +261,7 @@ window.cwfLive = (() => {
       strip.hidden = false;
       strip.classList.add("quiet");
       strip.replaceChildren(
-        field(venue + " connected"),
+        field(venue),
         field((midpoint ? "Last midpoint " : "Last trade ") + price(d.value), true),
         field(time.format(d.t)),
         ageLabel(d),
@@ -266,9 +284,9 @@ window.cwfLive = (() => {
         side("Bid", d.bid, d.bidSize),
         side("Ask", d.ask, d.askSize),
         field("Spread " + price(d.ask - d.bid)),
+        ageLabel(d),
         field(time.format(d.t) + "." + String(d.t % 1000).padStart(3, "0") + " · " + venue),
       );
-      if (late) strip.append(ageLabel(d));
       strip.title =
         "Local quote time. Bid and ask show price × displayed size. Midpoint candles are indicative. The original chart uses saved executions.";
       minutes.update(d, late);
@@ -276,9 +294,9 @@ window.cwfLive = (() => {
     function trade(d) {
       const age = Math.max(0, Math.floor((Date.now() - d.t) / 1000));
       const late = age >= 60 || d.session === "closed";
-      const label = late ? "Last trade" : d.session === "extended" ? "Extended" : "Live";
+      const label = late ? "Last trade" : d.session === "extended" ? "Extended" : "Trade";
       const shown = pendingBar.update(d.bar);
-      minutes.update(d);
+      minutes.update(d, late);
       const n = d.bar?.trades;
       strip.hidden = false;
       strip.classList.toggle("quiet", late);
@@ -289,13 +307,13 @@ window.cwfLive = (() => {
       else observed.textContent = "Trade predates chart";
       strip.replaceChildren(
         field(label + " " + price(d.price), true),
+        ageLabel(d),
         field(qty(d.size) + (d.size === 1 ? " share · " : " shares · ") + time.format(d.t)),
         observed,
         field("Vol " + qty(d.volume)),
         field("VWAP " + price(d.vwap), true),
         field("since " + time.format(d.start) + " · " + venue),
       );
-      if (late) strip.append(ageLabel(d));
       strip.title =
         "Local time. Trade count, volume and VWAP cover the connected feed. Recent history is separate. Daily indicators and alerts use saved data.";
       if (late || !shown) {
@@ -346,10 +364,58 @@ window.cwfLive = (() => {
         if (node.isConnected && handle === session)
           void run(useDemo, useDemo && midpoint, undefined, !midpoint);
       };
-      ageTimer = setInterval(updateAge, 1000);
       let end = messages.disconnected,
         conflict = null,
-        waitingSince = 0;
+        waitingSince = 0,
+        latest = null;
+      function armTimeout(connecting) {
+        clearTimeout(timeoutId);
+        timeoutId = setTimeout(
+          () => {
+            if (handle === session) {
+              stop();
+              show("CWF stopped responding. Select Live to reconnect.", true);
+            }
+          },
+          connecting ? 32000 : 18000,
+        );
+      }
+      function marketFrame(d) {
+        latest = d;
+        if (d.state === "reference") reference(d, midpoint);
+        else if (d.state === "quote") midpointQuote(d);
+        else if (d.state === "trade") trade(d);
+        else {
+          waitingSince ||= Date.now();
+          const seconds = Math.floor((Date.now() - waitingSince) / 1000);
+          show(
+            symbol +
+              " · " +
+              venue +
+              (midpoint ? " · Waiting for bid and ask (" : " · No trades received yet (") +
+              seconds +
+              "s). " +
+              (seconds >= 30 ? "Activity or venue coverage may be limited. " : "") +
+              (midpoint
+                ? "Both prices are needed to draw the midpoint."
+                : "The candle starts with the first trade."),
+            seconds >= 30,
+          );
+        }
+        strip.append(socketLabel(d.socket));
+        if (d.state === "reference" || strip.classList.contains("quiet")) strip.append(switchFeed);
+        updateAge();
+      }
+      ageTimer = setInterval(() => {
+        if (
+          latest?.state === "waiting" ||
+          (latest?.t && Date.now() - latest.t >= 60000 && !strip.classList.contains("quiet"))
+        )
+          marketFrame(latest);
+        else updateAge();
+      }, 1000);
+      // A reconnect includes backoff, TCP/TLS and provider authorization.
+      armTimeout(true);
       try {
         const res = await request(
           "live",
@@ -384,55 +450,27 @@ window.cwfLive = (() => {
           for (const row of lines) {
             if (!row) continue;
             const d = JSON.parse(row);
-            clearTimeout(timeoutId);
-            if (!midpoint && ["waiting", "reference", "trade"].includes(d.state))
-              minutes.ready(useDemo, withHistory);
-            if (d.state === "reference") reference(d, midpoint);
-            else if (midpoint && d.state === "quote") midpointQuote(d);
-            else if (!midpoint && d.state === "trade") trade(d);
-            else {
+            const connecting = d.state === "connecting" || d.state === "reconnecting";
+            armTimeout(connecting);
+            if (
+              d.state === "waiting" ||
+              d.state === "reference" ||
+              d.state === (midpoint ? "quote" : "trade")
+            ) {
+              if (!midpoint) minutes.ready(useDemo, withHistory);
+              marketFrame(d);
+            } else {
+              latest = null;
+              waitingSince = 0;
               erase();
               pendingBar.clear();
-              if (d.state === "waiting") {
-                waitingSince ||= Date.now();
-                const seconds = Math.floor((Date.now() - waitingSince) / 1000);
-                show(
-                  venue +
-                    " connected · " +
-                    symbol +
-                    (midpoint ? " · Waiting for bid and ask (" : " · No trades received yet (") +
-                    seconds +
-                    "s). " +
-                    (seconds >= 30 ? "Activity or venue coverage may be limited. " : "") +
-                    (midpoint
-                      ? "Both prices are needed to draw the midpoint."
-                      : "The candle starts with the first trade."),
-                  seconds >= 30,
-                );
-              } else {
-                waitingSince = 0;
-                minutes.reset();
-                end =
-                  midpoint && d.state === "reconnecting"
-                    ? "Reconnecting · Midpoint candles will restart"
-                    : messages[d.state] || messages.unavailable;
-                show(end);
-              }
+              minutes.reset();
+              end =
+                midpoint && d.state === "reconnecting"
+                  ? "Reconnecting · Midpoint candles will restart"
+                  : messages[d.state] || messages.unavailable;
+              show(end, d.state !== "connecting");
             }
-            if (
-              d.state === "reference" ||
-              (d.state === "waiting" && Date.now() - waitingSince >= 30000) ||
-              (["trade", "quote"].includes(d.state) && Date.now() - d.t >= 60000)
-            ) {
-              strip.append(switchFeed);
-              updateAge();
-            }
-            timeoutId = setTimeout(() => {
-              if (handle === session) {
-                stop();
-                show("No live updates. Select Live to reconnect.", true);
-              }
-            }, 18000);
           }
         }
       } catch {
@@ -467,6 +505,7 @@ window.cwfLive = (() => {
         <p>Watch the 1m candle move between trades as bids and asks change. Each price is the average of the two.</p>
         <small>Indicative quotes from this venue only. Candles begin on connection. The saved chart, volume, VWAP and alerts stay unchanged.</small>
       </div>
+      <small>Ping measures the connection. Prices cover ${venue} only and can be older than your broker’s last trade.</small>
       <small>${connected ? "Uses your local EODHD key and one streaming slot. A live subscription and symbol coverage are required." : "A local EODHD key with live access is needed for subscriber streams."}</small>
       <div class="line">${connected ? '<button class="primary" data-start-live>Start live</button>' : ""}${canDemo ? "<button data-start-demo>Free demo stream</button>" : ""}</div>`,
       );

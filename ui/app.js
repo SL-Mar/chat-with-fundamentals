@@ -1072,7 +1072,7 @@
  <div id="findArea" class="stack" hidden></div>
  <label>Symbols · up to 50<textarea id="codes" placeholder="AAPL.US, MSFT.US, SPY.US">${esc(list)}</textarea></label>
  <label>Data to load<select id="kind">${opt("prices", "Daily prices · 1 credit per stock", kind)}${opt("accounts", "Financials and valuation · 10 credits per stock", kind)}${opt("both", "Prices and financials · 11 credits per stock", kind)}</select></label>
- ${connected ? '<span class="pos">● EODHD APIs connected · Local key</span>' : '<label>Personal EODHD APIs key<input type="password" id="key" autocomplete="off" maxlength="160" placeholder="This dialog only"></label>'}
+ ${connected ? '<span class="muted">Local EODHD key found</span>' : '<label>Personal EODHD APIs key<input type="password" id="key" autocomplete="off" maxlength="160" placeholder="This dialog only"></label>'}
  <label class="save-cache"><input type="checkbox" id="viewCache"> Keep a copy in the shared View library on this computer</label>
  <div id="cost" class="help"></div><small>Confirm before sending symbols and your key to EODHD APIs. Include SPY.US or CAC.PA for the separate Screener.</small>
  <div id="progress" role="status"></div><div class="actions">${btn("load", "Review and load", "", "primary")}${btn("demo", "Public AAPL.US demo")}<button id="stop" data-act="stop" hidden>Stop after this stock</button></div>
@@ -2068,8 +2068,9 @@
     }
     connected = !!defaults.eodhd;
     window.cwfLive.init({ request, popup, connected, practice: !!defaults.example });
-    $("#connection").textContent = connected ? "●  EODHD APIs connected" : "+ Connect EODHD APIs";
-    $("#connection").classList.toggle("online", connected);
+    $("#connection").textContent = connected ? "EODHD key found" : "+ Connect EODHD APIs";
+    if (connected)
+      $("#connection").title = "Import market data. Check connection and price age under Live on a chart.";
     state.rules = defaults.rules;
     await storage();
     // Translate legacy status codes without modifying the owner's notes.
