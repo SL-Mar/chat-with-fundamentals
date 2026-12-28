@@ -1,5 +1,6 @@
-//! One explicit, transient trade subscription per local CWF workspace. Only derived
-//! values and fixed status codes cross the authenticated local HTTP boundary.
+//! One explicit, transient trade subscription per local CWF workspace.
+//! Local clients receive chart values, feed status and an opaque transfer ID.
+mod slot;
 use crate::{
     accounts::{Check, symbol},
     credential, fail,
@@ -13,9 +14,9 @@ use futures_util::{SinkExt, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{convert::Infallible, time::Duration};
 use tokio::{
-    sync::{Semaphore, watch},
+    sync::watch,
     time::{interval, sleep, timeout},
 };
 use tokio_tungstenite::{
@@ -33,6 +34,8 @@ pub(crate) struct Request {
     demo: bool,
     #[serde(default)]
     interval: Option<String>,
+    #[serde(default)]
+    move_from: Option<String>,
 }
 
 struct Feed {
@@ -446,7 +449,12 @@ fn shared_slot(root: &std::path::Path) -> std::io::Result<std::fs::File> {
 const OCCUPIED: &str =
     "One live chart is already active. Select Stop live in the other CWF window, then try again.";
 
-pub(crate) async fn start(req: Request, slot: Arc<Semaphore>) -> Response {
+pub(crate) fn active() -> Value {
+    let (busy, id) = slot::status(&crate::brief::root());
+    json!({ "busy": busy, "move_from": id })
+}
+
+pub(crate) async fn start(req: Request) -> Response {
     if !req.confirmed || std::env::var_os("CWF_EXAMPLE").is_some() {
         return fail(
             StatusCode::FORBIDDEN,
@@ -469,14 +477,14 @@ pub(crate) async fn start(req: Request, slot: Arc<Semaphore>) -> Response {
         Ok(key) => key,
         Err(message) => return fail(StatusCode::BAD_REQUEST, message),
     };
-    // Allow a just-cancelled local stream to release its socket on a symbol switch.
-    let Ok(Ok(permit)) = timeout(Duration::from_millis(500), slot.acquire_owned()).await else {
-        return fail(StatusCode::CONFLICT, OCCUPIED);
-    };
-    let guard = match shared_slot(&crate::brief::root()) {
-        Ok(file) => file,
+    // Only the observed session can be asked to move. The socket is never
+    // opened until the previous process has released the workspace lock.
+    let guard = match slot::Lease::acquire(&crate::brief::root(), req.move_from.as_deref()).await {
+        Ok(lease) => lease,
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-            return fail(StatusCode::CONFLICT, OCCUPIED);
+            let mut problem = active();
+            problem["error"] = json!(OCCUPIED);
+            return (StatusCode::CONFLICT, axum::Json(problem)).into_response();
         }
         Err(_) => {
             return fail(
@@ -487,10 +495,9 @@ pub(crate) async fn start(req: Request, slot: Arc<Semaphore>) -> Response {
     };
     let (out, rx) = watch::channel(Bytes::new());
     tokio::spawn(async move {
-        let _hold = permit;
-        let _guard = guard;
         tokio::select! {
             _=out.closed()=>(),
+            _=guard.moved()=>status(&out, "moved"),
             _=async{
                 for attempt in 0..3 {
                     if attempt>0 {
@@ -553,11 +560,9 @@ mod tests {
             confirmed: false,
             demo: true,
             interval: None,
+            move_from: None,
         };
-        assert_eq!(
-            start(request, Arc::new(Semaphore::new(1))).await.status(),
-            StatusCode::FORBIDDEN
-        );
+        assert_eq!(start(request).await.status(), StatusCode::FORBIDDEN);
     }
     #[test]
     fn observed_trade_volume_and_vwap() {

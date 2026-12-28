@@ -47,7 +47,6 @@ struct App {
     generation: Arc<Semaphore>,
     outlook: Arc<tokio::sync::Mutex<Option<Value>>>,
     downloads: Arc<Semaphore>,
-    live: Arc<Semaphore>,
 }
 fn fail(code: StatusCode, text: &'static str) -> Response {
     (code, Json(json!({"error":text}))).into_response()
@@ -274,6 +273,7 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             .await
             .map_err(|_| "Research interrupted.")?
         }
+        "live_status" => Ok(live::active()),
         "minute_history" => {
             let _slot=state.downloads.try_acquire().map_err(|_|"Import in progress.")?;
             live::history(&state.client,decode(input)?).await
@@ -329,7 +329,7 @@ async fn api(
     };
     if op == "live" {
         return match decode(body) {
-            Ok(req) => live::start(req, state.live).await,
+            Ok(req) => live::start(req).await,
             Err(e) => fail(StatusCode::BAD_REQUEST, e),
         };
     }
@@ -366,7 +366,6 @@ pub fn router(
         outlook: Default::default(),
         generation: Arc::new(Semaphore::new(1)),
         downloads: Arc::new(Semaphore::new(2)),
-        live: Arc::new(Semaphore::new(1)),
     };
     Ok(Router::new()
         .route(

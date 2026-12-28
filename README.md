@@ -127,7 +127,7 @@ The first execution starts a **partial candle**. A blue ring marks the price whi
 
 The strip shows the latest trade, share count, local time, observed volume and VWAP. CWF divides the sum of each execution price times its share count by the total shares received. Coverage is limited to Cboe EDGX for US names and Cboe Europe for covered Paris names. Other venues and trades before the connection are missing. Reconnecting or changing the trading date restarts both totals. After a minute without a fresh trade, the price line disappears.
 
-Choose **Stop live** or leave the chart to disconnect and restore the saved bars. CWF permits one upstream WebSocket per local workspace, including demo streams and separate app windows. Starting another chart in the same window switches the stream. For a different window, stop the first stream before connecting. CWF keeps trades in memory. Saved candles, studies, rankings, support and resistance, and closing-price alerts use the saved history.
+Choose **Stop live** or leave the chart to disconnect and restore the saved bars. CWF permits one upstream WebSocket per local workspace, including demo streams and separate app windows. Starting another chart in the same window switches the stream. If another window is live, choose **Live → Move live here**. CWF disconnects that stream, restores the old chart and opens the new one. The free demo has its own **Move demo here** button. If the other window runs an older build, use **Stop live** there and **Try again** here. CWF keeps trades in memory. Saved candles, studies, rankings, support and resistance, and closing-price alerts use the saved history.
 
 ### AI and rules
 

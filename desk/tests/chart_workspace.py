@@ -344,15 +344,26 @@ def check_live(page, url):
                     };
                 });
             }
+            if (url === "/api/live_status" && window.activeStream) {
+                return Promise.resolve(Response.json({move_from:window.activeStream}));
+            }
             if (url !== "/api/live") return real(url, opts);
-            window.subs.push(JSON.parse(opts.body));
+            const req = JSON.parse(opts.body);
+            window.subs.push(req);
+            if (window.activeStream && window.activeStream !== req.move_from) {
+                return Promise.resolve(Response.json({
+                    error:"Stream in use.",move_from:window.activeStream
+                },{status:409}));
+            }
             const body = new ReadableStream({start(controller) {
                 window.emit = (data) => {
                     const bytes = new TextEncoder().encode(JSON.stringify(data)+"\\n");
                     controller.enqueue(bytes.slice(0,4));
                     controller.enqueue(bytes.slice(4));
                 };
-                opts.signal.addEventListener("abort",()=>{window.stopped=true;controller.close()});
+                let ended=false;
+                window.endStream=()=>{if(!ended)controller.close();ended=true;};
+                opts.signal.addEventListener("abort",()=>{window.stopped=true;window.endStream()});
             }});
             return Promise.resolve(new Response(body));
         };
@@ -481,6 +492,36 @@ def check_live(page, url):
         "PASS 1m updates, quiet minute, switching, opt-in and delayed history overlap",
         flush=True,
     )
+    # The stream moves only after confirmation, and only from the observed
+    # owner. An intervening switch requires a separate click.
+    before = len(page.evaluate("window.subs"))
+    page.evaluate("window.activeStream='owner1'")
+    trigger.click()
+    expect(node(".live-transfer")).to_contain_text("Another CWF window")
+    expect(node("[data-start-live]")).to_have_text("Move live here")
+    node('dialog [data-act="close"]').click()
+    assert len(page.evaluate("window.subs")) == before
+    trigger.click()
+    expect(node("[data-start-live]")).to_have_text("Move live here")
+    page.evaluate("window.activeStream='owner2'")
+    node("[data-start-live]").click()
+    expect(node(".live-retry")).to_have_text("Move live here")
+    expect(node(".minute-layer")).to_have_count(0)
+    assert page.evaluate("window.subs.at(-1).move_from") == "owner1"
+    assert page.evaluate("window.historyCalls.length") == 1
+    node(".live-retry").click()
+    expect(trigger).to_have_text("Stop live")
+    assert page.evaluate("window.subs.at(-1).move_from") == "owner2"
+    page.evaluate("emit(tick)")
+    expect(node(".minute-values")).to_contain_text("C 97.00")
+    page.evaluate("emit({state:'moved'}); window.endStream()")
+    expect(strip).to_contain_text("Live moved")
+    expect(trigger).to_have_text("Live")
+    expect(node(".minute-layer")).to_have_count(0)
+    expect(node(".price-head .quote")).to_have_text(saved_quote)
+    assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
+    page.evaluate("window.activeStream=null")
+    print("PASS confirmed transfer, stale dialog and chart restore", flush=True)
     trigger.click()
     node("[data-start-live]").click()
     page.evaluate("window.stopped=false;emit({state:'denied'})")

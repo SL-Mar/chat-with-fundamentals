@@ -23,6 +23,7 @@ window.cwfLive = (() => {
     limit: "EODHD’s live connection or symbol limit was reached.",
     unavailable: "The live service is unavailable.",
     disconnected: "Stream ended. Select Live to reconnect.",
+    moved: "Live moved to another CWF window. This chart is back on saved prices.",
   };
   function init(config) {
     ({ request, popup, connected, practice } = config);
@@ -252,7 +253,18 @@ window.cwfLive = (() => {
           axisLabelTextColor: "#b5efff",
         });
     }
-    async function run(useDemo, withHistory) {
+    function conflictAction(id, useDemo, withHistory) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "live-retry";
+      action.textContent = id ? (useDemo ? "Move demo here" : "Move live here") : "Try again";
+      action.onclick = () => {
+        if (node.isConnected && !handle && !current) void run(useDemo, withHistory, id);
+        else if (node.isConnected && !handle) start.click();
+      };
+      strip.append(action);
+    }
+    async function run(useDemo, withHistory, moveFrom) {
       current?.();
       current = stop;
       handle = new AbortController();
@@ -262,15 +274,21 @@ window.cwfLive = (() => {
       start.setAttribute("aria-pressed", "true");
       show(messages.connecting);
       let end = messages.disconnected,
+        conflict = null,
         waitingSince = 0;
       try {
         const res = await request(
           "live",
-          { symbol, confirmed: true, demo: useDemo, interval },
+          { symbol, confirmed: true, demo: useDemo, interval, move_from: moveFrom || undefined },
           session.signal,
         );
         if (!res.ok) {
-          end = (await res.json()).error || messages.unavailable;
+          const error = await res.json();
+          end = error.error || messages.unavailable;
+          if (res.status === 409) {
+            conflict = error;
+            if (error.move_from) end = "Another window is live. Moving here will stop that stream.";
+          }
           return;
         }
         const reader = res.body.getReader();
@@ -325,11 +343,12 @@ window.cwfLive = (() => {
       } finally {
         if (handle === session) {
           stop();
-          show(end, true);
+          show(end, end !== messages.moved);
+          if (conflict) conflictAction(conflict.move_from, useDemo, withHistory);
         }
       }
     }
-    start.onclick = () => {
+    start.onclick = async () => {
       if (handle) {
         stop();
         return;
@@ -337,20 +356,42 @@ window.cwfLive = (() => {
       const canDemo = demo.test(symbol);
       popup(
         "Live trades · " + symbol,
-        `<p>Stream one symbol from EODHD via ${venue}. One live chart is available across CWF windows. This feed covers only this venue’s executions. Volume and VWAP begin with the first received trade and reset on reconnect.</p>
-      <p>Watch the current <b>1m</b> candle form with each trade. Switch back to your chart without disconnecting. The first minute is partial. Alerts still use saved closes.</p>
+        `<div class="live-transfer" hidden></div>
+      <p>Watch the <b>1m</b> candle form on each ${venue} trade. Switch back to your chart without disconnecting.</p>
+      <small>Only this venue is covered. The first minute is partial. Volume and VWAP start with the first trade and reset on reconnect. Alerts use saved closes.</small>
       ${connected ? '<label class="check"><input type="checkbox" data-minute-history> Include up to 120 recent 1-minute bars</label><small>One extra history request to EODHD. Your plan’s limits apply.</small>' : ""}
       ${canDemo ? "<small>The free demo includes recent minute bars when available.</small>" : ""}
       <small>${connected ? "Uses your local EODHD key and one streaming slot. A live subscription and symbol coverage are required." : "A local EODHD key with live access is needed for subscriber streams."}</small>
       <div class="line">${connected ? '<button class="primary" data-start-live>Start live</button>' : ""}${canDemo ? "<button data-start-demo>Free demo stream</button>" : ""}</div>`,
       );
-      for (const b of document.querySelectorAll("[data-start-live],[data-start-demo]")) {
+      const notice = document.querySelector("dialog .live-transfer");
+      const buttons = [...document.querySelectorAll("[data-start-live],[data-start-demo]")];
+      let moveFrom, busy;
+      if (!current && buttons.length) {
+        for (const b of buttons) b.disabled = true;
+        try {
+          const status = await request("live_status", {}, AbortSignal.timeout(2000));
+          if (status.ok) ({ move_from: moveFrom, busy } = await status.json());
+        } catch {
+          // The server also checks the slot when a stream starts.
+        }
+        if (!notice?.isConnected || !node.isConnected) return;
+      }
+      if (moveFrom || busy) {
+        notice.hidden = false;
+        notice.textContent = moveFrom
+          ? "Another CWF window is live. Moving here stops that feed and restores its saved chart."
+          : "Another window is using Live and cannot switch automatically. Select Stop live there first.";
+      }
+      for (const b of buttons) {
+        b.disabled = false;
+        if (moveFrom) b.textContent = b.hasAttribute("data-start-demo") ? "Move demo here" : "Move live here";
         b.onclick = () => {
           const demo = b.hasAttribute("data-start-demo");
           const dialog = b.closest("dialog");
           const history = demo || !!dialog.querySelector("[data-minute-history]")?.checked;
           dialog.close();
-          if (node.isConnected) void run(demo, history);
+          if (node.isConnected) void run(demo, history, moveFrom);
         };
       }
     };

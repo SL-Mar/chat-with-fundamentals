@@ -764,6 +764,26 @@ button.live-trigger {
 .live-strip.quiet b {
   color: #ffcb84;
 }
+.live-transfer {
+  padding: 10px 12px;
+  color: #b6e8f6;
+  background: #12282e;
+  border-left: 2px solid #65cce7;
+  border-radius: 4px;
+  line-height: 1.5;
+}
+.live-strip button.live-retry {
+  margin-left: auto;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0b2129;
+  background: #9ce3f6;
+  white-space: nowrap;
+}
+.live-strip button.live-retry:hover {
+  background: #c4f1ff;
+}
 @container (max-width:850px) {
   .block-chart-head .ohlc {
     flex-basis: 100%;
