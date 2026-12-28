@@ -85,25 +85,13 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
         topColor: "#32d2ac30",
         bottomColor: "#32d2ac00",
       });
-  const volume = chart.addSeries(tv.HistogramSeries, {
-    priceScaleId: "volume",
-    priceFormat: { type: "volume" },
-    priceLineVisible: false,
-    lastValueVisible: false,
-  });
-  volume.priceScale().applyOptions({ scaleMargins: { top: 0.83, bottom: 0.02 } });
   candles.setData(
     rows.map((r) =>
       complete ? { time: r[0], open: r[4], high: r[5], low: r[6], close: r[1] } : { time: r[0], value: r[1] },
     ),
   );
-  volume.setData(
-    rows.map((r, i) => ({
-      time: r[0],
-      value: r[2],
-      color: r[1] >= (r[4] ?? rows[Math.max(i - 1, 0)][1]) ? "#20584f" : "#683948",
-    })),
-  );
+  const unvolume = window.cwfVolume.mount(node, chart, candles, rows, priceFormat, ticker);
+  const unlive = window.cwfLive.bind(node, candles, ticker);
   const toggle = (id, change) => {
     const b = box.querySelector('[data-study="' + id + '"]');
     if (!b) return;
@@ -135,7 +123,6 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
     ma.setData(points);
     toggle(period, (v) => ma.applyOptions({ visible: v }));
   }
-  toggle("vol", (v) => volume.applyOptions({ visible: v }));
   if (plan) {
     const lines = [
       [plan.trigger, "Trigger", "#67e6ce"],
@@ -172,7 +159,7 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
           ]
         : []),
       ["C", money.format(row[1])],
-      ["Vol", volumeFormat.format(row[2])],
+      ["Vol", Number.isFinite(row[2]) ? volumeFormat.format(row[2]) : "—"],
     ];
     reading.replaceChildren(
       ...fields.map(([name, value]) => {
@@ -217,7 +204,7 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
   }
   expand.onclick = () => enlarge(!box.classList.contains("enlarged"));
   const escape = (e) => {
-    if (e.key === "Escape" && box.classList.contains("enlarged")) enlarge(false);
+    if (!e.defaultPrevented && e.key === "Escape" && box.classList.contains("enlarged")) enlarge(false);
   };
   document.addEventListener("keydown", escape);
   select(days);
@@ -232,6 +219,8 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
   );
   return () => {
     unbind?.();
+    unlive();
+    unvolume();
     document.removeEventListener("keydown", escape);
     enlarge(false);
     chart.remove();

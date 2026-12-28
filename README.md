@@ -108,6 +108,21 @@ Simple momentum requests, linked daily, weekly or monthly charts and named FX pa
 
 The **Database status** panel shows the estimated EODHD cost for each instrument. With a configured local key you can enable **Allow one-click EODHD updates** in that window. In this mode **Load now** immediately confirms a single request for the symbol on that row. It resets on reload. The ordinary refresh arrow never requests EODHD data. A successful news check can return zero recent stories. CWF preserves previously saved headlines with their original dates.
 
+### Read price and volume together
+
+- **Vol** shows the shares reported for each candle. Green and red follow candle direction. They cannot identify who initiated a trade.
+- **≈ Profile** groups the visible volume by price on the left. Zoom or pan to change the sample. Hover a band for its price range, estimated volume and share of the total. Gold marks the busiest band, the point of control (POC). CWF distributes each bar’s volume uniformly from low to high. A flat bar goes into one band. The actual trades inside a historical bar are unknown.
+- **AVWAP** draws an anchored volume-weighted average price in purple. It starts at the first of the last 21 bars, or the earliest available bar for shorter histories. Select the target beside it, then click a breakout, earnings day or swing low to change the start. CWF remembers your anchor for that symbol and interval until reload. Zooming preserves the anchor.
+- **VWAP** on historical intraday SPY charts starts over at the first available bar of each New York date. It includes any extended hours present. Both historical lines use the [bar average of high, low and close](https://www.tradingview.com/support/solutions/43000652199-vwap-auto-anchored/), weighted by bar volume. A different interval can change the estimate. Missing inputs can disable a study.
+
+### Follow one stock live
+
+Open **AAPL.US → Live → Free demo stream** outside practice mode to test the connection. For your own subscription, choose **Live → Start live** on a US or Paris stock. The Rust app sends your local key directly to EODHD over a secure WebSocket. The browser only receives the resulting figures and connection status. Check [EODHD streaming access and symbol coverage](https://eodhd.com/financial-apis/new-real-time-data-api-websockets) for your plan.
+
+The strip shows the latest trade, share count, local time, observed volume and VWAP. CWF divides the sum of each execution price times its share count by the total shares received. Coverage is limited to Cboe EDGX for US names and Cboe Europe for covered Paris names. Other venues and trades before the connection are missing. Reconnecting or changing the trading date restarts both totals. After a minute without a fresh trade, the price line disappears.
+
+Choose **Stop live** or leave the chart to disconnect. Only one symbol streams at a time per app process. CWF keeps trades in memory and leaves saved candles, scanner rankings, support and resistance, and closing-price alerts unchanged.
+
 ### AI and rules
 
 **Settings** saves your model choice and the automatic briefing option on this computer. Choose **Rules only** to keep model inference off. With automatic briefings enabled, opening Chat or Market briefing asks the local model for a market summary and separate daily ideas. The rules remain visible while it works. Selecting a stock keeps the chart in place when the model finishes.

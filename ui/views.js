@@ -1026,9 +1026,8 @@ window.cwfViews = function (env) {
       handleScale: { mouseWheel: false, pinch: true },
     });
     // The alert controller is detached before this chart is discarded.
-    const priceFormat = fxPair
-      ? { type: "price", precision: 5, minMove: 0.00001 }
-      : { type: "price", precision: 2, minMove: 0.01 };
+    const precision = fxPair ? 5 : bars.at(-1)[1] < 1 ? 4 : 2;
+    const priceFormat = { type: "price", precision, minMove: 10 ** -precision };
     const s = complete
       ? c.addSeries(tv.CandlestickSeries, {
           upColor: "#42c9a0",
@@ -1043,6 +1042,10 @@ window.cwfViews = function (env) {
       complete ? { time, open, high, low, close } : { time, value: close },
     );
     s.setData(data);
+    const unvolume = window.cwfVolume.mount(node, c, s, bars, priceFormat, ticker, interval);
+    const unlive = window.cwfLive.bind(node, s, ticker);
+    const volumes = new Map(bars.map((r) => [r[0], r[2]]));
+    const compactVol = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
     c.timeScale().setVisibleLogicalRange({ from: Math.max(-1, bars.length - 90), to: bars.length + 1 });
     const text = node.parentNode.querySelector(".ohlc");
     function read(bar) {
@@ -1054,9 +1057,11 @@ window.cwfViews = function (env) {
         "    " +
         (complete
           ? ["open", "high", "low", "close"]
-              .map((k) => k[0].toUpperCase() + " " + fmt(bar[k], fxPair ? 5 : 2))
+              .map((k) => k[0].toUpperCase() + " " + fmt(bar[k], precision))
               .join("    ")
-          : "Close " + fmt(bar.value, 5));
+          : "Close " + fmt(bar.value, precision));
+      const volume = volumes.get(bar.time);
+      if (Number.isFinite(volume) && volume > 0) text.textContent += "    Vol " + compactVol.format(volume);
     }
     c.subscribeCrosshairMove((p) => read(p.seriesData.get(s) || data.at(-1)));
     read(data.at(-1));
@@ -1073,6 +1078,8 @@ window.cwfViews = function (env) {
     charts.push({
       remove() {
         detach();
+        unlive();
+        unvolume();
         c.remove();
       },
     });
@@ -1253,7 +1260,7 @@ window.cwfViews = function (env) {
           env.info().brief.report?.[t.endsWith(".PA") ? "fr" : t.endsWith(".US") ? "us" : ""]?.expected;
         const date = stock?.tape?.date;
         const behind = !timed && date && expected && date < expected;
-        node.innerHTML = `<div class="block-chart-head"><div class="ohlc"></div>${env.alerts.zones() + (!timed && stock?.tape ? env.alerts.button() : "")}</div><div class="tv-slot"></div><div class="chart-meta"><small class="${behind ? "warn" : ""}">${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : esc(date || "Through last available close")} ${behind ? btn("buy", "Stale · Update 1 credit", "prices:" + t, "link") : ""}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
+        node.innerHTML = `<div class="block-chart-head"><div class="ohlc"></div>${window.cwfVolume.controls(timed)}${window.cwfLive.button(t)}${env.alerts.zones() + (!timed && stock?.tape ? env.alerts.button() : "")}</div><div class="tv-slot"></div><div class="chart-meta"><small class="${behind ? "warn" : ""}">${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : esc(date || "Through last available close")} ${behind ? btn("buy", "Stale · Update 1 credit", "prices:" + t, "link") : ""}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
         plot(node.querySelector(".tv-slot"), data, t, stock?.tape, b.interval);
         input = chartReading(el, data, t, b.interval);
         if (!input) {

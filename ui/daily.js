@@ -37,7 +37,7 @@ window.cwfDaily = function (
     const seen = [],
       shown = { support: 0, resistance: 0 };
     const limit = h > 650 ? 5 : h > 340 ? 4 : 3;
-    const floor = host.classList.contains("price-panel") ? 0.8 * h : h;
+    const floor = node.classList.contains("time-volume") ? 0.8 * h : h;
     const nearest = new Set(
       ["support", "resistance"].map((k) => levels.find((l) => active(l) && l.kind === k)),
     );
@@ -149,8 +149,9 @@ window.cwfDaily = function (
       probe.append(dot);
     }
   }
-  const inspect = (p) => showEvidence(p.point);
+  const inspect = (p) => showEvidence(node.classList.contains("anchoring") ? null : p.point);
   const selectLevel = (p) => {
+    if (node.classList.contains("anchoring")) return;
     const l = p.point && hit(p.point.y, 4);
     if (!l || node.querySelector(".placing")) return;
     describe();

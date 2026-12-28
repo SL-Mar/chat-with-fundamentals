@@ -14,6 +14,84 @@ root = Path(__file__).resolve().parents[2]
 fixture = runpy.run_path(str(root / "examples/try_cwf.py"))["fixture"]
 
 
+def check_volume(page):
+    node = page.locator
+    # Uniform overlap for an ordinary bar and all shares in one bin for a flat bar.
+    assert page.evaluate("""() => {
+        const {profile, weighted} = window.cwfVolume;
+        const bars = [[1704205800,10,100,null,10,12,10],[1704206100,11,50,null,11,11,11]];
+        const m = profile(bars, 1);
+        const flat = (t,p,v) => [t,p,v,null,p,p,p];
+        const intraday = [flat(1704205800,10,100), flat(1704206100,14,300),
+                          flat(1704292200,17,100)];
+        return m.total===150 && m.peak===1 && m.bins.join(",")==="50,100" &&
+          profile([[1,10,200,null,10,null,null]],1)===null &&
+          profile([flat(1,10,0)],1)===null &&
+          weighted(intraday,0,true).map(p=>p.value).join(",")==="10,13,17" &&
+          weighted(intraday,1,false).at(-1).value===14.75 &&
+          Math.abs(weighted(bars,0,false)[0].value-32/3)<1e-12;
+    }""")
+    profile = node('[data-study="profile"]')
+    node('[data-period="22"]').click()
+    expect(profile).to_have_attribute("data-bars", "22")
+    assert profile.get_attribute("data-peak")
+    node('[data-period="63"]').click()
+    expect(profile).to_have_attribute("data-bars", "63")
+    for study in ("profile", "vol", "vwap"):
+        toggle = node(f'[data-study="{study}"]')
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-pressed", "false")
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-pressed", "true")
+    anchor = node(".pick-anchor")
+    vwap = node('[data-study="vwap"]')
+    start = vwap.get_attribute("data-start")
+    assert start
+    anchor.click()
+    expect(node(".anchor-help")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(node(".anchor-help")).to_be_hidden()
+    anchor.click()
+    node("#brief-plot #chart").click(position={"x": 130, "y": 80})
+    expect(vwap).not_to_have_attribute("data-start", start)
+    expect(node(".anchor-help")).to_be_hidden()
+    expect(node("#modal")).to_be_hidden()
+    print(
+        "PASS volume allocation, profile zoom, session reset, toggles and VWAP anchor",
+        flush=True,
+    )
+
+
+def check_intraday(page):
+    # Two local dates. The second session has two flat hours with
+    # unequal volumes. A correct daily reset and aggregation give 13.
+    page.set_viewport_size({"width": 1440, "height": 900})
+    bars = []
+    for start in [1704205800, 1704292200]:
+        for i in range(24):
+            p, v = (10, 100) if i < 12 else (14, 300)
+            if start == 1704205800:
+                p = 12
+            bars.append([start + i * 300, p, v, None, p, p, p])
+    page.route("**/api/intraday", lambda r: r.fulfill(json=bars[::-1]))
+    node = page.locator
+    node('[data-act="blockPicker"]').first.click()
+    node('[data-act="pickBlock"][data-id="candles"]').click()
+    node("#bSymbol").fill("SPY.US")
+    node("#bInterval").select_option("5m")
+    node('[data-act="commitBlock"]').click()
+    view = node("[data-kind=candles]")
+    for period, count in (("5m", 48), ("15m", 16), ("30m", 8), ("1h", 4)):
+        if period != "5m":
+            view.locator("[data-grain]").select_option(period)
+        expect(view.locator("[data-study=profile]")).to_have_attribute(
+            "data-bars", str(count)
+        )
+        expect(view.locator("[data-study=vwap]")).to_contain_text("VWAP ≈ 13.00")
+        expect(view.locator(".pick-anchor")).to_have_count(0)
+    print("PASS SPY session VWAP at 5, 15, 30 and 60 minutes", flush=True)
+
+
 def exercise(page, folder, url):
     errors = []
     calls = []
@@ -67,6 +145,7 @@ def exercise(page, folder, url):
     node(".event-dot").first.click()
     expect(node(".catalyst-list a").first).to_be_visible()
     button("close").click()
+    check_volume(page)
     levels = node(".zones[data-count]")
     levels.wait_for()
     assert int(levels.get_attribute("data-count")) > 2
@@ -76,9 +155,11 @@ def exercise(page, folder, url):
     expect(node(".sr-row")).to_have_count(int(levels.get_attribute("data-count")))
     node("#srGrade").select_option("2")
     expect(node("#srGrade")).to_have_value("2")
-    assert not node('.sr-row:not([data-strength="Major"])').filter(
-        has_text="On chart"
-    ).count()
+    assert (
+        not node('.sr-row:not([data-strength="Major"])')
+        .filter(has_text="On chart")
+        .count()
+    )
     node("#srGrade").select_option("0")
     previous = int(levels.get_attribute("data-shown"))
     node("#srDense").check()
@@ -168,8 +249,9 @@ def exercise(page, folder, url):
     node("#dbMobile [data-act=refreshLocal]").click()
     expect(node("#notice")).to_contain_text("No credits used")
     assert "data" not in calls
-    assert not errors, errors[:2]
     print("PASS phone status popover, refresh and no external calls", flush=True)
+    check_intraday(page)
+    assert not errors, errors[:2]
 
 
 def check_confirmation(page, url):
@@ -218,6 +300,83 @@ def check_confirmation(page, url):
     print("PASS optional single-click confirmation with a mock feed", flush=True)
 
 
+def check_live(page, url):
+    # Intercept the data stream in the browser. The practice server also
+    # disallows live requests even if the UI marks a key as present.
+    page.set_default_timeout(10000)
+    origin = url.split("/#")[0]
+
+    def isolate(r):
+        if not r.request.url.startswith(origin + "/"):
+            return r.abort()
+        if r.request.url.endswith("/api/init"):
+            response = r.fetch()
+            return r.fulfill(json={**response.json(), "example": False, "eodhd": True})
+        if r.request.url.endswith("/api/live"):
+            raise AssertionError("Unexpected network request")
+        return r.continue_()
+
+    page.route("**/*", isolate)
+    page.add_init_script("""(() => {
+        const real = window.fetch;
+        window.subs = [];
+        window.fetch = (url, opts) => {
+            if (url !== "/api/live") return real(url, opts);
+            window.subs.push(JSON.parse(opts.body));
+            const body = new ReadableStream({start(controller) {
+                window.emit = (data) => {
+                    const bytes = new TextEncoder().encode(JSON.stringify(data)+"\\n");
+                    controller.enqueue(bytes.slice(0,4));
+                    controller.enqueue(bytes.slice(4));
+                };
+                opts.signal.addEventListener("abort",()=>{window.stopped=true;controller.close()});
+            }});
+            return Promise.resolve(new Response(body));
+        };
+    })()""")
+    page.goto(url + "/brief")
+    node = page.locator
+    trigger = node(".live-trigger")
+    trigger.click()
+    expect(node("[data-start-live]")).to_be_visible()
+    assert page.evaluate("window.subs") == []
+    node("[data-start-live]").click()
+    strip = node(".live-strip")
+    expect(strip).to_contain_text("Connecting")
+    assert page.evaluate("window.subs") == [
+        dict(
+            symbol=node(".brief-row.current").get_attribute("data-brief-stock"),
+            confirmed=True,
+            demo=False,
+        )
+    ]
+    page.evaluate("""() => {
+        window.tick = {state:'trade',start:Date.now()-4000,price:98,size:23,
+                       t:Date.now(),volume:100,vwap:96.5,session:'open'};
+        emit(tick)
+    }""")
+    expect(strip).to_contain_text("VWAP 96.50")
+    expect(strip).to_contain_text("Vol 100")
+    page.evaluate("emit({...tick,t:Date.now()-90000})")
+    expect(strip).to_contain_text("Last trade")
+    page.evaluate("emit({state:'reconnecting'})")
+    expect(strip).to_contain_text("will restart")
+    trigger.click()
+    expect(strip).to_be_hidden()
+    assert page.evaluate("window.stopped")
+    trigger.click()
+    node("[data-start-live]").click()
+    page.evaluate("window.stopped=false;emit({state:'denied'})")
+    expect(strip).to_contain_text("denied")
+    node(".row-read").nth(1).click()
+    page.wait_for_function("window.stopped")
+    expect(node(".live-strip")).to_be_hidden()
+    print(
+        "PASS opt-in, partial messages, stale trades, refusal and disconnect on change",
+        flush=True,
+    )
+
+
 def main(exe):
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
@@ -242,6 +401,7 @@ def main(exe):
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
                 exercise(page, folder, url)
                 check_confirmation(browser.new_page(), url)
+                check_live(browser.new_page(), url)
                 browser.close()
         finally:
             proc.terminate()

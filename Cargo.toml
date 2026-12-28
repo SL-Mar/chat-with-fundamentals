@@ -9,6 +9,8 @@ include = ["src/**", "ui/**", "desk/**", "simulation/**", "desktop/**", "tests/*
 
 [dependencies]
 flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 cwf-simulation = { path = "simulation" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

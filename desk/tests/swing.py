@@ -122,6 +122,7 @@ def exercise(exe, out, w, h):
                     assert page.locator("[data-grain]").input_value() == "1W"
                     study = page.locator("[data-kind=candles] .zones[data-count]")
                     study.wait_for()
+                    page.locator("[data-kind=candles] [data-study=profile][data-peak]").wait_for()
                     assert "1W" in study.get_attribute("title")
                     page.locator(".stock-row").nth(1).locator(".ticker").click()
                     page.locator(".tv-slot canvas").first.wait_for()

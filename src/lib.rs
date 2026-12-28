@@ -8,6 +8,7 @@ pub mod data;
 mod fx;
 mod hourly;
 mod invalidation;
+mod live;
 mod narrative;
 mod news;
 mod pairs;
@@ -46,6 +47,7 @@ struct App {
     generation: Arc<Semaphore>,
     outlook: Arc<tokio::sync::Mutex<Option<Value>>>,
     downloads: Arc<Semaphore>,
+    live: Arc<Semaphore>,
 }
 fn fail(code: StatusCode, text: &'static str) -> Response {
     (code, Json(json!({"error":text}))).into_response()
@@ -321,6 +323,12 @@ async fn api(
     let Ok(Json(body)) = body else {
         return fail(StatusCode::BAD_REQUEST, "Invalid or oversized input.");
     };
+    if op == "live" {
+        return match decode(body) {
+            Ok(req) => live::start(req, state.live),
+            Err(e) => fail(StatusCode::BAD_REQUEST, e),
+        };
+    }
     match run(state, &op, body).await {
         Ok(answer) => Json(answer).into_response(),
         Err(e) => fail(StatusCode::BAD_REQUEST, e),
@@ -354,6 +362,7 @@ pub fn router(
         outlook: Default::default(),
         generation: Arc::new(Semaphore::new(1)),
         downloads: Arc::new(Semaphore::new(2)),
+        live: Arc::new(Semaphore::new(1)),
     };
     Ok(Router::new()
         .route(

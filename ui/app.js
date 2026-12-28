@@ -232,8 +232,9 @@
   modal.onclose = () => {
     if (!modal.open) modal.replaceChildren();
   };
-  async function api(name, body = {}) {
-    const res = await fetch("/api/" + name, {
+  function request(name, body, signal) {
+    return fetch("/api/" + name, {
+      signal,
       method: "POST",
       headers: { "X-CWF-Session": token, "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -241,6 +242,9 @@
       cache: "no-store",
       redirect: "error",
     });
+  }
+  async function api(name, body = {}) {
+    const res = await request(name, body);
     const data = await res.json();
     if (!res.ok) throw Error(data.error || "Request interrupted.");
     return data;
@@ -682,14 +686,14 @@
     const n = t.close < 1 ? 4 : 2;
     const study = (k, label) => `<button data-study="${k}" aria-pressed="true">${label}</button>`;
     return `<article class="panel price-panel">
-      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span>${gain(t.day)}</div>
+      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span>${gain(t.day)}${window.cwfLive.button(symbol)}${alerts.button()}</div>
       <div class="periods">${[22, 63, 120, 252].map((v, i) => `<button data-period="${v}">${["1M", "3M", "6M", "1Y"][i]}</button>`).join("")}
       <button data-expand title="Expand chart" aria-label="Expand chart" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="16" height="16" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
       <div class="studies">
-        <b>1D</b>${study(20, "SMA 20 " + fmt(t.sma20, n))}${study(50, "SMA 50 " + fmt(t.sma50, n))}${study("vol", "Vol.")}${levels ? study("levels", "Plan") : ""}${alerts.zones()}${alerts.button()}
+        <b>1D</b>${study(20, "SMA 20 " + fmt(t.sma20, n))}${study(50, "SMA 50 " + fmt(t.sma50, n))}${window.cwfVolume.controls()}${levels ? study("levels", "Plan") : ""}${alerts.zones()}
       </div>
       <div id="reading" class="candle-info"></div>
-      <div id="chart" role="img" aria-label="Daily prices, volume and moving averages for ${esc(symbol)}"></div>
+      <div id="chart" role="img" aria-label="Daily prices, volume by time and price, anchored VWAP and moving averages for ${esc(symbol)}"></div>
       <div class="chart-meta"><span class="${stale ? "warn" : ""}">${esc(t.date)} · ${stale ? "Stale · Expected " + esc(expected) : s.source === "lake" ? "Local close" : "EODHD APIs"} · ${esc(symbol)} ${btn("buy", stale ? "↻ Update · 1 credit" : "↻ 1 credit", "prices:" + symbol, "link")}</span><a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ ↗</a></div>
       <div class="tape-grid">
         ${metric("5 sessions", gain(t.week))}${metric("21 sessions", gain(t.month))}${metric("ATR 14", fmt(t.atr14, n))}${metric("Volume / 20D", fmt(t.volume_ratio20) + "×")}
@@ -2063,6 +2067,7 @@
       document.title = "CWF · Fictional practice session";
     }
     connected = !!defaults.eodhd;
+    window.cwfLive.init({ request, popup, connected, practice: !!defaults.example });
     $("#connection").textContent = connected ? "●  EODHD APIs connected" : "+ Connect EODHD APIs";
     $("#connection").classList.toggle("online", connected);
     state.rules = defaults.rules;

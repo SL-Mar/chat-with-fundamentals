@@ -62,6 +62,8 @@ pub async fn asset(Path(name): Path<String>) -> Response {
         "workspace.css" => ("text/css", include_str!("../ui/workspace.css")),
         "views.js" => ("text/javascript", include_str!("../ui/views.js")),
         "views.css" => ("text/css", include_str!("../ui/views.css")),
+        "volume.js" => ("text/javascript", include_str!("../ui/volume.js")),
+        "live.js" => ("text/javascript", include_str!("../ui/live.js")),
         "chart.js" => ("text/javascript", include_str!("../ui/chart.js")),
         "charts.js" => (
             "text/javascript",

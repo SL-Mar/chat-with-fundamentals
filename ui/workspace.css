@@ -600,6 +600,197 @@ button.track-price[aria-pressed="true"],
     font-size: 15px;
   }
 }
+/* Volume by time and price, anchored VWAP and transient live trades */
+.price-panel .price-head .line {
+  gap: 8px;
+}
+.price-panel .price-head .track-price {
+  padding: 3px 7px;
+  min-height: 24px;
+}
+@media (max-width: 600px) {
+  .price-panel .price-head .line {
+    flex: 1 0 100%;
+    gap: 6px;
+  }
+}
+
+.vol-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.vol-tools button,
+.price-panel .studies .vol-tools button,
+button.live-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 0;
+  background: #1b1b1b;
+  color: #b5c3d0;
+  font:
+    550 12px/1.35 Inter,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.vol-tools svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+}
+.vol-tools .pick-anchor svg {
+  stroke-width: 1.55;
+  width: 15px;
+  height: 15px;
+}
+.vol-tools button[data-study][aria-pressed="false"] {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+.vol-tools button[data-study="vol"][aria-pressed="true"] {
+  background: #162c28;
+  color: #8ce0cb;
+}
+.vol-tools button[data-study="profile"][aria-pressed="true"] {
+  background: #182839;
+  color: #9bccff;
+}
+.vol-tools button[data-study="vwap"][aria-pressed="true"],
+.vol-tools button.pick-anchor[aria-pressed="true"] {
+  background: #2c223a;
+  color: #dab6ff;
+}
+.price-panel .vol-tools button.pick-anchor[aria-pressed="false"] {
+  text-decoration: none;
+  opacity: 1;
+  color: #c39de9;
+}
+.vol-tools button:disabled,
+.vol-tools button.unavailable {
+  opacity: 0.55;
+}
+.vol-tools button:hover:not(:disabled),
+button.live-trigger:hover {
+  filter: brightness(1.3);
+}
+.block-chart-head {
+  padding: 4px 10px;
+  gap: 3px 5px;
+}
+.block-chart-head .ohlc {
+  padding: 2px 0;
+  white-space: normal;
+  flex: 1 0 auto;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.anchoring,
+.anchoring canvas {
+  cursor: crosshair !important;
+}
+.volume-tip,
+.anchor-help {
+  position: absolute;
+  z-index: 3;
+  left: 5px;
+  max-width: calc(100% - 10px);
+  padding: 4px 7px;
+  color: #c5e1ff;
+  border: 1px solid #335378;
+  border-radius: 6px;
+  background: #101a27f5;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.anchor-help {
+  top: 5px;
+  color: #e5c4ff;
+  background: #271c34f5;
+  border-color: #55406f;
+}
+.alert-host:has(.sr-pop, .placing) .volume-tip {
+  display: none;
+}
+button.live-trigger {
+  gap: 6px;
+  color: #97dbe9;
+  background: #15282e;
+  white-space: nowrap;
+  padding-inline: 8px;
+}
+.live-trigger::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+.live-trigger[aria-pressed="true"]::before {
+  background: currentColor;
+  border-radius: 1px;
+}
+.live-strip:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  align-items: center;
+  padding: 5px 12px;
+  background: #11292f;
+  color: #bad7dc;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.live-strip b {
+  color: #81e8ff;
+  font-weight: 600;
+}
+.live-strip.quiet:not([hidden]) {
+  background: #332818;
+  color: #e7cda5;
+}
+.live-strip.quiet b {
+  color: #ffcb84;
+}
+@container (max-width:850px) {
+  .block-chart-head .ohlc {
+    flex-basis: 100%;
+  }
+}
+@container (max-width:555px) {
+  .block-chart-head {
+    gap: 4px;
+    justify-content: flex-start;
+  }
+  .block-chart-head .vol-tools [data-study="vwap"] span {
+    display: none;
+  }
+  .block-chart-head .vol-tools button,
+  .block-chart-head button.live-trigger {
+    font-size: 11px;
+    padding: 3px 4px;
+  }
+}
+@media (max-width: 600px) {
+  .price-panel .studies .vol-tools button {
+    padding: 4px 5px;
+    font-size: 11px;
+  }
+  .price-panel .studies .vol-tools {
+    order: 4;
+    flex-basis: 100%;
+  }
+}
+
 /* Daily chart overlays */
 .event-strip {
   position: absolute;

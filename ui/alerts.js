@@ -18,7 +18,7 @@ window.cwfAlerts = function ({ api, esc, fmt, say, safely, btn, popup, gain }) {
         )
         .join("") || "<p>Use Track on a price chart, then select a level.</p>"
     }</div>
-      <small>Checked against new daily closes saved on this computer. CWF does not poll a live price feed.</small>`;
+      <small>Checked against new daily closes saved on this computer. Live trades do not trigger these alerts.</small>`;
   }
   async function sync(request = { action: "list" }) {
     const id = ++seriesId;
