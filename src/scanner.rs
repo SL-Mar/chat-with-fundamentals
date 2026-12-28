@@ -1,4 +1,5 @@
 //! The local model defines an inspectable plan once. Replays use only Rust.
+mod replay;
 mod saved;
 mod year;
 use crate::{accounts::Check, chat, views};
@@ -423,6 +424,18 @@ pub(crate) async fn daily(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_distance_and_volume_have_a_fixed_meaning_in_every_market() {
+        let r =
+            year::plan("Show 3 longs within 3% of the 20-day high, highest volume ratio first.")
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            r,
+            json!({"count":3,"side":"long","supported":true,"filters":[{"field":"belowHighPct","op":"lte","value":3.0}],"sort":"volumeRatio","descending":true})
+        );
+        assert!(year::plan("3 longs within 3% of the 20-day high in technology").is_err());
+    }
     #[test]
     fn high_distance_is_not_an_invented_momentum_filter() {
         let mut v = json!({"filters":[{"field":"momentumPct","op":"gt","value":-3},{"field":"belowHighPct","op":"lt","value":3}]});

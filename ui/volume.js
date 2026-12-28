@@ -41,10 +41,10 @@ window.cwfVolume = (() => {
     const peak = bins.indexOf(Math.max(...bins));
     return { low, step, bins, peak, total };
   }
-  // HLC3 is an estimate from bars. Session mode is limited to the US
-  // intraday series and resets at the exchange's local date boundary.
+  // Intraday VWAP starts again at the first bar on each local exchange date.
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
-  function weighted(bars, start, intraday) {
+  const europeanDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" });
+  function weighted(bars, start, intraday, calendar = day) {
     const points = [];
     let sum = 0,
       volume = 0,
@@ -53,7 +53,7 @@ window.cwfVolume = (() => {
     for (let i = start; i < bars.length; i++) {
       const b = bars[i],
         time = b[0],
-        session = intraday ? day.format(time * 1000) : "anchor";
+        session = intraday ? calendar.format(time * 1000) : "anchor";
       if (date !== session) {
         if (points.length) points.at(-1).color = "transparent";
         date = session;
@@ -120,6 +120,7 @@ window.cwfVolume = (() => {
     showTime(true);
     toggle(vol, showTime);
     const timed = typeof bars[0][0] === "number";
+    const european = /\.(PA|MI|BR|AS)$/.test(symbol);
     const key = symbol + "/" + interval;
     const remembered = anchors.get(key);
     let anchor = timed ? 0 : bars.findIndex((b) => b[0] === remembered);
@@ -135,7 +136,7 @@ window.cwfVolume = (() => {
     });
     let first = null;
     function updateVWAP() {
-      const points = weighted(bars, anchor, timed);
+      const points = weighted(bars, anchor, timed, european ? europeanDay : day);
       first = points[0];
       line.setData(points);
       const current = points.at(-1);
@@ -143,7 +144,7 @@ window.cwfVolume = (() => {
       vw.disabled = !usable;
       const name = timed ? "VWAP" : "AVWAP";
       const since = timed
-        ? "the first loaded bar of each New York date, including any extended hours"
+        ? `the first loaded bar of each ${european ? "Central European" : "New York"} date, including any extended hours`
         : "the " + bars[anchor][0] + " candle (" + (bars.length - anchor) + " bars)";
       vw.title = usable
         ? "Estimated volume-weighted average price " +

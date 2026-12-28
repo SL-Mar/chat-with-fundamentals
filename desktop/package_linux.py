@@ -12,6 +12,8 @@ import sys
 import tarfile
 import tomllib
 
+from check_public import check
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist"
 TARGET = ROOT / "target" / "portable"
@@ -45,7 +47,7 @@ Try "What are the 5 best candidates for swing trading in FR market tomorrow?"
 in Chat or a company question. Check the closing date, then Why these? for
 the figures and filters. This screen uses saved prices and requires no model.
 For illustrated workflows see
-https://github.com/SL-Mar/chat-with-fundamentals/blob/v3.0.0/docs/WORKFLOWS.md
+https://github.com/SL-Mar/chat-with-fundamentals/blob/v3.0.1/docs/WORKFLOWS.md
 
 Scanner can turn plain English into rules with local Ollama. Review the
 proposal, edit filters and freeze it as a tab. Replays use local prices.
@@ -100,6 +102,7 @@ def build(offline):
     for data in files.values():
         if any(os.fsencode(path) in data for path in paths if len(str(path)) > 3):
             raise SystemExit("A private build path appeared in the package.")
+    check(files.items())
     OUT.mkdir(exist_ok=True)
     file = OUT / f"CWF-{name}-linux-x86_64.tar.gz"
     with (

@@ -1,8 +1,8 @@
 "use strict";
 
-// Daily candles and volume share a timeline. All plotted levels are supplied
-// by the Rust review. Zooming and hiding a study never recompute a level.
-window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticker) {
+// One timeframe per chart. Keep daily plans and alerts off the intraday timeline.
+window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticker, interval = "1D") {
+  const timed = interval === "1H";
   const tv = window.LightweightCharts;
   const box = node.closest(".price-panel");
   const rows = data.bars;
@@ -38,6 +38,8 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
     },
     timeScale: {
       borderColor: "#20344a",
+      timeVisible: timed,
+      secondsVisible: false,
       minBarSpacing: 0.4,
       lockVisibleTimeRangeOnResize: true,
       fixLeftEdge: true,
@@ -90,7 +92,7 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
       complete ? { time: r[0], open: r[4], high: r[5], low: r[6], close: r[1] } : { time: r[0], value: r[1] },
     ),
   );
-  const volume = window.cwfVolume.mount(node, chart, candles, rows, priceFormat, ticker);
+  const volume = window.cwfVolume.mount(node, chart, candles, rows, priceFormat, ticker, interval);
   const toggle = (id, change) => {
     const b = box.querySelector('[data-study="' + id + '"]');
     if (!b) return;
@@ -150,7 +152,7 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
   const inspected = () => {
     const row = rows[indices.get(cursorTime) ?? last];
     const fields = [
-      ["", row[0]],
+      ["", timed ? new Date(row[0] * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : row[0]],
       ...(complete
         ? [
             ["O", money.format(row[4])],
@@ -219,6 +221,7 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
     data.tape,
     box.querySelector(".track-price"),
     rows,
+    interval,
   );
   return () => {
     unbind?.();

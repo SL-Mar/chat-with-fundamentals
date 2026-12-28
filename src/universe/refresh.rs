@@ -24,7 +24,7 @@ fn due(
     kind: &str,
     start: NaiveDate,
     end: NaiveDate,
-    today: NaiveDate,
+    now: DateTime<Utc>,
 ) -> Check<bool> {
     if matches!(kind, "D" | "H") {
         let last: Option<(String, String, String)> = sql(db
@@ -37,7 +37,7 @@ fn due(
         return Ok(last.is_none_or(|(from, to, checked)| {
             from > start.to_string()
                 || to < end.to_string()
-                || (kind == "H" && checked != Utc::now().format("%Y-%m-%d-%H").to_string())
+                || (kind == "H" && checked < now.format("%Y-%m-%d-%H").to_string())
         }));
     }
     let source = if kind == "news" {
@@ -52,13 +52,13 @@ fn due(
             |r| r.get(0),
         )
         .optional())?;
-    Ok(at.is_none_or(|at| at < today.to_string()))
+    Ok(at.is_none_or(|at| at < now.date_naive().to_string()))
 }
 pub(super) fn preview(
     db: &Connection,
     u: &Universe,
     end: NaiveDate,
-    today: NaiveDate,
+    now: DateTime<Utc>,
     rebalance: bool,
 ) -> Check<Value> {
     let rebuild = if !rebalance {
@@ -78,7 +78,7 @@ pub(super) fn preview(
             count = u.size;
         } else {
             for (s, _) in &list {
-                count += usize::from(due(db, s, kind, start, end, today)?);
+                count += usize::from(due(db, s, kind, start, end, now)?);
             }
         }
         let calls = if kind == "H" && u.years == 20 { 2 } else { 1 };
@@ -520,33 +520,63 @@ pub(super) async fn update(
     c: Client,
     progress: Progress,
     key: Zeroizing<String>,
-    u: Universe,
-    end: NaiveDate,
-    today: NaiveDate,
-    rebalance: bool,
+    tasks: Vec<Update>,
+    now: DateTime<Utc>,
 ) -> Check<()> {
     let mut db = database()?;
-    let max = progress.lock().await["budget"].as_u64().ok_or(BAD)? as usize;
+    let count = tasks.len();
     let mut job = Job {
         c,
         progress: progress.clone(),
         key,
-        left: max,
+        left: 0,
         #[cfg(test)]
         fixture: None,
     };
-    if rebalance {
+    for (i, task) in tasks.into_iter().enumerate() {
+        let units = task.quote["units"].as_u64().ok_or(BAD)? as usize;
+        if units == 0 {
+            continue;
+        }
+        job.left = units;
+        {
+            let mut p = progress.lock().await;
+            p["active"] = json!(task.universe.id);
+            p["index"] = json!(i + 1);
+            p["lists"] = json!(count);
+            p["done"] = json!(0);
+            p["total"] = json!(task.universe.size);
+        }
+        run(&mut db, &mut job, task, now).await?;
+    }
+    Ok(())
+}
+
+async fn run(db: &mut Connection, job: &mut Job, task: Update, now: DateTime<Utc>) -> Check<()> {
+    let Update {
+        universe: u,
+        end,
+        quote,
+        retry,
+    } = task;
+    let progress = job.progress.clone();
+    if quote["rebalance"] == true {
         progress.lock().await["phase"] = json!("Selecting constituents");
         let names = job.universe(&u, end).await?;
-        if names.len() < members(&db, &u.id)?.len() {
+        if names.len() < members(db, &u.id)?.len() {
             return Err("Provider membership is incomplete. Previous list retained.");
         }
-        replace(&mut db, &u, &names, &end.to_string())?;
+        replace(db, &u, &names, &end.to_string())?;
     }
-    let names = members(&db, &u.id)?;
+    let mut names = members(db, &u.id)?;
+    if let Some(approved) = &retry {
+        names.retain(|(s, _)| approved.contains(s));
+    }
     let start = history(end, u.years);
-    let mut gaps = 0;
     for (kind, _) in REFRESH {
+        if retry.is_some() && kind != "D" {
+            break;
+        }
         let mut errors = 0;
         for (i, (s, _)) in names.iter().enumerate() {
             {
@@ -563,16 +593,16 @@ pub(super) async fn update(
                 p["done"] = json!(i);
                 p["total"] = json!(names.len());
             }
-            if !due(&db, s, kind, start, end, today)? {
+            if !due(db, s, kind, start, end, now)? {
                 continue;
             }
-            if let Err(e) = download(&mut job, &mut db, s, kind, start, end, today).await {
+            if let Err(e) = download(job, db, s, kind, start, end, now.date_naive()).await {
                 if e != PROBLEM && !e.starts_with("Request rejected.") {
                     return Err(e);
                 }
                 errors += 1;
-                gaps += 1;
-                progress.lock().await["gaps"] = json!(gaps);
+                let mut p = progress.lock().await;
+                p["gaps"] = json!(p["gaps"].as_u64().unwrap_or_default() + 1);
                 if errors >= 5 {
                     return Err("Five consecutive coverage gaps. Check access before continuing.");
                 }
@@ -593,6 +623,60 @@ mod tests {
         let db = schema(Connection::open_in_memory().unwrap()).unwrap();
         db.execute_batch("CREATE TABLE cache(source TEXT,symbol TEXT,asof TEXT,body TEXT,PRIMARY KEY(source,symbol));DELETE FROM sets;").unwrap();
         db
+    }
+    #[tokio::test]
+    async fn all_exchanges_preview_and_retry_just_the_missing_close() {
+        let mut db = store();
+        let now = Utc::now();
+        for area in ["us", "fr", "it", "nl", "be"] {
+            let id = create(&db, &json!({"area":area,"size":2,"years":10})).unwrap();
+            let u = Universe::fetch(&db, &id).unwrap();
+            let ex = u.exchange().unwrap();
+            let end = last_close(area, now).unwrap();
+            let existing = format!("CFIXA.{ex}");
+            let missing = format!("CFIXB.{ex}");
+            let members = [
+                (existing.clone(), String::new()),
+                (missing.clone(), String::new()),
+            ];
+            replace(&mut db, &u, &members, &end.to_string()).unwrap();
+            let bars = json!([{"date":end.to_string(),"open":18,"high":20,"low":16,"close":19,"volume":200}]);
+            daily(&mut db, &existing, history(end, 10), end, &bars).unwrap();
+            let first = coverage(&db, &u, now).unwrap();
+            assert_eq!(first["daily"], 1);
+            assert_eq!(first["current"], false);
+            assert_eq!(first["dailyGaps"][0]["symbol"], missing);
+            let (quote, mut jobs) = prepare(&db, &id, now, false, true).unwrap();
+            assert_eq!(quote["units"], 1);
+            assert_eq!(quote["symbols"], json!([missing]));
+            assert!(prepare(&db, &id, now, true, true).is_err());
+            let mut job = Job {
+                c: Client::new(),
+                key: Zeroizing::new(String::new()),
+                progress: Arc::new(Mutex::new(json!({"cancel":true}))),
+                left: 1,
+                fixture: Some([(format!("eod/{missing}"), bars)].into()),
+            };
+            assert_eq!(
+                run(&mut db, &mut job, jobs.pop().unwrap(), now).await,
+                Err(STOP)
+            );
+            assert_eq!(job.left, 1);
+            job.progress.lock().await["cancel"] = json!(false);
+            let (_, mut tasks) = prepare(&db, &id, now, false, true).unwrap();
+            run(&mut db, &mut job, tasks.pop().unwrap(), now)
+                .await
+                .unwrap();
+            assert_eq!(job.left, 0);
+            let last = coverage(&db, &u, now).unwrap();
+            assert_eq!(last["current"], true);
+            assert_eq!(last["hourly"], 0);
+            assert_eq!(prepare(&db, &id, now, false, true).unwrap().0["units"], 0);
+        }
+        let (all, tasks) = prepare(&db, "all", now, false, false).unwrap();
+        assert_eq!(all["units"], 200);
+        assert_eq!(tasks.len(), 5);
+        assert!(prepare(&db, "all", now, false, true).is_err());
     }
     #[test]
     fn hourly_only_complete_and_revisions_deduplicated() {
@@ -619,8 +703,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1][1], 19.);
         assert_eq!(rows[0][0], now.timestamp() - 8000);
-        assert!(!due(&db, s, "H", start, now.date_naive(), now.date_naive()).unwrap());
-        assert!(due(&db, s, "D", start, now.date_naive(), now.date_naive()).unwrap());
+        assert!(!due(&db, s, "H", start, now.date_naive(), now).unwrap());
+        assert!(due(&db, s, "D", start, now.date_naive(), now).unwrap());
     }
     #[test]
     fn daily_excludes_unfinished_and_invalid_bars() {
@@ -656,7 +740,7 @@ mod tests {
         let start = history(end, 10);
         let id = create(&db, &json!({"area":"it","size":1,"years":10})).unwrap();
         let u = Universe::fetch(&db, &id).unwrap();
-        let plan = preview(&db, &u, end, today, true).unwrap();
+        let plan = preview(&db, &u, end, now, true).unwrap();
         assert_eq!(plan["units"], 27);
         let stamp = end.and_hms_opt(9, 0, 0).unwrap().and_utc().timestamp();
         let daily = json!([{"date":end.to_string(),"open":18,"high":20,"low":16,"close":19,"adjusted_close":19,"volume":200}]);
@@ -705,7 +789,7 @@ mod tests {
         );
         assert_eq!(job.left, 0);
         assert!(job.fixture.unwrap().is_empty());
-        assert_eq!(preview(&db, &u, end, today, false).unwrap()["units"], 0);
+        assert_eq!(preview(&db, &u, end, now, false).unwrap()["units"], 0);
     }
     #[tokio::test]
     async fn bulk_liquidity_uses_all_twenty_sessions_and_accepts_etfs() {

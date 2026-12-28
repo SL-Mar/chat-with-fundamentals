@@ -1,6 +1,6 @@
 "use strict";
 // Status of local archives and per-instrument imports. Market quotes live in pulse.js.
-window.cwfBriefing = function ({ api, esc, btn, views, info, popup }) {
+window.cwfBriefing = function ({ api, esc, btn, views, info, popup, universes }) {
   const $ = (q) => document.querySelector(q),
     names = { fr: "France", us: "United States" };
   const markets = ["fr", "us"];
@@ -77,8 +77,8 @@ window.cwfBriefing = function ({ api, esc, btn, views, info, popup }) {
         warn = false;
       }
     }
-    el.innerHTML = `<b>Daily data · ${esc(label)}</b><small>${esc(detail)}</small>`;
-    small.textContent = `Daily data · ${label}${warn ? " · Check" : ""}`;
+    el.innerHTML = `<b>Archive · ${esc(label)}</b><small>${esc(detail)}</small>`;
+    small.textContent = `Archive · ${label}${warn ? " · Check" : ""}`;
     for (const button of [el, small]) {
       button.title = "Data status · " + detail;
       button.parentElement.classList.toggle("check-data", !!warn);
@@ -119,10 +119,11 @@ window.cwfBriefing = function ({ api, esc, btn, views, info, popup }) {
   }
   async function flows(notice = "") {
     const { model, connected, brief, archive, focus, page, state } = info();
-    const [res, current, hours] = await Promise.all([
+    const [res, current, hours, lists] = await Promise.all([
       status(),
       archive ? api("brief", {}) : brief,
       api("intraday").catch(() => null),
+      universes.load().catch(() => null),
     ]);
     if (!res) {
       popup(
@@ -142,6 +143,12 @@ window.cwfBriefing = function ({ api, esc, btn, views, info, popup }) {
     const recheck = btn("refreshLocal", "↻ Reload", "", "link");
     const paid = (kind, t, credits) =>
       btn("buy", `Update · ${credits} credit${credits === 1 ? "" : "s"}`, kind + ":" + t, "link");
+    const coverage =
+      lists
+        ?.map((u) =>
+          row(u.spec.name, `${u.daily} / ${u.spec.size} closes · Target ${u.expected}`, universes.status(u)),
+        )
+        .join("") || "Could not check Universes.";
     const sets = markets
       .map((a) => {
         const b = current.report[a],
@@ -153,7 +160,7 @@ window.cwfBriefing = function ({ api, esc, btn, views, info, popup }) {
         const stories = s.stories ? ` · ${s.stories} saved · latest ${s.latest}` : " · No recent stories";
         return (
           row(
-            names[a] + " · daily",
+            names[a] + " · daily archive",
             s.date ? `${s.date} · expected ${s.expected}${cover}` : "No archive · expected " + s.expected,
             s.date && !same
               ? b?.date
@@ -230,7 +237,7 @@ window.cwfBriefing = function ({ api, esc, btn, views, info, popup }) {
       `<div class="flow-head"><span>Local check · ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span>${btn("refreshLocal", "↻ Refresh local data", "", "ghost")}</div>
     ${connected ? '<label class="check flow-switch"><input id="oneClick" type="checkbox">Allow one-click EODHD updates in this window. Each Load now button spends the credits shown for that symbol.</label>' : ""}
     ${notice ? '<small role="status" class="pos">' + esc(notice) + "</small>" : ""}
-    <div class="flow-list">${highlighted}${sets}
+    <div class="flow-list"><h3>Universes</h3>${coverage}<h3>Separate archives and feeds</h3>${highlighted}${sets}
     ${row("SPY.US · 5 min", lastHour ? lastHour.slice(0, 16).replace("T", " ") + " UTC" : "No saved bars", !hours ? "Unavailable" : priceState(lastHour?.slice(0, 10), res.us.expected), paid("spy_hour", "SPY.US", 5))}
     ${row("Bond yields", yields, rates.length ? "Archive" : "Empty", recheck)}
     ${row("ECB FX", res.fxDate ? "Latest fixing " + res.fxDate : "No saved rates", res.fxDate ? (res.fxDate < res.fr.expected ? "Check date" : "Cached") : "Empty", btn("ecb", "Update ECB", "", "link"))}

@@ -31,6 +31,8 @@ pub async fn asset(Path(name): Path<String>) -> Response {
         "pulse.css" => ("text/css", include_str!("../ui/pulse.css")),
         "briefing.js" => ("text/javascript", include_str!("../ui/briefing.js")),
         "daily.js" => ("text/javascript", include_str!("../ui/daily.js")),
+        "papers.js" => ("text/javascript", include_str!("../ui/papers.js")),
+        "factors.js" => ("text/javascript", include_str!("../ui/factors.js")),
         "scanner.js" => ("text/javascript", include_str!("../ui/scanner.js")),
         "grid.js" => ("text/javascript", include_str!("../ui/grid.js")),
         "alerts.js" => ("text/javascript", include_str!("../ui/alerts.js")),

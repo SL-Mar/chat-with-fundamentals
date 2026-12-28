@@ -67,3 +67,11 @@ spy-5m.json
 *.sqlite-shm
 *.json.gz
 *.token
+*.ndjson
+*.csv
+*.tsv
+*.xlsx
+*.arrow
+*.pkl
+/backtests/
+/articles/

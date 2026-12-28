@@ -2,7 +2,7 @@
 //! Only a reviewed request can call EODHD. Numbers come from the tool.
 mod results;
 mod transport;
-mod yields;
+pub(crate) mod yields;
 use crate::{
     accounts::{Check, symbol},
     chat, credential, views,

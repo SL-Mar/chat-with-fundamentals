@@ -44,6 +44,10 @@ struct Size {
 #[serde(deny_unknown_fields)]
 pub struct Block {
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    universe: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    factors: Option<crate::universe::factors::Plan>,
     area: String,
     count: usize,
     days: usize,
@@ -70,8 +74,25 @@ fn is_fx(s: &str) -> bool {
 }
 impl Block {
     fn validate(&self) -> Check<()> {
-        if !TYPES.contains(&self.kind.as_str())
-            || !matches!(self.area.as_str(), "us" | "fr")
+        let financial = self.kind == "factors";
+        if (!TYPES.contains(&self.kind.as_str()) && !financial)
+            || financial != self.factors.is_some()
+            || self
+                .factors
+                .as_ref()
+                .is_some_and(|p| p.validate().is_err() || self.universe.is_none() || self.appraisal)
+            || !matches!(self.area.as_str(), "us" | "fr" | "it" | "nl" | "be")
+            || (self.universe.is_none() && !matches!(self.area.as_str(), "us" | "fr"))
+            || self.universe.as_ref().is_some_and(|id| {
+                !matches!(self.kind.as_str(), "longs" | "shorts" | "factors")
+                    || !self.symbols.is_empty()
+                    || id.len() > 30
+                    || !(id.starts_with(&format!("{}-", self.area))
+                        || id == &self.area && matches!(self.area.as_str(), "fr" | "us"))
+                    || !id
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || c == b'-')
+            })
             || !matches!(self.width.as_str(), "full" | "half")
             || self.size.as_ref().is_some_and(|s| {
                 !matches!(s.span, 2 | 3 | 4 | 6) || !matches!(s.height, 0 | 180..=1600)
@@ -199,6 +220,7 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
     sql(tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS view_questions(id INTEGER PRIMARY KEY, body TEXT NOT NULL);",
     ))?;
+    sql(tx.execute_batch("CREATE TABLE IF NOT EXISTS view_scopes(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, blocks TEXT NOT NULL);"))?;
     let id = input["id"].as_i64().unwrap_or_default();
     let rev = input["rev"].as_i64().unwrap_or_default();
     let mut saved = 0;
@@ -211,7 +233,18 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
             let sizes: Vec<_> = program.blocks.iter_mut().map(|b| b.size.take()).collect();
             // Legacy readers display the same two tickers as a Pairs block.
             let mut studies = vec![];
+            let mut scoped = vec![];
             for (i, b) in program.blocks.iter_mut().enumerate() {
+                // Older clients display a safe note instead of silently screening a different list.
+                if b.universe.is_some() {
+                    scoped.push((i, b.clone()));
+                    b.kind = "note".into();
+                    b.note="This block needs CWF 3.0.1 or later. Open the updated desktop to review this Universe.".into();
+                    b.universe = None;
+                    b.factors = None;
+                    b.area = "us".into();
+                    b.appraisal = false;
+                }
                 if b.kind == "comparison" {
                     studies.push((i, b.days));
                     b.kind = "pairs".into();
@@ -244,6 +277,13 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
                     params![saved, body.to_string()],
                 ))?;
             }
+            sql(tx.execute("DELETE FROM view_scopes WHERE id=?", [saved]))?;
+            if !scoped.is_empty() {
+                sql(tx.execute(
+                    "INSERT INTO view_scopes SELECT id,rev,? FROM views WHERE id=?",
+                    params![json!(scoped).to_string(), saved],
+                ))?;
+            }
             sql(tx.execute("DELETE FROM view_studies WHERE id=?", [saved]))?;
             if !studies.is_empty() {
                 sql(tx.execute(
@@ -266,12 +306,13 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
             sql(tx.execute("DELETE FROM view_sizes WHERE id=?", [id]))?;
             sql(tx.execute("DELETE FROM view_questions WHERE id=?", [id]))?;
             sql(tx.execute("DELETE FROM view_studies WHERE id=?", [id]))?;
+            sql(tx.execute("DELETE FROM view_scopes WHERE id=?", [id]))?;
         }
         _ => return Err(INVALID),
     }
     let mut out = vec![];
     {
-        let mut stmt = sql(tx.prepare("SELECT v.id,v.rev,v.program,s.sizes,t.studies,q.body FROM views v LEFT JOIN view_questions q ON q.id=v.id LEFT JOIN view_studies t ON t.id=v.id AND t.rev=v.rev LEFT JOIN view_sizes s ON s.id=v.id AND s.rev=v.rev ORDER BY v.id"))?;
+        let mut stmt = sql(tx.prepare("SELECT v.id,v.rev,v.program,s.sizes,t.studies,q.body,u.blocks FROM views v LEFT JOIN view_scopes u ON u.id=v.id AND u.rev=v.rev LEFT JOIN view_questions q ON q.id=v.id LEFT JOIN view_studies t ON t.id=v.id AND t.rev=v.rev LEFT JOIN view_sizes s ON s.id=v.id AND s.rev=v.rev ORDER BY v.id"))?;
         let mut cursor = sql(stmt.query([]))?;
         while let Some(row) = sql(cursor.next())? {
             let mut p: Program =
@@ -289,6 +330,15 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
                     let b = p.blocks.get_mut(i).ok_or(INVALID)?;
                     b.kind = "comparison".into();
                     b.days = days;
+                }
+            }
+            if let Some(raw) = sql(row.get::<_, Option<String>>(6))? {
+                let scoped: Vec<(usize, Block)> =
+                    serde_json::from_str(&raw).map_err(|_| INVALID)?;
+                for (i, mut full) in scoped {
+                    let b = p.blocks.get_mut(i).ok_or(INVALID)?;
+                    full.size = b.size.take();
+                    *b = full;
                 }
             }
             p.validate()?;
@@ -525,6 +575,9 @@ pub fn rank(input: Value) -> Check<Value> {
     b.validate()?;
     if !matches!(b.kind.as_str(), "longs" | "shorts") {
         return Err(INVALID);
+    }
+    if let Some(id) = b.universe {
+        return crate::universe::rank(&id, &b.area, b.days, &[], b.count);
     }
     if b.symbols.is_empty() && std::env::var_os("CWF_EXAMPLE").is_none() {
         return crate::universe::rank(&b.area, &b.area, b.days, &[], b.count);
@@ -806,6 +859,8 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
         }
         let base = Block {
             kind: "forex".into(),
+            universe: None,
+            factors: None,
             area: area.into(),
             count: 5,
             days: 21,

@@ -53,9 +53,11 @@ window.cwfViews = function (env) {
     note: "Note",
     study: "SPY hourly study",
     watchlist: "Watchlist",
+    factors: "Financial ranking",
   };
   const icons = {
     longs: "↗",
+    factors: "≣",
     shorts: "↘",
     candles: "╫",
     fundamentals: "▤",
@@ -80,9 +82,9 @@ window.cwfViews = function (env) {
     "5m": "5 minutes",
     "15m": "15 minutes",
     "30m": "30 minutes",
-    "1h": "Hourly",
+    "1h": "1H · Hourly",
   };
-  const market = (m) => (m === "fr" ? "France" : "US");
+  const market = (m) => ({ fr: "France", us: "US", it: "Italy", nl: "Netherlands", be: "Belgium" })[m] || m;
   const symbolRe = /^[A-Z0-9][A-Z0-9_-]{0,23}\.[A-Z0-9]{1,8}$/;
   const rows = new Map(),
     reports = new Map(),
@@ -149,6 +151,8 @@ window.cwfViews = function (env) {
       "Saved locally.",
     );
   }
+  const financial = window.cwfFactors(env);
+  const papers = window.cwfPapers(env);
   const marketChat = window.cwfMarket(env, freeze);
   async function buildComparison(q) {
     const p = sdk.compile(q);
@@ -176,11 +180,17 @@ window.cwfViews = function (env) {
   const valid = (n) => n.isConnected;
   const caption = (b) =>
     labels[b.kind] +
-    (momentum(b) && b.symbols.length
-      ? " · My " + market(b.area) + " list"
-      : ["longs", "shorts", "heatmap"].includes(b.kind)
-        ? " · " + market(b.area)
-        : "");
+    (b.universe
+      ? " · " +
+        (env
+          .universeStore()
+          .items()
+          .find((u) => u.spec.id === b.universe)?.spec.name || b.universe)
+      : momentum(b) && b.symbols.length
+        ? " · My " + market(b.area) + " list"
+        : ["longs", "shorts", "heatmap"].includes(b.kind)
+          ? " · " + market(b.area)
+          : "");
   function sameName(v) {
     return v.id && items.some((item) => item.id !== v.id && item.program.name === v.program.name);
   }
@@ -442,7 +452,7 @@ window.cwfViews = function (env) {
    <div class="block-top"><button class="handle" type="button" data-act="blockOptions" data-id="${i}" title="Drag to move or click for options" aria-label="Move or edit block">⠿</button>
    <strong>${esc(caption(b))}</strong><span class="binding"></span>
    <div class="block-controls">${b.kind === "candles" ? intervalSelect(b, i) : ""}${["longs", "shorts"].includes(b.kind) ? btn("why", "Why these?", i, "link") : ""}
-   ${!["note", "risk", "briefing"].includes(b.kind) ? btn("attach", b.appraisal ? "✧ AI on" : "✧ AI", i, b.appraisal ? "active" : "ghost") : ""}
+   ${!["note", "risk", "briefing", "factors"].includes(b.kind) ? btn("attach", b.appraisal ? "✧ AI on" : "✧ AI", i, b.appraisal ? "active" : "ghost") : ""}
    ${b.kind === "candles" ? `<button type="button" data-act="expandBlock" data-id="${i}" aria-label="Expand chart" title="Expand chart" aria-pressed="false" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="17" height="17" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button>` : ""}
    <button type="button" class="ghost" data-act="blockOptions" data-id="${i}" aria-label="Edit ${esc(caption(b))} block" title="Edit block or set size">•••</button>
    ${grid.controls(i, esc(caption(b)))}</div></div>
@@ -514,7 +524,7 @@ window.cwfViews = function (env) {
     if (n) n.textContent = s;
   }
   function extract(q) {
-    const names = q.toUpperCase().match(/\b[A-Z0-9_-]{1,18}\.(?:US|PA|FOREX)\b/g) || [];
+    const names = q.toUpperCase().match(/\b[A-Z0-9_-]{1,18}\.(?:US|PA|MI|AS|BR|FOREX)\b/g) || [];
     const known = [
       ...new Set([
         ...Object.keys(env.info().state.stocks),
@@ -536,7 +546,7 @@ window.cwfViews = function (env) {
   // A market-wide shortlist can be requested while a single company is open.
   // Keep the grammar bounded so an unsupported filter is never silently dropped.
   function swingProgram(q, fallback) {
-    if (/\b[\w-]+\.(?:pa|us)\b/i.test(q)) return;
+    if (/\b[\w-]+\.(?:pa|us|mi|as|br)\b/i.test(q)) return;
     let text = q
       .trim()
       .toLowerCase()
@@ -559,7 +569,7 @@ window.cwfViews = function (env) {
     const short = /\b(weakest|bottom|shorts?)\b/.test(text);
     if ((fr && us) || (short && /\b(longs?|strongest)\b/.test(text))) return;
     const area = fr ? "fr" : us ? "us" : fallback;
-    if (!["fr", "us"].includes(area)) return;
+    if (!["fr", "us", "it", "nl", "be"].includes(area)) return;
     const count = Number(numbers[0]) || counts.indexOf(numbers[0]);
     const days = Number(window?.[1] || 21);
     const name = market(area) + (short ? " shorts" : " momentum") + " · " + days + "D";
@@ -567,9 +577,78 @@ window.cwfViews = function (env) {
   }
   async function buildSwing(q, ticker = "") {
     const fallback = ticker.endsWith(".PA") ? "fr" : ticker.endsWith(".US") ? "us" : env.info().area;
-    const p = swingProgram(q, fallback);
-    if (!p) return false;
-    if (await env.checkUniverse(p.blocks[0].area, () => openSwing(p, true))) await openSwing(p, false);
+    const store = env.universeStore();
+    if (!store.items().length) await store.load();
+    const isScreen =
+      /\b(momentums?|longs?|shorts?|swing|rank|screen|scan(?:ner)?|top|bottom|best|largest|highest|lowest|smallest|biggest|best|worst|picks?|candidates?|piotroski|f[- ]?scores?|universe|stocks?|companies|market caps?|dividend yield)\b/i.test(
+        q,
+      );
+    const named = /(?<![.\w])(?:us|fr|ita|nld|bel|nl)\s*[- ]?\d{1,4}\b/i.test(q);
+    if (!isScreen && !named) return false;
+    const { item, explicit, clean } = store.resolve(q);
+    const spec = item?.spec;
+    const area = spec?.area || fallback;
+    const wantsScore = /\b(?:piotro[vw]?ski|f[- ]?score)\b/i.test(q);
+    if (wantsScore && !item) {
+      const match = q.match(
+        /^\s*(?:(?:what is|show(?: me)?|calculate|give me)\s+)?(?:the\s+)?(?:estimated\s+)?(?:piotro[vw]?ski(?:[ ’'s-]+f[- ]?score)?|f[- ]?score)\s+(?:(?:of|for)\s+)?([a-z0-9._-]+\.(?:US|PA|MI|BR|AS))\s*[?.!]*$/i,
+      );
+      if (match) {
+        financial.explain(await api("universes", { action: "scorecard", symbol: match[1].toUpperCase() }));
+        return true;
+      }
+    }
+    if (
+      explicit &&
+      /\b(?:coverage|status|stale|missing|freshness|how many (?:stocks|members|listings))\b/i.test(q)
+    ) {
+      store.detail((await store.load()).find((x) => x.spec.id === spec.id));
+      return true;
+    }
+    if (
+      (wantsScore || explicit) &&
+      !/\b(?:momentum|longs?|shorts?|swing|trades?|candles?|backtest)\b/i.test(q)
+    ) {
+      const target = item || store.items().find((x) => x.spec.id === area);
+      const plan = await financial.propose(clean, target);
+      const b = block("factors", { universe: target.spec.id, area: target.spec.area, factors: plan });
+      const program = { name: target.spec.name + " · " + financial.labels[plan.metric], blocks: [b] };
+      const existing = items.find(
+        (v) =>
+          v.program.blocks.length === 1 &&
+          v.program.blocks[0].kind === "factors" &&
+          v.program.blocks[0].universe === b.universe &&
+          financial.caption(v.program.blocks[0].factors) === financial.caption(plan),
+      );
+      const out = existing ? null : await api("views", { action: "save", program, id: 0, rev: 0 });
+      if (out) items = out.items;
+      enter(
+        existing || items.find((v) => v.id === out.saved),
+        "",
+        "Local accounts · " + financial.caption(plan),
+      );
+      return true;
+    }
+    const p = swingProgram(clean, area);
+    if (!p) {
+      if ((explicit || spec) && /\b(?:longs?|shorts?|swing|momentum|scanner|scan)\b/i.test(q) && spec) {
+        if (await env.checkUniverse(spec.id, () => env.showScanner(clean, spec)))
+          env.showScanner(clean, spec);
+        return true;
+      }
+      if (explicit)
+        throw Error(
+          "I couldn’t verify those filters in " +
+            spec.name +
+            ". Try a momentum screen or a ranking by a saved financial metric.",
+        );
+      return false;
+    }
+    if (spec && spec.id !== area) {
+      p.blocks[0].universe = spec.id;
+      p.name = spec.name + " · " + p.blocks[0].kind + " · " + p.blocks[0].days + "D";
+    }
+    if (await env.checkUniverse(spec?.id || area, () => openSwing(p, true))) await openSwing(p, false);
     return true;
   }
   async function openSwing(p, historical) {
@@ -581,6 +660,7 @@ window.cwfViews = function (env) {
         b.kind === first.kind &&
         !b.symbols.length &&
         b.area === first.area &&
+        b.universe === first.universe &&
         b.count === first.count &&
         b.days === first.days
       );
@@ -630,7 +710,7 @@ window.cwfViews = function (env) {
     const pair = q
       .trim()
       .match(
-        /^(?:compare|pair|pairs|spread(?: between)?)\s+([\w-]+\.(?:US|PA))\s*(?:\/|,| and | vs | with )\s*([\w-]+\.(?:US|PA))(?:\s+over\s+(20|60|120|252)\s+sessions)?[.?]?$/i,
+        /^(?:compare|pair|pairs|spread(?: between)?|(?:test |check )?(?:correlation|cointegration)(?: and (?:correlation|cointegration))?(?: between| of| for)?)\s+([\w-]+\.(?:US|PA|MI|AS|BR))\s*(?:\/|,| and | vs | with )\s*([\w-]+\.(?:US|PA|MI|AS|BR))(?:\s+over\s+(20|60|120|252)\s+sessions)?[.?]?$/i,
       );
     if (pair && pair[1].toUpperCase() !== pair[2].toUpperCase())
       return {
@@ -687,6 +767,7 @@ window.cwfViews = function (env) {
     if (designing || !q.trim()) return;
     if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
       throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
+    if (i < 0 && (await papers(q))) return;
     if (await buildComparison(q)) return;
     if (i < 0 && (await buildSwing(q))) return;
     if (i < 0 && (await marketChat.ask(q, selected))) return;
@@ -768,6 +849,10 @@ window.cwfViews = function (env) {
       answer("Saved locally · " + quick.blocks.map(caption).join(" + "));
       return save(quick, base);
     }
+    if (base?.program.blocks.some((b) => b.universe))
+      throw Error(
+        "Use block settings to edit this Universe, or ask a new question with the list name. Your saved scope is unchanged.",
+      );
     if (env.setup.state().openrouter) return reviewCloud(q);
     if (!model()) {
       answer(
@@ -1127,7 +1212,7 @@ window.cwfViews = function (env) {
     if (r.universe) {
       const stale = r.date !== r.expected;
       const partial = r.coverage < r.total || r.total < r.target;
-      return `<div class="list-tools"><span class="${stale || partial ? "warn" : ""}">${esc(r.universe)} · ${esc(r.date)}${stale ? " · Stale · Expected " + esc(r.expected) : ""} · ${r.coverage}/${r.total} aligned${r.total < r.target ? " · " + r.target + " requested" : ""}</span>${btn("universes", "Universes ↗", "", "link")}</div>`;
+      return `<div class="list-tools"><span class="${stale || partial ? "warn" : ""}">${esc(r.universe)} · ${esc(r.date)}${stale ? " · Stale · Expected " + esc(r.expected) : ""} · ${r.coverage}/${r.total} aligned${r.total < r.target ? " · " + r.target + " requested" : ""}</span></div>`;
     }
     if (!r.personal) return "";
     const n = r.missing?.length || b.symbols.length;
@@ -1445,6 +1530,8 @@ window.cwfViews = function (env) {
       stock = row?.prices;
     let input = "";
     switch (b.kind) {
+      case "factors":
+        return financial.render(node, b);
       case "longs":
       case "shorts":
       case "watchlist": {
@@ -1657,7 +1744,12 @@ window.cwfViews = function (env) {
       `
       ${
         momentum(b)
-          ? `<div class="formgrid"><label>Universe<select id="bScope">${opt("list", "My list", local ? "list" : "archive")}${opt("archive", "Market Universe", local ? "list" : "archive")}</select></label>
+          ? `<div class="formgrid"><label>Universe<select id="bScope">${opt("list", "My list", local ? "list" : "archive")}${opt("archive", "Market Universe", local ? "list" : b.universe || "archive")}${env
+              .universeStore()
+              .items()
+              .filter((x) => x.spec.order === "capitalization")
+              .map(({ spec: s }) => opt(s.id, s.name + " · " + s.years + "Y", local ? "list" : b.universe))
+              .join("")}</select></label>
       <label>Direction<select id="bKind">${opt("longs", "Longs", k)}${opt("shorts", "Shorts", k)}</select></label></div>
       <div id="listEntry" class="stack" ${local ? "" : "hidden"}><label>Symbols · up to 30 in one market<textarea id="listNames" rows="2" autocomplete="off" maxlength="950" spellcheck="false">${esc(symbols)}</textarea></label>
       <small id="listHint"></small></div><div class="formgrid">`
@@ -1684,6 +1776,7 @@ window.cwfViews = function (env) {
           : ""
       }
       ${k === "note" ? `<label>Private note<textarea id="bNote" rows="4" maxlength="2500">${esc(b.note)}</textarea></label>` : ""}
+      ${k === "factors" ? financial.controls(b) : ""}
       <label>Width<select id="bWidth">${[
         ["6", "Full"],
         ["4", "Two thirds"],
@@ -1700,13 +1793,14 @@ window.cwfViews = function (env) {
       function explain() {
         const list = $("#bScope").value === "list";
         const fr = $("#bMarket").value === "fr";
+        $("#bMarket").closest("label").hidden = !list && $("#bScope").value !== "archive";
         $("#listEntry").hidden = !list;
         field.placeholder = fr ? "MC.PA, OR.PA, AIR.PA" : "AAPL.US, MSFT.US, NVDA.US";
         $("#listHint").textContent =
           "Separate symbols with commas or spaces. We add " + (fr ? ".PA" : ".US") + " if needed.";
         $("#scopeNote").textContent = list
           ? "Uses saved prices on this computer. Saving costs no credits. You can load missing prices separately for 1 credit per stock."
-          : "Uses your local US 1000 or FR 600 Universe. Check daily coverage in Universes.";
+          : "Uses the selected Universe’s saved daily closes.";
         if (i < 0)
           $('[data-act="commitBlock"]').textContent =
             list && (freshList || !current()?.blocks.length) ? "Save my View" : "Add block";
@@ -1725,6 +1819,7 @@ window.cwfViews = function (env) {
   }
   async function commitBlock() {
     const b = { ...editor };
+    if (b.kind === "factors") financial.apply(b);
     if ($("#bMarket")) b.area = $("#bMarket").value;
     if ($("#bCount")) {
       b.count = Number($("#bCount").value);
@@ -1732,7 +1827,18 @@ window.cwfViews = function (env) {
         throw Error("Choose 1 to 10 stocks per side.");
       b.kind = $("#bKind").value;
       b.symbols = [];
-      if ($("#bScope").value === "list") {
+      delete b.universe;
+      const scope = $("#bScope").value;
+      if (!["archive", "list"].includes(scope)) {
+        const u = env
+          .universeStore()
+          .items()
+          .find((x) => x.spec.id === scope);
+        if (!u) throw Error("The selected Universe is unavailable.");
+        b.universe = scope;
+        b.area = u.spec.area;
+      }
+      if (scope === "list") {
         const suffix = b.area === "fr" ? ".PA" : ".US";
         b.symbols = [
           ...new Set(

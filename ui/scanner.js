@@ -11,9 +11,8 @@ window.cwfScanner = function ({
   btn,
   views,
   info,
-  planFor,
   graph,
-  alerts,
+  mountPrice,
   safely,
   popup,
 }) {
@@ -49,7 +48,7 @@ window.cwfScanner = function ({
     aboveLowPct: "Above 20D closing low %",
     below52wHighPct: "Below 52W high %",
   };
-  const name = (t) => t?.replace(/\.(US|PA)$/, "");
+  const name = (t) => t?.replace(/\.(US|PA|MI|AS|BR)$/, "");
   const inScanner = () => !!$("#scanner");
   function reset() {
     report = null;
@@ -60,7 +59,12 @@ window.cwfScanner = function ({
     active = "";
     busy = false;
   }
-  function open(q = "") {
+  function open(q = "", spec) {
+    if (spec) {
+      changeUniverse(spec.id);
+      prompt = queued = q;
+      return;
+    }
     if (!area) area = info().area;
     if (!universeId && !subset) universeId = area;
     if (q) {
@@ -81,7 +85,7 @@ window.cwfScanner = function ({
     removeChart = null;
     busy = false;
   }
-  function ui() {
+  function ui(ready = false) {
     const lists = views.lists();
     const options = universes
       .items()
@@ -93,10 +97,10 @@ window.cwfScanner = function ({
     if (!universeId && frozen) options.push(opt("fixed", "Frozen tickers", "fixed"));
     return `<section id="scanner">
       <div class="scan-heading"><h1>Scanner</h1>
-      <select id="scan-area" aria-label="Scanner universe">${options.join("")}</select>
+      <select id="scan-area" ${ready ? "" : "disabled"} aria-label="Scanner universe">${options.join("")}</select>
       <div class="tabs">${[5, 21].map((n) => `<button data-period-scan="${n}" class="${days === n ? "active" : ""}" title="Rank by ${n} sessions of momentum">${n}D</button>`).join("")}</div>
       <button id="scan-refresh" class="ghost" title="Reread saved closes" aria-label="Refresh scanner">↻</button>
-      <form id="scan-prompt"><input maxlength="600" autocomplete="off" aria-label="Ask the scanner" placeholder="3 longs within 3% of the 20-day high, highest volume first" value="${esc(prompt)}"><button type="submit" class="primary">Build rules</button></form></div>
+      <form id="scan-prompt"><input maxlength="600" autocomplete="off" aria-label="Ask the scanner" placeholder="3 longs within 3% of the 20D high, highest volume ratio first" value="${esc(prompt)}"><button type="submit" class="primary">Build rules</button></form></div>
       <div class="scan-strip"><div id="saved-scans" aria-label="Saved scans"></div><div id="scan-summary" role="status">Reading saved daily prices…</div></div>
       <div class="scan-work"><aside class="scan-side panel">
         <div id="scan-tabs"></div>
@@ -175,6 +179,66 @@ window.cwfScanner = function ({
     );
     $("#base-audit").onclick = () => views.method(report, active);
   }
+  function backtest() {
+    const id = frozen;
+    popup(
+      "Daily backtest · Archive replay",
+      `<p>${esc($("#scan-area").selectedOptions[0].textContent)} · ${esc(planText())}</p>
+      <small>Test this rule on the separate monthly ${area.toUpperCase()} archive. Membership and coverage may differ from today’s list. Historical sector tags and delistings are unverified. Results can contain survivorship bias.</small>
+      <div class="formgrid"><label>Hold for<select id="replay-days">${[2, 3, 5].map((d) => opt(String(d), d + " sessions", "5")).join("")}</select></label>
+      <label>Cost per side (bp)<input id="replay-fee" type="number" min="0" max="100" step="any" value="5" required></label></div>
+      <small>Up to 126 recent sessions · Decide at the close · Enter and exit at the next open · 100,000 starting cash · Up to 3,000 per name at the signal close. Round trips are charged separately. No borrow, financing, tax or market impact.</small>
+      <div class="actions"><button id="run-replay" class="primary">Run locally</button></div><div id="replay-output" role="status"></div>`,
+    );
+    $("#run-replay").onclick = () =>
+      safely(async () => {
+        if (!$("#replay-fee").reportValidity()) return;
+        const run = $("#run-replay"),
+          host = $("#replay-output");
+        const holding = Number($("#replay-days").value),
+          bps = Number($("#replay-fee").value);
+        run.disabled = true;
+        host.textContent = "Rebuilding each historical screen…";
+        try {
+          const r = await api("scans", { action: "replay", id, holding, bps });
+          if (!host.isConnected) return;
+          if (r.blocked) {
+            host.textContent = `Replay stopped · ${r.blocked} for ${r.symbol} on ${r.date} (signal ${r.signal}). No position has been dropped. Results withheld.`;
+            return;
+          }
+          const values = r.curve.map((x) => x[1]),
+            lo = Math.min(...values),
+            hi = Math.max(...values);
+          const y = (v) => (hi === lo ? 55 : 100 - (90 * (v - lo)) / (hi - lo));
+          const line = values.map((v, i) => `${(i * 500) / (values.length - 1)},${y(v)}`).join(" ");
+          const first = r.curve[0][0],
+            last = r.curve.at(-1)[0];
+          const pct = (v) => fmt(v * 100, 2) + "%";
+          const members = r.minMembers === r.maxMembers ? r.minMembers : `${r.minMembers}–${r.maxMembers}`;
+          host.innerHTML = `<div class="stack replay">
+        <b>${esc(r.area.toUpperCase())} monthly archive · ${members} names · ${first} to ${last}</b>
+        <small>${r.holding} sessions · ${fmt(r.bps)} bp per side · ${r.active} invested periods out of ${r.rounds.length}</small>
+        ${
+          r.active
+            ? `<div class="replay-metrics"><span>Net return<b>${pct(r.final / r.initial - 1)}</b></span><span>Drawdown<b>${pct(r.maxDrawdown)}</b></span><span>Fees<b>${fmt(r.fees)}</b></span><span>Profitable<b>${r.positive} / ${r.active}</b></span></div>
+          <svg viewBox="0 0 500 110" role="img" aria-label="Daily equity after fees"><line x1="0" x2="500" y1="${y(r.initial)}" y2="${y(r.initial)}" stroke="#777" stroke-dasharray="4,4"/><polyline fill="none" stroke="#7abaff" stroke-width="2" points="${line}"/></svg>
+          <div class="spread"><small>${fmt(r.initial)} start</small><small>${fmt(r.final)} after exit</small></div>`
+            : '<p class="warn">No eligible positions. Inspect the dates and data coverage below.</p>'
+        }
+        <details><summary>Decision log · ${r.rounds.length} screens</summary>
+          <div class="scroll"><table><thead><tr><th>Signal</th><th>Aligned</th><th>52W</th><th>Entry</th><th>Exit</th><th>Picks</th><th>Net P/L</th></tr></thead><tbody>
+          ${r.rounds.map((d) => `<tr><td>${d.signal}</td><td>${d.aligned}/${d.members}</td><td>${d.yearHigh ? d.yearHigh.usable + "/" + d.yearHigh.total : "—"}</td><td>${d.entry}</td><td>${d.exit}</td><td>${d.picks}</td><td>${fmt(d.pnl)}</td></tr>`).join("")}</tbody></table></div></details>
+        <details><summary>Fills · ${r.ledger.length}</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Symbol</th><th>Shares</th><th>Open</th><th>Fee</th><th>Cash</th></tr></thead><tbody>
+        ${r.ledger.map((f) => `<tr><td>${f.date}</td><td>${esc(f.symbol)}</td><td>${f.quantity}</td><td>${fmt(f.price, 4)}</td><td>${fmt(f.fee)}</td><td>${fmt(f.cash)}</td></tr>`).join("")}</tbody></table></div></details>
+        <small>Gross dividends credited or debited on ex-dates. Equity uses daily closes and the final exit open. Missing held prices and unresolved splits stop the replay. Historical simulations cannot establish future performance.</small></div>`;
+        } catch (e) {
+          host.textContent = "";
+          throw e;
+        } finally {
+          run.disabled = false;
+        }
+      });
+  }
   function summary() {
     const box = $("#scan-summary");
     if (!box || !report) return;
@@ -182,8 +246,9 @@ window.cwfScanner = function ({
     box.innerHTML = error
       ? `<small class="warn">${esc(error)}</small>`
       : `<div class="scan-funnel">${date}
-    ${frozen && ai ? `<button class="link scan-formula" id="inspect-pool" title="${esc(planText())}">${esc(planText())} · ${ai.picks.length}/${ai.matched} ↗</button>` : ruleText() + '<button class="link" id="scan-rules">How it ranks ↗</button>'}</div>`;
+    ${frozen && ai ? `<button class="link scan-formula" id="inspect-pool" title="${esc(planText())}">${esc(planText())} · ${ai.picks.length}/${ai.matched} ↗</button>${universeId === area && ["fr", "us"].includes(area) ? '<button class="link" id="replay">Backtest</button>' : ""}` : ruleText() + '<button class="link" id="scan-rules">How it ranks ↗</button>'}</div>`;
     if ($("#inspect-pool")) $("#inspect-pool").onclick = pool;
+    if ($("#replay")) $("#replay").onclick = backtest;
     if ($("#scan-rules")) $("#scan-rules").onclick = () => views.method(report, active);
   }
   function updateList() {
@@ -268,7 +333,7 @@ window.cwfScanner = function ({
         body
           .querySelector(".scan-explanation")
           .insertAdjacentHTML("beforeend", ` <b class="warn">· Chart differs from ranking snapshot</b>`);
-      removeChart = window.cwfChart($("#chart"), s, planFor(s.review), range, (n) => (range = n), alerts, t);
+      removeChart = mountPrice(s, t, s.review, range, (n) => (range = n));
       const n = rec.news?.[0];
       $("#scan-news").innerHTML =
         `<span class="dot-key">N</span>${n ? `<a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.date)} · ${esc(n.title)} ↗</a>` : "<small>No recent saved headline</small>"}${btn("buy", "News · 5 credits", "news:" + t, "link")}`;
@@ -323,7 +388,7 @@ window.cwfScanner = function ({
   }
   async function ask(q) {
     if (!q || busy || !report) return;
-    if (!info().model && !/\b52\s*[-‑–]?\s*w/i.test(q)) {
+    if (!info().model && !/\b(?:52\s*[-‑–]?\s*w|20\s*[-‑–]?\s*(?:d|session|closing))/i.test(q)) {
       error = "Choose a local Ollama model in Settings to create rules. Saved scans still work.";
       summary();
       return;
@@ -333,13 +398,21 @@ window.cwfScanner = function ({
       summary();
       return;
     }
-    let next = area;
-    if (/\b(?:US|USA|United States|American)\b/i.test(q)) next = "us";
-    if (/\b(?:FR|France|French|Paris)\b/i.test(q)) next = "fr";
-    if (next !== area) {
-      changeUniverse(next);
-      queued = q;
-      prompt = q;
+    let scope;
+    try {
+      scope = universes.resolve(q);
+    } catch (e) {
+      error = e.message;
+      summary();
+      return;
+    }
+    if (
+      scope.item &&
+      (scope.explicit || scope.item.spec.area !== area) &&
+      scope.item.spec.id !== universeId
+    ) {
+      changeUniverse(scope.item.spec.id);
+      prompt = queued = q;
       return reload();
     }
     const generation = run;
@@ -353,7 +426,7 @@ window.cwfScanner = function ({
     button.textContent = "Reading…";
     form.querySelector("input").disabled = true;
     try {
-      const data = await api("scan", { question: q, area, days, model: info().model });
+      const data = await api("scan", { question: scope.clean, area, days, model: info().model });
       if (generation !== run) return;
       const title = `${days}D ${data.plan.side === "both" ? "Both" : data.plan.side === "short" ? "Short" : "Long"} · ${fields[data.plan.sort]}`;
       const scan = {
@@ -509,6 +582,7 @@ window.cwfScanner = function ({
     try {
       const [all, saved] = await Promise.all([universes.load(), api("scans", { action: "list" })]);
       if (id !== run) return;
+      views.clear();
       tabs = saved.items;
       const def = tabs.find((r) => r.id === frozen)?.scan;
       if (def) {
@@ -520,7 +594,7 @@ window.cwfScanner = function ({
       } else if (frozen) {
         changeUniverse(area === "us" ? "us" : "fr");
       }
-      $("#main").innerHTML = ui();
+      $("#main").innerHTML = ui(true);
       showTabs();
       $("#scan-area").onchange = (e) => {
         changeUniverse(e.target.value);
@@ -623,7 +697,6 @@ window.cwfScanner = function ({
   });
   return {
     ui,
-    universe: changeUniverse,
     open,
     leave,
     mount,

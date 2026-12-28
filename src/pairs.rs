@@ -1,5 +1,6 @@
-//! A descriptive chart. Fit only the N earlier shared closes, then project
+//! Fit only the N earlier shared closes, then project
 //! the latest close using the same fixed hedge and scale.
+mod engle_granger;
 use crate::accounts::{Check, day};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -97,17 +98,41 @@ pub fn study(req: Request) -> Check<Value> {
     let (x, y) = (series(&a), series(&b));
     let (dx, dy) = (center(&x[..n]), center(&y[..n]));
     let beta = variation(&y[..n], &dy).map(|_| dot(&dx, &dy) / dot(&dy, &dy));
+    let residual = beta.map(|h| {
+        dx.iter()
+            .zip(&dy)
+            .map(|(x, y)| x - h * y)
+            .collect::<Vec<_>>()
+    });
+    let eg = residual
+        .as_deref()
+        .and_then(|e| engle_granger::test(e, dot(&dx, &dx)));
     let spread = beta.map(|h| band(&x.iter().zip(&y).map(|(u, v)| u - h * v).collect::<Vec<_>>()));
+    let gap_bps = beta.filter(|h| *h > 0.).and_then(|h| {
+        let mid = spread.as_ref()?["mean"].as_f64()?;
+        let gap = (x[n] - h * y[n] - mid).abs();
+        Some(10000. * gap / (x[n] + h * y[n]))
+    });
+    let missing = |leg: &BTreeMap<String, (f64, Option<f64>)>| {
+        leg.keys()
+            .filter(|d| *d >= dates[0] && *d <= dates[n])
+            .count()
+            - dates.len()
+    };
     let ratio = band(&x.iter().zip(&y).map(|(u, v)| u / v).collect::<Vec<_>>());
     let returns = |v: &[f64]| v.windows(2).map(|r| r[1] / r[0] - 1.).collect::<Vec<_>>();
     let (rx, ry) = (returns(&x), returns(&y));
-    let (sx, sy) = (center(&rx), center(&ry));
-    let corr = variation(&rx, &sx)
-        .zip(variation(&ry, &sy))
-        .map(|(u, v)| (dot(&sx, &sy) / (n as f64 * u * v)).clamp(-1., 1.));
+    let correlation = |n: usize| {
+        let (rx, ry) = (&rx[rx.len() - n..], &ry[ry.len() - n..]);
+        let (sx, sy) = (center(rx), center(ry));
+        variation(rx, &sx)
+            .zip(variation(ry, &sy))
+            .map(|(u, v)| (dot(&sx, &sy) / (n as f64 * u * v)).clamp(-1., 1.))
+    };
     Ok(
         json!({"dates":dates,"adjusted":adjusted,"spread":spread,"ratio":ratio,
-        "beta":beta,"correlation":corr,"a":x,"b":y,
+        "beta":beta,"correlation":correlation(n),"correlation20":correlation(20),"engleGranger":eg,
+        "distanceBps":gap_bps, "unmatched":missing(&a)+missing(&b),"a":x,"b":y,
         "uneven":a.keys().last()!=b.keys().last()}),
     )
 }
@@ -115,6 +140,57 @@ pub fn study(req: Request) -> Check<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Reference: statsmodels 0.14.6 coint(a,b,trend="c",autolag="aic").
+    #[test]
+    fn eg_matches_reference_and_excludes_holdout() {
+        for (n, phi, t, crit, lag) in [
+            (60, 0.7, -4.573968013197029, -3.4416510858948577, 1),
+            (60, 1., -1.6588620539686605, -3.4416510858948577, 0),
+            (120, 0.7, -5.623439507141146, -3.3879571944071745, 1),
+            (120, 1., -2.659334741931506, -3.3879571944071745, 1),
+            (252, 0.7, -4.957168536182225, -3.360581327756702, 2),
+            (252, 1., -2.200456731180677, -3.360581327756702, 1),
+        ] {
+            let mut state = 771u32;
+            let mut rand = || {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                f64::from(state) / 4294967296. - 0.5
+            };
+            let (mut e, mut v, mut p) = (0., 50., 0.);
+            let mut legs = [vec![], vec![]];
+            for i in 0..=n {
+                v += rand();
+                let u = rand();
+                e = phi * e + u + 0.45 * p;
+                p = u;
+                let date = (chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap()
+                    + chrono::Days::new(i as u64))
+                .to_string();
+                legs[0].push((date.clone(), 4. + 1.2 * v + e, None));
+                legs[1].push((date, v, None));
+            }
+            let r = study(Request {
+                days: n,
+                legs: legs.clone(),
+            })
+            .unwrap();
+            let eg = &r["engleGranger"];
+            assert!((eg["statistic"].as_f64().unwrap() - t).abs() < 1e-8);
+            assert!((eg["critical"][1].as_f64().unwrap() - crit).abs() < 1e-10);
+            assert_eq!(eg["lag"], lag);
+            assert_eq!(eg["reject5"], t < crit);
+            assert_eq!(eg["halfLife"].is_number(), t < crit);
+            legs[0][n].1 += 20.;
+            let changed = study(Request { days: n, legs }).unwrap();
+            assert_eq!(&changed["engleGranger"], eg);
+            assert_ne!(changed["spread"]["z"], r["spread"]["z"]);
+        }
+    }
+    #[test]
+    fn degenerate_or_short_samples_have_no_test() {
+        assert!(engle_granger::test(&[0.; 120], 2.).is_none());
+        assert!(study(request()).unwrap()["engleGranger"].is_null());
+    }
     fn request() -> Request {
         let mut legs = [vec![], vec![]];
         for i in 1..=21 {

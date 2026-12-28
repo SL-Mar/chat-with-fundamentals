@@ -4,7 +4,16 @@
 
 Chat with Fundamentals (CWF) is a local Rust workspace for discretionary swing trading. It combines TradingView candlesticks, a market briefing, a reproducible Scanner and a library of editable Views. You own the local workspace and bring your own data subscriptions. CWF does not place orders.
 
-[Download v3.0 for Linux](https://github.com/SL-Mar/chat-with-fundamentals/releases/tag/v3.0.0) · [Worked examples](docs/WORKFLOWS.md) · [What’s new in v3.0](docs/RELEASE-3.0.md) · [Universe setup and costs](docs/UNIVERSES.md) · [View SDK](docs/VIEW-SDK.md)
+[Download v3.0.1 for Linux](https://github.com/SL-Mar/chat-with-fundamentals/releases/tag/v3.0.1) · [Worked examples](docs/WORKFLOWS.md) · [What’s new in v3.0](docs/RELEASE-3.0.md) · [Universe setup and costs](docs/UNIVERSES.md) · [View SDK](docs/VIEW-SDK.md)
+
+**[Get an EODHD key or compare plans](https://eodhd.com/pricing?via=slmar)** · Affiliate link. I may earn a commission on eligible subscriptions. Check exchange coverage and API costs before subscribing. The practice workspace is free.
+
+![CWF Scanner with daily candles, three grades of price levels, volume and the ranked French list](docs/scanner.png)
+
+*Screenshots use fictional practice data or simulated quotes. No customer accounts or licensed market histories are distributed.*
+
+<details>
+<summary>Try the interactive demo without installing CWF</summary>
 
 **[Try the interactive demo](docs/try-cwf.html)** · Use **Download raw file** on GitHub and open `try-cwf.html` in your browser. The demo works offline with 16 fictional companies. No installation, account or API key needed.
 
@@ -12,25 +21,29 @@ Chat with Fundamentals (CWF) is a local Rust workspace for discretionary swing t
 
 Switch from **21 sessions** to **5 sessions**. See which names entered the list. Open **Why this rank?** and select `LIRIO.US` to see why a large move failed the liquidity checks.
 
+</details>
+
 ## Try it in five minutes
 
 ### Run the Linux executable
 
-Download the [Linux x86-64 archive](https://github.com/SL-Mar/chat-with-fundamentals/releases/download/v3.0.0/CWF-3.0.0-linux-x86_64.tar.gz) and [checksum](https://github.com/SL-Mar/chat-with-fundamentals/releases/download/v3.0.0/CWF-3.0.0-linux-x86_64.tar.gz.sha256) into one folder. The prebuilt executable needs glibc 2.39 or later, the GCC runtime, a browser and `xdg-open`. Check your version with `getconf GNU_LIBC_VERSION`. The interface and charts are bundled. On older Linux systems, use the source build below. This release has no Windows or macOS installer.
+Download the [Linux x86-64 archive](https://github.com/SL-Mar/chat-with-fundamentals/releases/download/v3.0.1/CWF-3.0.1-linux-x86_64.tar.gz) and [checksum](https://github.com/SL-Mar/chat-with-fundamentals/releases/download/v3.0.1/CWF-3.0.1-linux-x86_64.tar.gz.sha256) into one folder. The prebuilt executable needs glibc 2.39 or later, the GCC runtime, a browser and `xdg-open`. Check your version with `getconf GNU_LIBC_VERSION`. The interface and charts are bundled. On older Linux systems, use the source build below. This release has no Windows or macOS installer.
 
 Run these commands in the download folder. The application opens in your browser if verification and extraction succeed.
 
 ```sh
-sha256sum --check CWF-3.0.0-linux-x86_64.tar.gz.sha256 &&
-tar -xzf CWF-3.0.0-linux-x86_64.tar.gz &&
-./CWF-3.0.0/CWF
+sha256sum --check CWF-3.0.1-linux-x86_64.tar.gz.sha256 &&
+tar -xzf CWF-3.0.1-linux-x86_64.tar.gz &&
+./CWF-3.0.1/CWF
 ```
 
-1. **Explore without a key.** Choose **Try the offline demo**. Switch between longs and shorts, then open **Why this rank?**. The sample uses fictional data. To disable public quote and headline requests in the surrounding workspace, launch with `CWF_NO_QUOTES=1 ./CWF-3.0.0/CWF`.
+1. **Explore without a key.** Choose **Try the offline demo**. Switch between longs and shorts, then open **Why this rank?**. The sample uses fictional data. To disable public quote and headline requests in the surrounding workspace, launch with `CWF_NO_QUOTES=1 ./CWF-3.0.1/CWF`.
 2. **Connect your own data.** Choose **Use your own data** or **Settings → Manage keys**. CWF recognizes an existing local EODHD key. Saving a key starts no download. Type `AF.PA` or `AAPL.US` in Chat to review a single daily price import. Keep your keys out of Chat.
 3. **Check coverage.** Open **Universes**. The daily count refers to the latest completed session. Check the last saved date separately. **Update** shows the estimated cost. **Confirm download** can spend thousands of credits. For a smaller first test, [rank six stocks](#rank-your-stocks).
 4. **Read the market.** Open **Market briefing** for US and French indexes, sectors, commodities, currencies and dated headlines. These public quotes are separate from Scanner history.
 5. **Quit or return.** Use **Settings → Quit CWF** to stop the desktop process. Closing a tab leaves it running. Use the same profile to reopen saved Views and Scanner tabs.
+
+![CWF Chat with a French swing question, sample index and futures quotes and cash market status](docs/chat.png)
 
 ### Three questions to try
 
@@ -47,7 +60,7 @@ These three prompts work without a language model. The first two use local daily
 To compile locally, use Rust 1.89 or newer and a C compiler for the bundled SQLite. Linux is the tested platform.
 
 ```sh
-git clone --branch v3.0.0 --depth 1 https://github.com/SL-Mar/chat-with-fundamentals.git
+git clone --branch v3.0.1 --depth 1 https://github.com/SL-Mar/chat-with-fundamentals.git
 cd chat-with-fundamentals
 cargo build --release --locked
 ./target/release/chat-with-fundamentals --desktop
@@ -64,10 +77,6 @@ Choose **Rank my stocks** or type this into Chat.
 1. Save a list of up to 30 symbols from one market. Use `.US` for US stocks or `.PA` for Paris. The command above works without a model and saves the View directly. You can also ask for shorts or use five sessions.
 2. Select **Load missing** to review daily prices. Six missing symbols cost an estimated six API credits. CWF asks before requesting data from EODHD APIs. Your personal key can be read locally or supplied for that request.
 3. Open **Why these?** to see a stock’s actual values alongside the cutoffs. **Changes** compares the current selection with the preceding close. The View opens from saved data. You choose when to update it.
-
-**Ad · [Compare EODHD APIs plans](https://eodhd.com/pricing?via=slmar)**
-
-I may earn a commission on eligible subscriptions. The offline demo and practice workspace are free. Check plan coverage before subscribing.
 
 To reuse individual imports, select **Keep a copy in the shared View library** in the import dialog. Quotes in Chat have their own refresh schedule.
 
@@ -91,11 +100,13 @@ The practice folder is temporary. Its records disappear when you stop the proces
 
 ### Bring your own keys
 
+[Compare EODHD plans and create an account](https://eodhd.com/pricing?via=slmar) · Affiliate link. I may earn a commission on eligible subscriptions. You can also use your existing subscription. See the [provider’s API guide](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis).
+
 Each provider is optional. The **Settings → Manage keys** dialog saves, replaces or forgets each key separately. An existing private key file is detected automatically. Saving checks the format locally. The first provider request checks access. **Forget key** removes the local file and does not revoke a key at its provider.
 
 | Provider | Used for | Private file on Linux |
 | --- | --- | --- |
-| [EODHD](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis) | Reviewed data imports and EODHD MCP questions | `~/.config/cwf/eodhd.key` |
+| [EODHD · affiliate](https://eodhd.com/pricing?via=slmar) | Reviewed data imports and EODHD MCP questions | `~/.config/cwf/eodhd.key` |
 | [OpenRouter](https://openrouter.ai/settings/keys) | Custom Views and data planning after review | `~/.config/cwf/openrouter.key` |
 
 Saved keys are unencrypted files with mode `0600`. CWF refuses symlinks, hard links and files open to other users. For an isolated workspace with `CWF_HOME` set, both files live in that directory. The import dialog can also accept a temporary EODHD key. The browser sends the password input to the local Rust process. Saved values are never sent back to the interface, the View database or model prompts. Keep credentials and personal information out of Chat.
@@ -151,11 +162,19 @@ Simple momentum requests, linked daily, weekly or monthly charts and named FX pa
 
 ## Read the market at a glance
 
+![Market briefing with illustrative index quotes, sector ETFs, FX, commodity futures and headlines](docs/market-briefing.png)
+
 **Chat** checks the CAC 40 and S&P 500 on entry, when focus returns, at the cash-session boundary and about once a minute while visible. Near-simultaneous requests may share a response for three seconds. During cash hours the cards use the indexes. Outside cash hours they request the front CAC future on Euronext and S&P futures. The countdown refers to the next cash opening. A closed futures venue, delayed vendor or absent quote can leave a last trade or an unavailable card. Hover for the instrument, timestamp and source. These quotes never modify the daily archive or trigger price alerts.
 
 **Market briefing** adds Nasdaq, volatility, the eleven US sector ETFs, commodities, major FX pairs and recent CNBC and MarketWatch headlines from the current Paris day. Highlighting uses words in the headline. A flag can be wrong and does not forecast a move. With automatic summaries enabled, local Ollama receives selected market changes and sector breadth. If it is unavailable or inputs are too old, CWF shows measured changes. Always check the underlying timestamps. The verified exchange calendars run through 2027, using [NYSE](https://www.nyse.com/trade/hours-calendars) and [Euronext](https://www.euronext.com/en/trading/trading-hours-holidays) trading days.
 
-**Daily data** shows the local archive date. Its refresh arrow rereads existing files without EODHD credits. The two dots beside **Universes** measure the daily coverage of the Scanner lists. These dates can differ from the quotes at the top of Chat.
+### Check Universe coverage
+
+**Universes** shows membership, the target trading date and separate counts for daily closes, hourly bars, saved accounts and news checks. The two dots in the sidebar track daily coverage of US 1000 and FR 600. **Archive** shows the date of the separate historical files. Its refresh arrow rereads local files. Quotes in Chat have their own timestamps.
+
+For example, if 998 of 1,000 members have the target close, select **Inspect gaps → Review daily gaps only** to see a cost estimate for the two missing closes. Check the last saved date for each ticker. A suspended stock or a delayed provider record can remain a gap after a successful request. To fetch all datasets, use **Update** for one list or **Update all** to process lists in order. Review the [credit estimates](docs/UNIVERSES.md#estimating-credits) first.
+
+![Example of incomplete membership on the two Universe cards with separate coverage counts](docs/universes.png)
 
 The **Database status** panel shows the estimated EODHD cost for each instrument. With a configured local key you can enable **Allow one-click EODHD updates** in that window. In this mode **Load now** immediately confirms a single request for the symbol on that row. It resets on reload. The ordinary refresh arrow never requests EODHD data. A successful news check can return zero recent stories. CWF preserves previously saved headlines with their original dates.
 
@@ -164,11 +183,18 @@ The **Database status** panel shows the estimated EODHD cost for each instrument
 - **Vol** shows the shares reported for each candle. Green and red follow candle direction. They cannot identify who initiated a trade.
 - **≈ Profile** groups the visible volume by price on the left. Zoom or pan to change the sample. Hover a band for its price range, estimated volume and share of the total. Gold marks the busiest band, the point of control (POC). CWF distributes each bar’s volume uniformly from low to high. A flat bar goes into one band. The actual trades inside a historical bar are unknown.
 - **AVWAP** draws an anchored volume-weighted average price in purple. It starts at the first of the last 21 bars, or the earliest available bar for shorter histories. Select the target beside it, then click a breakout, earnings day or swing low to change the start. CWF remembers your anchor for that symbol and interval until reload. Zooming preserves the anchor.
-- **VWAP** on historical intraday SPY charts starts over at the first available bar of each New York date. It includes any extended hours present. Both historical lines use the [bar average of high, low and close](https://www.tradingview.com/support/solutions/43000652199-vwap-auto-anchored/), weighted by bar volume. A different interval can change the estimate. Missing inputs can disable a study.
+- **VWAP** on hourly charts restarts at the first available bar of each exchange date. US charts use New York time and European charts use Central European time. It includes any extended hours present. Both historical lines use the [bar average of high, low and close](https://www.tradingview.com/support/solutions/43000652199-vwap-auto-anchored/), weighted by bar volume. A different interval can change the estimate. Missing inputs can disable a study.
 
 ### Work from the close
 
-The company chart opens on daily candles. The footer shows the date of the last available close and an update action. Saved Views also support weekly and monthly bars, local Universe hourly history and SPY minute history. Price alerts check imported closes. CWF does not stream prices or execute orders.
+Select **1D** or **1H** on the Scanner or company chart. The hourly view reads up to 2,400 saved bars and displays times in UTC. If the ticker has no hourly history, CWF keeps the daily chart and explains the gap. Load hourly history from **Universes**. Trade plans, price alerts and news markers use daily bars. There is no live stream. Weekly, monthly and SPY minute views are available in saved chart blocks.
+
+<details>
+<summary>See an hourly chart with session VWAP and volume profile</summary>
+
+![Fictional 1H candles on the selected Scanner chart](docs/hourly.png)
+
+</details>
 
 ### Freeze a Scanner rule
 
@@ -176,7 +202,26 @@ For a rule based on the annual high, try [the 52-week example](docs/WORKFLOWS.md
 
 For a custom rule, enable local Ollama, choose a market, select **5D** or **21D**, then ask **Three strongest longs no more than 3 percent below the 20-day closing high**. The local model proposes a side, result count, sort order and up to five numeric filters. **Edit proposed rules** lets you change a threshold, remove an extra condition or change the sort before saving. Rust recalculates the preview using the same engine as the saved tab. Check the direction, lookback, filters and matches before choosing **Freeze as tab**.
 
+<img src="docs/scanner-rules.png" width="600" alt="Inclusive 52-week high rule with synthetic high prices, dates, distances and the exact ranking order">
+
+This illustration uses an extended fictional series. The standard practice workspace has only 220 sessions. You can also try **3 longs within 3% of the 20D high, highest volume ratio first**. That rule compares closing prices and ranks last volume relative to the 20-session median.
+
 Opening the tab shows the saved rules and reruns them on local prices. The symbols can change. Select the match count to inspect the qualifying rows. **Why this rank?** explains the base calculation. Use **Details** for daily candles, chart alerts, news markers and company analysis. The model never chooses individual symbols for a frozen screen.
+
+### Test a rule and inspect the evidence
+
+Open a frozen US or French tab and select **Backtest**. This optional replay requires a [separate monthly archive](#optional-existing-archives). Check its historical member counts and the fill ledger before interpreting the curve. A current Universe download alone cannot reconstruct former listings. Read the [daily replay method and QuantConnect comparison](docs/RESEARCH.md#replay-a-frozen-rule).
+
+In desktop Chat, try these examples.
+
+| Request | What to inspect |
+| --- | --- |
+| Top 5 by Piotroski F-score in FR 600 | Select a score for all nine tests, operands and filing dates. Incomplete statements are excluded. |
+| Top 3 by P/E in ITA 100 | Uses your saved Italian list and its last imported accounts. Create and update that list first. |
+| Compare LUMEN.US and ASTER.US over 60 sessions. | In practice mode, compare the fitted spread, return correlations and cointegration test. Open **Test details & costs**. |
+| Research: 52-week high momentum | Search local summaries and your own excerpts. With local Ollama, **Extract hypothesis** returns a proposed test and a supporting quotation. |
+
+See the [research guide](docs/RESEARCH.md) for worked examples, source links and limitations.
 
 ## Build a View
 
@@ -186,12 +231,13 @@ Use the trash icon next to a saved View to remove it. When names match, the side
 
 | Block | What you can do |
 | --- | --- |
-| Long momentum, Short momentum | Choose your own list or a built-in Universe, France or the US, 1 to 10 results, and a 5 or 21 session lookback. Audit every inclusion and exclusion. |
+| Long momentum, Short momentum | Use a saved Universe or a personal US or French list. Choose 1 to 10 results and a lookback of 5 or 21 sessions. Audit every inclusion and exclusion. |
 | Watchlist | Compare a fixed list with the same candles, ratios and news. |
 | Candlestick | Pan and zoom daily, weekly, monthly or stored hourly charts. Saved SPY data also supports 5, 15, 30 and 60 minute bars in UTC. The final calendar period may be incomplete. |
 | Fundamentals, News | Inspect ratios and dated sources. Load statements or update headlines when needed. |
 | Monte Carlo, Risk sizing | Compare scenarios, then size a plan using your own risk budget and exposure ceiling. |
-| Pairs | Inspect the historical hedge spread or ratio, fitted mean, two standard deviation bands, crossings, z-score and correlation. The latest close is held out of the fit. This does not test cointegration. |
+| Financial ranking | Rank a saved Universe by one of twelve metrics. Inspect the selected fields, coverage and Piotroski inputs. |
+| Pairs | Inspect the spread, ratio, z-score, correlations and costs. On windows of 60 or more shared sessions, check the Engle-Granger test when the fit supports it. The newest close is held out of the fit. |
 | Relative performance | Compare two histories on a common base of 100 over YTD, 21, 63, 126 or 252 shared sessions. |
 | Foreign exchange, Macro | Compare [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html), French and US yields and the US 10Y minus 3M spread. ECB cross rates use EUR and are indicative. OHLC candles require a separate price history. |
 | Market briefing, Sector heatmap | Compare both markets or drill into equal-weight sector returns and their constituents. |
@@ -258,11 +304,11 @@ Open the private HTTPS address on the paired phone. Reopen or refresh an existin
 
 ## Privacy and limitations
 
-- Saved questions, scanner rules, Universe history, private notes and cached block data live on this machine in `views.sqlite`. Briefings and SPY history are under `briefs/` and `studies/`. These are private local files without application-level encryption.
+- Saved questions, scanner rules, Universe history, private notes, research excerpts and cached block data live on this machine in `views.sqlite`. Briefings and SPY history are under `briefs/` and `studies/`. These are private local files without application-level encryption.
 - Imported datasets can optionally persist in the current browser profile. Browser storage is specific to the port. Clearing browser storage leaves the View library and saved archives intact.
 - The Rust service requests a fixed list of public market symbols from Yahoo Finance and [Euronext](https://live.euronext.com/en/product/index-futures/FCE-DPAR) and public news feeds for the market board. These services see the request and network address. No user key or watchlist is attached. Availability and delay vary. Set `CWF_NO_QUOTES=1` before launch to disable these background requests.
 - Use only a trusted personal device. Do not expose the loopback server directly to a network, commit provider data or share a session link.
-- CWF does not connect to a broker. Simulations omit costs, borrow availability, gaps at execution and slippage. [A stop price does not guarantee a fill](https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-15).
+- CWF does not connect to a broker. Monte Carlo paths omit costs, borrow availability, gaps at execution and slippage. Daily archive replay models an explicit cost per fill. [A stop price does not guarantee a fill](https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-15).
 
 ## Package the Linux app
 
@@ -271,9 +317,9 @@ On x86-64 Linux, use Python 3.11 or later and the Rust build prerequisites. The 
 ```sh
 python3 -B desktop/package_linux.py
 cd dist
-sha256sum --check CWF-3.0.0-linux-x86_64.tar.gz.sha256
-tar -xzf CWF-3.0.0-linux-x86_64.tar.gz
-./CWF-3.0.0/CWF
+sha256sum --check CWF-3.0.1-linux-x86_64.tar.gz.sha256
+tar -xzf CWF-3.0.1-linux-x86_64.tar.gz
+./CWF-3.0.1/CWF
 ```
 
 The archive is local. Building it does not publish a release or include your configured accounts, data or model weights.
@@ -285,6 +331,10 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --release --locked
+python3 -B desktop/package_linux.py --offline
+python3 -B desktop/test_check_public.py
+python3 -B desktop/check_public.py --package dist/CWF-3.0.1-linux-x86_64.tar.gz
+python3 -B desk/tests/universe_queries.py target/release/chat-with-fundamentals
 python3 -B desk/tests/baseline.py target/release/chat-with-fundamentals
 python3 -B desk/tests/chart_workspace.py target/release/chat-with-fundamentals
 python3 -B desk/tests/swing.py target/release/chat-with-fundamentals
@@ -297,5 +347,7 @@ python3 -B desk/tests/desktop_setup.py target/release/chat-with-fundamentals
 The offline preview is built from generated prices using the same Rust engine. Regenerate it with `python3 -B examples/build_preview.py` after changing the preview or ranking logic. `--check` verifies the committed files without replacing them.
 
 The browser checks use Playwright and Chromium. They generate fictional prices, ratios and headlines in a temporary workspace. They check linked blocks, drag and drop, persistence, the audit, market board, simulated costs, Scanner, saved queries, chart alerts and simulation on desktop and phone-sized screens.
+
+Before publishing, stage the intended files and run `python3 -B desktop/check_public.py --range origin/main..HEAD`. This checks the Git index and each commit in the range. Run Gitleaks separately, inspect screenshots, and use only synthetic data for examples. The package builder also checks every bundled file. Automated checks cannot detect every possible secret or copied record.
 
 The application is licensed under [Apache 2.0](LICENSE.md). See [NOTICE](NOTICE) for bundled components. The old web stack in [legacy/v2](legacy/v2/) is retained for reference and is outside the Rust build.

@@ -558,6 +558,7 @@ button.pulse-card:hover {
   border: 1px solid #383838;
   display: grid;
   gap: 15px;
+  align-self: start;
 }
 .u-item h2 {
   display: flex;
@@ -569,7 +570,13 @@ button.pulse-card:hover {
 #universe-lights {
   margin-left: auto;
   display: inline-flex;
-  gap: 4px;
+  gap: 7px;
+  font-size: 10px;
+}
+#universe-lights span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 .u-dot {
   display: inline-block;
@@ -608,6 +615,68 @@ button.pulse-card:hover {
 .u-target,
 .u-date {
   font-size: 13px;
+}
+.u-date {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 16px;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.u-item .u-date small {
+  font-size: 12px;
+}
+.u-item .u-date strong {
+  font-size: 16px;
+}
+.u-stats progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  margin-top: 7px;
+  height: 4px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #393939;
+  color: #819ab8;
+}
+.u-stats progress::-webkit-progress-bar {
+  background: #393939;
+}
+.u-stats progress::-webkit-progress-value {
+  background: #819ab8;
+}
+.u-stats progress::-moz-progress-bar {
+  background: #819ab8;
+}
+.u-cost {
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: #bbb;
+}
+.u-cost b {
+  color: #eee;
+}
+.u-gaps {
+  max-height: 24vh;
+  overflow: auto;
+  background: #181818;
+  border-radius: 8px;
+}
+.u-gaps table {
+  width: 100%;
+  font-size: 13px;
+}
+.u-gaps td,
+.u-gaps th {
+  text-align: left;
+  padding: 7px 12px;
+}
+.u-gaps thead {
+  position: sticky;
+  top: 0;
+  background: #262626;
 }
 .u-status {
   display: flex;

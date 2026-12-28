@@ -139,11 +139,11 @@ In the full practice workspace, ask the following.
 
 > Compare LUMEN.US and ASTER.US over 60 sessions.
 
-Open **Spread** and read **How it’s calculated**. CWF fits the hedge ratio on the preceding shared closes. The spread is the first price minus the hedge ratio times the second. **Ratio** divides the first price by the second. Switch to **120D** to see how sensitive the fit is to the sample.
+Open **Spread** and select **Test details & costs**. CWF fits the hedge ratio on the preceding shared closes. The spread is the first price minus the hedge ratio times the second. **Ratio** divides the first price by the second. Switch to **120D** to see how sensitive the fit is to the sample.
 
 ![A fictional two-stock spread with a fitted hedge ratio, z-score and return correlation](demo-pairs.png)
 
-In this example the spread is 1.82 standard deviations above its fitted mean, while return correlation is only 0.01. The two observations answer different questions. A large deviation alone gives no assurance that the spread will revert.
+In this example the spread is 1.82 standard deviations above its fitted mean, while return correlation is only 0.01. The two observations answer different questions. A large deviation alone gives no assurance that the spread will revert. Check the residual test against its critical values and change the estimated trading costs. The [research guide](RESEARCH.md) explains the fit, cost assumptions and daily archive replay.
 
 ## Check the largest Paris listings
 

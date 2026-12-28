@@ -186,6 +186,191 @@ body.arranging {
   padding: 4px 8px;
   font-size: 12px;
 }
+.paper-list article {
+  padding: 16px 0;
+  border-top: 1px solid #353535;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.paper-list article p {
+  white-space: pre-line;
+}
+.paper-list blockquote {
+  margin: 16px 0;
+  padding: 8px 12px;
+  border-left: 2px solid #69c8af;
+  background: #202927;
+}
+#paper-add summary {
+  cursor: pointer;
+}
+#paper-add form {
+  margin: 12px 0;
+}
+#paper-search input {
+  flex: 1;
+  min-width: 0;
+}
+.factor-table,
+.factor-checks {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 14px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.factor-scroll {
+  overflow: auto;
+  min-width: 0;
+}
+.factor-table table {
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.factor-table td,
+.factor-table th {
+  padding: 8px 12px;
+  border-bottom: 1px solid #333;
+}
+.factor-table tr:hover {
+  background: #232323;
+}
+.factor-table th {
+  font-size: 12px;
+  color: #a6a6a6;
+  font-weight: 500;
+}
+.factor-table th:nth-child(n + 3),
+.factor-table td:nth-child(n + 3) {
+  text-align: right;
+}
+.score-grid span {
+  display: inline-block;
+  text-align: center;
+  border-radius: 3px;
+  margin: 0 1px;
+  min-width: 17px;
+  font-size: 11px;
+  color: #b1b1b1;
+  background: #353535;
+}
+.score-grid span.met {
+  background: #123d32;
+  color: #6be0b6;
+}
+@media (max-width: 720px) {
+  .factor-table .score-grid,
+  .factor-table .factor-company {
+    display: none;
+  }
+  .factor-table {
+    padding: 8px;
+  }
+  .factor-table td,
+  .factor-table th {
+    padding: 6px 4px;
+    font-size: 12px;
+  }
+}
+.factor-checks > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #333;
+  gap: 14px;
+  padding-block: 4px;
+}
+.factor-checks small,
+.factor-table small {
+  display: block;
+  color: #a9a9a9;
+}
+.replay-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(98px, 1fr));
+  gap: 10px;
+  font-size: 12px;
+  color: #bbb;
+}
+.replay-metrics b {
+  display: block;
+  font-size: 16px;
+  color: #eee;
+}
+.replay svg {
+  width: 100%;
+  background: #151515;
+}
+.replay .scroll {
+  overflow: auto;
+  max-height: 250px;
+}
+.replay table {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.replay td,
+.replay th {
+  padding: 5px 8px;
+  text-align: right;
+}
+.replay summary {
+  cursor: pointer;
+  color: #aecbfa;
+}
+.pair-test {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 8px 14px 0;
+  border: 1px solid #333;
+  background: #1b1b1b;
+  color: #bcbcbc;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 7px;
+}
+.pair-evidence {
+  color: #b4caff;
+}
+.pair-test b {
+  margin-left: 5px;
+}
+.pair-cost {
+  display: grid;
+  gap: 9px;
+  background: #1f1f1f;
+  border-radius: 8px;
+  padding: 14px;
+}
+.pair-cost label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.pair-cost input {
+  max-width: 90px;
+}
+.pair-foot small {
+  font-size: 11px;
+  color: #aaa;
+}
+.pair-stats > div {
+  min-width: 0;
+}
+@container (max-width: 660px) {
+  .view-block .pair-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .pair-chart.tv-slot {
   height: clamp(200px, 32vh, 450px);
 }
@@ -666,6 +851,32 @@ button.track-price[aria-pressed="true"],
 .vol-tools button.pick-anchor[aria-pressed="true"] {
   background: #2c223a;
   color: #dab6ff;
+}
+.chart-frame {
+  display: inline-flex;
+  border-right: 1px solid #444;
+  padding-right: 5px;
+  margin-right: 2px;
+  gap: 2px;
+}
+.price-panel .chart-frame button[aria-pressed="true"] {
+  color: #81e7c9;
+  background: #183830;
+}
+.price-panel .frame-status:not([hidden]) {
+  display: block;
+  padding: 3px 14px;
+  color: #f1bd76;
+}
+.price-panel[data-frame="1H"] .periods {
+  gap: 1px;
+}
+.price-panel[data-frame="1H"] .periods button {
+  padding-inline: 6px;
+}
+.price-panel[data-frame="1H"] .periods small {
+  font-size: 11px;
+  color: #999;
 }
 .price-panel .vol-tools button.pick-anchor[aria-pressed="false"] {
   text-decoration: none;

@@ -21,13 +21,32 @@ pub(super) fn plan(question: &str) -> Check<Option<Value>> {
         .replace("52 week", "52w")
         .replace("52week", "52w")
         .replace("52 w", "52w");
-    if !q.contains("52w")
+    let nearby = [
+        "20 day high",
+        "20 session high",
+        "20d high",
+        "20 closing high",
+    ]
+    .iter()
+    .any(|x| q.contains(x))
+        && q.contains("within");
+    if !nearby
+        && !q.contains("52w")
         && !q.contains("52 week")
         && !q.contains("year")
         && !q.contains("annual")
         && !q.contains("week high")
     {
         return Ok(None);
+    }
+    if question.split_whitespace().any(|w| {
+        w.starts_with(['-', '−'])
+            && w.trim_start_matches(['-', '−'])
+                .trim_end_matches('%')
+                .parse::<f64>()
+                .is_ok()
+    }) {
+        return Err(HELP);
     }
     let text = q
         .trim()
@@ -47,6 +66,14 @@ pub(super) fn plan(question: &str) -> Check<Option<Value>> {
         .replace("off", "of")
         .replace("of their", "of")
         .replace("of the", "of");
+    let normalized = normalized
+        .replace("20 day high", "20d high")
+        .replace("20 session high", "20d high")
+        .replace("20 closing high", "20d high");
+    let volume = normalized.ends_with("highest volume ratio first");
+    let normalized = normalized
+        .trim_end_matches("highest volume ratio first")
+        .trim_end_matches([',', ' ']);
     let parts = normalized.split_whitespace().collect::<Vec<_>>();
     let [
         number,
@@ -55,12 +82,18 @@ pub(super) fn plan(question: &str) -> Check<Option<Value>> {
         threshold,
         "percent",
         "of",
-        "52w",
+        horizon @ ("52w" | "20d"),
         "high" | "highs",
     ] = parts.as_slice()
     else {
         return Err(HELP);
     };
+    let field = if *horizon == "52w" {
+        FIELD
+    } else {
+        "belowHighPct"
+    };
+    let sort = if volume { "volumeRatio" } else { field };
     let count = match *number {
         "one" | "1" => 1,
         "two" | "2" => 2,
@@ -80,14 +113,14 @@ pub(super) fn plan(question: &str) -> Check<Option<Value>> {
         .filter(|v| (0.0..=100.0).contains(v))
         .ok_or(HELP)?;
     Ok(Some(
-        json!({"supported":true,"count":count,"side":side,"sort":FIELD,"descending":false,
-        "filters":[{"field":FIELD,"op":"lte","value":distance}]}),
+        json!({"supported":true,"count":count,"side":side,"sort":sort,"descending":volume,
+        "filters":[{"field":field,"op":"lte","value":distance}]}),
     ))
 }
 
 // Historical lookback only. The live cash schedule stays bounded to 2026 and 2027.
 // See the NYSE and Euronext calendars in docs/WORKFLOWS.md.
-fn session(area: &str, d: NaiveDate) -> bool {
+pub(super) fn session(area: &str, d: NaiveDate) -> bool {
     if d.year() != 2025 {
         return brief::trading(area, d);
     }
@@ -153,6 +186,19 @@ fn measure(prices: &Prices, sessions: &[String], close: f64) -> Option<(String, 
 }
 
 pub(super) fn attach(db: &Connection, report: &mut Value, plan: &Value) -> Check<()> {
+    let area = report["area"].as_str().ok_or(super::BAD)?;
+    let archive = brief::db(area).ok();
+    evaluate(Some(db), archive.as_ref(), report, plan)
+}
+pub(super) fn historical(archive: &Connection, report: &mut Value, plan: &Value) -> Check<()> {
+    evaluate(None, Some(archive), report, plan)
+}
+fn evaluate(
+    cache: Option<&Connection>,
+    archive: Option<&Connection>,
+    report: &mut Value,
+    plan: &Value,
+) -> Check<()> {
     if plan["sort"] != FIELD
         && !plan["filters"]
             .as_array()
@@ -164,7 +210,6 @@ pub(super) fn attach(db: &Connection, report: &mut Value, plan: &Value) -> Check
     let end = report["date"].as_str().ok_or(super::BAD)?.to_owned();
     let asof = end.parse::<NaiveDate>().map_err(|_| super::BAD)?;
     let start = (asof - Days::new(363)).to_string();
-    let archive = brief::db(area).ok();
     let sessions: Vec<_> = (0..364)
         .rev()
         .map(|n| asof - Days::new(n))
@@ -182,10 +227,11 @@ pub(super) fn attach(db: &Connection, report: &mut Value, plan: &Value) -> Check
         }
         total += 1;
         let close = r["price"].as_f64().ok_or(super::BAD)?;
-        let result = from_cache(db, symbol, &start, &end)
+        let result = cache
+            .and_then(|db| from_cache(db, symbol, &start, &end))
             .and_then(|bars| measure(&bars, &sessions, close))
             .or_else(|| {
-                from_archive(archive.as_ref()?, symbol, &start, &end)
+                from_archive(archive?, symbol, &start, &end)
                     .and_then(|bars| measure(&bars, &sessions, close))
             });
         if let Some((date, high, pct)) = result {
@@ -222,10 +268,12 @@ mod tests {
         assert_eq!(p["count"], 3);
         assert_eq!(p["descending"], false);
         assert!(plan("3 longs within 3% of their 52W high with high RSI").is_err());
-        assert!(
+        assert!(plan("3 longs within -3% of their 52W high").is_err());
+        assert_eq!(
             plan("3 longs within 3% of their 20 day high")
                 .unwrap()
-                .is_none()
+                .unwrap()["sort"],
+            "belowHighPct"
         );
         let base = json!({"side":"long","sizeLimit":12,"price":97.,"momentum":0.14,"week":0.01,"day":0.001,"turnover":6e6,"volRatio":1.1,"gapHigh":0.0,"gapLow":0.07});
         let mut rows = json!({"A.US":base,"B.US":base,"C.US":base,"D.US":base});

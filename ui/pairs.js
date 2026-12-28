@@ -23,15 +23,38 @@ window.cwfPair = async function (node, b, i, bars, { api, btn, esc, fmt, popup }
       `<div class="pad stack"><p>Found ${study.available} matching closes. Need ${days + 1} for this lookback.</p><div class="line">${need}${btn("configure", "Edit pair", i)}</div></div>`;
     return "";
   }
-  const { dates, spread, ratio, beta, correlation, uneven, adjusted } = study;
+  const {
+    dates,
+    spread,
+    ratio,
+    beta,
+    correlation,
+    correlation20,
+    uneven,
+    adjusted,
+    engleGranger: eg,
+    unmatched,
+  } = study;
+  const verdict = eg
+    ? eg.reject5
+      ? "Evidence at 5%"
+      : "No evidence at 5%"
+    : days < 60
+      ? "Use 60D or longer"
+      : "Unreliable fit";
+  const half = eg?.halfLife;
+  const statText = eg
+    ? `τ ${fmt(eg.statistic, 2)} · 5% cutoff ${fmt(eg.critical[1], 2)}`
+    : "Test unavailable";
   const different = a.split(".").at(-1) !== c.split(".").at(-1);
   node.innerHTML =
     top +
-    `<div class="pair-reading"></div><div class="pair-chart tv-slot" aria-label="Historical pair spread"></div>
+    `<div class="pair-test" title="${statText}"><span>Cointegration <b class="${eg?.reject5 ? "pair-evidence" : "warn"}">${verdict}</b></span><span>${statText}</span></div>
+    <div class="pair-reading"></div><div class="pair-chart tv-slot" aria-label="Historical pair spread"></div>
   <div class="pair-bottom">
   <div class="pair-stats"></div>
-  ${uneven || different || !(beta > 0) ? `<small class="warn">${uneven ? "Latest dates differ. Using the last common close. " : ""}${different ? "Check currencies and closing times. " : ""}${beta == null ? "Flat second leg. Showing the ratio." : beta <= 0 ? "Nonpositive hedge. This is not a long / short offset." : ""}</small>` : ""}
-  <div class="spread pair-foot"><button type="button" class="link pair-method">How it’s calculated</button><a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ ↗</a></div>
+  ${uneven || different || unmatched || !(beta > 0) ? `<small class="warn">${unmatched ? unmatched + " unmatched dates. " : ""}${uneven ? "Latest dates differ. Using the last common close. " : ""}${different ? "Check currencies and closing times. " : ""}${beta == null ? "Flat second leg. Showing the ratio." : beta <= 0 ? "Nonpositive hedge. This is not a long / short offset." : ""}</small>` : ""}
+  <div class="spread pair-foot"><button type="button" class="link pair-method">Test details &amp; costs</button><small>${adjusted ? "Adjusted" : "Raw"} · ${dates.at(-1)}</small><a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ ↗</a></div>
   </div>`;
   const tv = window.LightweightCharts;
   const chart = tv.createChart(node.querySelector(".pair-chart"), {
@@ -67,7 +90,7 @@ window.cwfPair = async function (node, b, i, bars, { api, btn, esc, fmt, popup }
   function draw() {
     const isRatio = mode === "ratio";
     current = isRatio ? ratio : spread;
-    const { mean, sd, z, values, crossings } = current;
+    const { mean, sd, z, values } = current;
     const precision = isRatio ? 4 : Math.abs(values.at(-1)) < 1 ? 4 : 2;
     const toggle = spread
       ? `<div class="tabs">${["spread", "ratio"].map((k) => `<button class="${mode === k ? "active" : ""}" data-plot="${k}">${k === "spread" ? "Spread" : "Ratio"}</button>`).join("")}</div>`
@@ -80,15 +103,14 @@ window.cwfPair = async function (node, b, i, bars, { api, btn, esc, fmt, popup }
           draw();
         }),
     );
-    const last = values.at(-1),
-      delta = last - values.at(-6);
+    const last = values.at(-1);
     stats.innerHTML =
       stat(isRatio ? "Ratio" : "Spread", fmt(last, precision)) +
       stat("Z-score", signed(z)) +
-      stat("5D change", (delta > 0 ? "+" : "") + fmt(delta, precision)) +
-      stat("Mean crosses", crossings) +
-      stat("Return corr.", fmt(correlation, 2)) +
-      stat("Hedge β", fmt(beta, 3));
+      stat(days + "D return corr.", fmt(correlation, 2)) +
+      stat("20D return corr.", fmt(correlation20, 2)) +
+      stat("Hedge β", fmt(beta, 3)) +
+      stat("Spread half-life", Number.isFinite(half) ? fmt(half, 1) + " sessions" : "—");
     if (line) chart.removeSeries(line);
     line = chart.addSeries(tv.BaselineSeries, {
       baseValue: { type: "price", price: mean },
@@ -128,12 +150,40 @@ window.cwfPair = async function (node, b, i, bars, { api, btn, esc, fmt, popup }
   draw();
   node.querySelector(".pair-method").onclick = () => envPopup();
   function envPopup() {
-    const msg = `<div class="stack"><b>${esc(a)} − ${fmt(beta, 4)} × ${esc(c)}</b>
+    const costReady =
+      Number.isFinite(study.distanceBps) && beta > 0 && !different && !uneven && !unmatched && spread?.sd;
+    const cost = costReady
+      ? `<div class="pair-cost"><h3>Return to the fitted mean</h3>
+      <p>Distance ${fmt(study.distanceBps, 1)} bp of gross exposure · Spread ${fmt(spread.values.at(-1), 4)} · Mean ${fmt(spread.mean, 4)}</p>
+      <label>Estimated cost per side in basis points<input type="number" step="any" min="0" max="1000" value="5" id="pair-bps" /></label>
+      <b role="status" id="pair-net"></b>
+      <small>Hypothetical full convergence, in the direction of the mean. Costs apply to both legs on entry and exit, using initial gross exposure. Replace the illustrative 5 bp with your estimate. Excludes short borrow, financing, FX and taxes. No probability of convergence is implied.</small>
+      </div>`
+      : "<p>Cost scenario unavailable. Check the hedge, trading dates and currencies.</p>";
+    const msg = `<div class="stack">
+    <h3>Engle–Granger · ${verdict}</h3>
+    ${eg ? `<p>${statText} · ${eg.lag} lag${eg.lag === 1 ? "" : "s"} selected by AIC. The statistic must fall below the cutoff to reject the null of no cointegration. MacKinnon critical values for 1%, 5% and 10% are ${eg.critical.map((x) => fmt(x, 3)).join(", ")}.</p>` : "<p>Requires at least 60 prior shared closes, variation in both legs and a non-degenerate residual.</p>"}
+    <p>The test assumes both price series are integrated of order one. It uses a constant in the price regression and a residual ADF without a trend or intercept. Results depend on the window and order of the legs. Multiple testing, breaks or asynchronous closes can mislead.</p>
+    <p>${half ? `AR(1) spread half-life ≈ ${fmt(half, 1)} sessions. This measures fitted decay, with no deadline for convergence.` : "Half-life is withheld unless the 5% test rejects and the fitted spread has an AR(1) coefficient between zero and one."}</p>
+    ${cost}
+    <b>${esc(a)} − ${fmt(beta, 4)} × ${esc(c)}</b>
     <p>Fit the first close on the second, with an intercept, across ${days} shared dates from ${dates[0]} to ${dates.at(-2)}. The slope is β. Spread is the first price minus β times the second. Ratio divides the first price by the second.</p>
     <p>${adjusted ? "Both legs use adjusted closes." : "Both legs use raw closes. Splits and dividends can distort this chart."} The latest close on ${dates.at(-1)} is held out of the fit and the bands.</p>
-    <p>Mean ${fmt(current.mean, 4)} · Population deviation ${fmt(current.sd, 4)}. Z measures distance from the mean in standard deviations. Bands mark ±2 deviations. Crosses count changes of side around this fixed mean. Return correlation uses the ${days} shared changes.</p>
-    <p>The historical curve uses a single fitted hedge. It cannot establish cointegration or future reversion.</p></div>`;
+    <p>Mean ${fmt(current.mean, 4)} · Population deviation ${fmt(current.sd, 4)}. Z measures distance from the mean in standard deviations. Bands mark ±2 deviations. Crosses count changes of side around this fixed mean. ${current.crossings} mean crossings. Pearson correlations use the last ${days} and 20 simple returns on shared dates including the latest observation. The cointegration test and half-life always refer to the fitted spread, even in ratio mode.</p>
+    <p>The fitted history uses one hedge throughout. Changes in correlation alone cannot establish cointegration. A significant test cannot guarantee future reversion.</p></div>`;
     popup("Pair calculation", msg);
+    const input = document.querySelector("#pair-bps");
+    if (input) {
+      input.oninput = () => {
+        const bps = input.valueAsNumber;
+        const net = study.distanceBps - 2 * bps;
+        document.querySelector("#pair-net").textContent =
+          Number.isFinite(bps) && input.validity.valid
+            ? `${fmt(2 * bps, 1)} bp round trip · ${net > 0 ? "+" : ""}${fmt(net, 1)} bp after costs`
+            : "Enter a cost from 0 to 1,000 bp.";
+      };
+      input.oninput();
+    }
   }
   return JSON.stringify({
     symbols: b.symbols,
@@ -143,6 +193,9 @@ window.cwfPair = async function (node, b, i, bars, { api, btn, esc, fmt, popup }
     spreadZ: spread?.z,
     crossings: spread?.crossings,
     correlation,
+    correlation20,
+    engleGranger: eg,
+    unmatched,
     uneven,
     different,
     adjusted,

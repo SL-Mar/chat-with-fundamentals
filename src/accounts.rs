@@ -173,27 +173,90 @@ pub fn known(k: &str) -> bool {
         .iter()
         .any(|a| a.contains(&k))
 }
+// This is an estimate. Outstanding shares proxy for issuance and net income
+// proxies for earnings before extraordinary items. A missing input is unknown.
+fn checks(now: &Figures, prev: &Figures, older: &Figures) -> [Value; 9] {
+    let get = |f: &Figures, k: &str| f.get(k).copied();
+    let positive = |x: Option<f64>| x.filter(|v| *v > 0.);
+    let base = positive(get(prev, "totalAssets"));
+    let prior = positive(get(older, "totalAssets"));
+    let assets = positive(get(now, "totalAssets"));
+    let avg = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(x, y)| (x + y) / 2.);
+    let scaled = |f: &Figures, k: &str, d: Option<f64>| {
+        get(f, k)
+            .zip(d)
+            .map(|(v, z)| v / z * 100.)
+            .filter(|v| v.is_finite())
+    };
+    let profit = scaled(now, "netIncome", base);
+    let cash = scaled(now, "totalCashFromOperatingActivities", base);
+    let test = |name: &str, a: Option<f64>, op: &str, b: Option<f64>| {
+        let pass = a.zip(b).map(|(x, y)| match op {
+            "<" => x < y,
+            "≤" => x <= y,
+            _ => x > y,
+        });
+        serde_json::json!({"name":name,"left":a,"op":op,"right":b,"pass":pass})
+    };
+    [
+        test("Net return on assets (%)", profit, ">", Some(0.)),
+        test("Operating cash / assets (%)", cash, ">", Some(0.)),
+        test(
+            "ROA vs prior year (%)",
+            profit,
+            ">",
+            scaled(prev, "netIncome", prior),
+        ),
+        test("Cash return vs ROA (%)", cash, ">", profit),
+        test(
+            "Long-term debt / average assets (%)",
+            scaled(now, "longTermDebt", avg(assets, base)),
+            "<",
+            scaled(prev, "longTermDebt", avg(base, prior)),
+        ),
+        test(
+            "Current ratio",
+            get(now, "currentRatio"),
+            ">",
+            get(prev, "currentRatio"),
+        ),
+        test(
+            "Shares outstanding (proxy)",
+            positive(get(now, "commonStockSharesOutstanding")),
+            "≤",
+            positive(get(prev, "commonStockSharesOutstanding")),
+        ),
+        test(
+            "Gross margin (%)",
+            get(now, "grossMargin").map(|x| x * 100.),
+            ">",
+            get(prev, "grossMargin").map(|x| x * 100.),
+        ),
+        test(
+            "Revenue / opening assets",
+            scaled(now, "totalRevenue", base).map(|x| x / 100.),
+            ">",
+            scaled(prev, "totalRevenue", prior).map(|x| x / 100.),
+        ),
+    ]
+}
+fn total(items: &[Value; 9]) -> Option<f64> {
+    items.iter().try_fold(0., |sum, v| {
+        Some(sum + f64::from(u8::from(v["pass"].as_bool()?)))
+    })
+}
 fn score(now: &Figures, prev: &Figures, older: &Figures) -> Option<f64> {
-    let base = *prev.get("totalAssets")?;
-    let prior = *older.get("totalAssets")?;
-    let assets = *now.get("totalAssets")?;
-    if base <= 0. || prior <= 0. || assets <= 0. {
-        return None;
-    }
-    let profit = *now.get("netIncome")?;
-    let cash = *now.get("totalCashFromOperatingActivities")?;
-    let tests = [
-        profit > 0.,
-        cash > 0.,
-        profit / base > *prev.get("netIncome")? / prior,
-        cash > profit,
-        now.get("longTermDebt")? / (assets + base) < prev.get("longTermDebt")? / (base + prior),
-        now.get("currentRatio")? > prev.get("currentRatio")?,
-        now.get("commonStockSharesOutstanding")? <= prev.get("commonStockSharesOutstanding")?,
-        now.get("grossMargin")? > prev.get("grossMargin")?,
-        now.get("totalRevenue")? / base > prev.get("totalRevenue")? / prior,
-    ];
-    Some(tests.iter().filter(|x| **x).count() as f64)
+    total(&checks(now, prev, older))
+}
+pub(crate) fn scorecard(rows: &[Period]) -> Value {
+    let prev = prev_year(rows, 0);
+    let older = prev.and_then(|i| prev_year(rows, i));
+    let years = [Some(0), prev, older].map(|i| i.and_then(|k| rows.get(k)));
+    let blank = Figures::new();
+    let [a, b, c] = years.map(|p| p.map_or(&blank, |p| &p.fields));
+    let tests = checks(a, b, c);
+    let dates = years.map(|p| p.map(|r| serde_json::json!({"year":r.date,"filed":r.filed})));
+    serde_json::json!({"periods":dates,"checks":tests,"value":total(&tests)})
 }
 fn periods(fin: &Value, freq: &str) -> Vec<Period> {
     let mut groups = BTreeMap::<String, Period>::new();
@@ -276,7 +339,7 @@ fn periods(fin: &Value, freq: &str) -> Vec<Period> {
     out
 }
 fn prev_year(rows: &[Period], i: usize) -> Option<usize> {
-    let date = rows[i].date.parse::<NaiveDate>().ok()?;
+    let date = rows.get(i)?.date.parse::<NaiveDate>().ok()?;
     (i + 1..rows.len()).find(|&j| {
         rows[j]
             .date

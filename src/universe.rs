@@ -1,5 +1,6 @@
 //! Manual, account-funded market archives. The legacy lake is read only.
 //! Symbols are shared across lists. No portfolio or quote endpoint starts a job.
+pub(crate) mod factors;
 mod refresh;
 use crate::{
     accounts::{Bar, Check, symbol},
@@ -183,74 +184,93 @@ fn create(db: &Connection, input: &Value) -> Check<String> {
     .map_err(|_| "This Universe already exists or could not be saved.")?;
     Ok(id)
 }
+fn ids(db: &Connection) -> Check<Vec<String>> {
+    let mut q = sql(db.prepare("SELECT id FROM sets ORDER BY rowid"))?;
+    sql(sql(q.query_map([], |r| r.get(0)))?.collect())
+}
 fn catalog(db: &mut Connection) -> Check<Value> {
-    let ids: Vec<String> = {
-        let mut q = sql(db.prepare("SELECT id FROM sets ORDER BY rowid"))?;
-        sql(sql(q.query_map([], |r| r.get(0)))?.collect())?
-    };
+    let ids = ids(db)?;
     let now = Utc::now();
     let mut result = vec![];
     for id in ids {
         let u = Universe::fetch(db, &id)?;
         seed(db, &u)?;
-        let u = Universe::fetch(db, &id)?;
-        let expected = last_close(&u.area, now)?;
-        let begin = (expected - Months::new(12 * u.years) + Days::new(8)).to_string();
-        let end = expected.to_string();
-        let lake = brief::db(&u.area).ok();
-        let mut local=lake.as_ref().and_then(|c|c.prepare("SELECT date FROM bars WHERE code=? AND date<=? AND flag IS NULL AND volume>0 AND close>0 ORDER BY date DESC LIMIT 1").ok());
-        let mut q = sql(db.prepare(
+        result.push(coverage(db, &Universe::fetch(db, &id)?, now)?);
+    }
+    Ok(json!(result))
+}
+fn coverage(db: &Connection, u: &Universe, now: DateTime<Utc>) -> Check<Value> {
+    let expected = last_close(&u.area, now)?;
+    let today = now.date_naive().to_string();
+    let mut daily_gaps = vec![];
+    let mut hourly_gaps = vec![];
+    let begin = (expected - Months::new(12 * u.years) + Days::new(8)).to_string();
+    let end = expected.to_string();
+    let lake = brief::db(&u.area).ok();
+    let mut local=lake.as_ref().and_then(|c|c.prepare("SELECT date FROM bars WHERE code=? AND date<=? AND flag IS NULL AND volume>0 AND close>0 ORDER BY date DESC LIMIT 1").ok());
+    let mut q = sql(db.prepare(
             "SELECT m.symbol,d.finish,d.start,h.finish,h.start,f.asof,n.asof FROM members m
          LEFT JOIN series_data d ON d.symbol=m.symbol AND d.kind='D'
          LEFT JOIN series_data h ON h.symbol=m.symbol AND h.kind='H'
          LEFT JOIN cache f ON f.symbol=m.symbol AND f.source='accounts'
-         LEFT JOIN cache n ON n.symbol=m.symbol AND n.source='news-check' WHERE m.universe=?",
+         LEFT JOIN cache n ON n.symbol=m.symbol AND n.source='news-check' WHERE m.universe=? ORDER BY m.symbol",
         ))?;
-        let mut rows = sql(q.query([&id]))?;
-        let mut counts = [0usize; 7];
-        let mut last = String::new();
-        let mut histories = 0usize;
-        while let Some(r) = sql(rows.next())? {
-            let s: String = sql(r.get(0))?;
-            let field = |i: usize| r.get::<_, String>(i).unwrap_or_default();
-            let mut d = field(1);
-            if d < end
-                && let Some(l) = local.as_mut()
-                && let Some((code, _)) = s.rsplit_once('.')
-                && let Ok(day) = l.query_row(params![code, end], |row| row.get::<_, String>(0))
-            {
-                d = d.max(day);
-            }
-            histories += usize::from(!d.is_empty());
-            last = last.max(d.clone());
-            counts[0] += 1;
-            for (i, ok) in [
-                d == end,
-                field(3) >= end,
-                !field(5).is_empty(),
-                !field(6).is_empty(),
-                !field(2).is_empty() && field(2) <= begin,
-                !field(4).is_empty() && field(4) <= begin,
-            ]
-            .iter()
-            .enumerate()
-            {
-                counts[i + 1] += usize::from(*ok);
-            }
+    let mut rows = sql(q.query([&u.id]))?;
+    let mut counts = [0usize; 9];
+    let mut last = String::new();
+    let mut histories = 0usize;
+    while let Some(r) = sql(rows.next())? {
+        let s: String = sql(r.get(0))?;
+        let field = |i: usize| r.get::<_, String>(i).unwrap_or_default();
+        let mut d = field(1);
+        if d < end
+            && let Some(l) = local.as_mut()
+            && let Some((code, _)) = s.rsplit_once('.')
+            && let Ok(day) = l.query_row(params![code, end], |row| row.get::<_, String>(0))
+        {
+            d = d.max(day);
         }
-        let [
-            total,
-            daily,
-            hourly,
-            fundamentals,
-            news,
-            deep_daily,
-            deep_hourly,
-        ] = counts;
-        result.push(json!({"spec":u,"expected":end,"latest":last,"histories":histories,"total":total,"daily":daily,"hourly":hourly,
-            "fundamentals":fundamentals,"news":news,"deepDaily":deep_daily,"deepHourly":deep_hourly,"current":total==u.size&&daily==total}));
+        if d != end {
+            daily_gaps.push(json!({"symbol":s,"date":d}));
+        }
+        if field(3) < end {
+            hourly_gaps.push(json!({"symbol":s,"date":field(3)}));
+        }
+        histories += usize::from(!d.is_empty());
+        last = last.max(d.clone());
+        counts[0] += 1;
+        for (i, ok) in [
+            d == end,
+            field(3) >= end,
+            !field(5).is_empty(),
+            !field(6).is_empty(),
+            !field(2).is_empty() && field(2) <= begin,
+            !field(4).is_empty() && field(4) <= begin,
+            field(5) >= today,
+            field(6) >= today,
+        ]
+        .iter()
+        .enumerate()
+        {
+            counts[i + 1] += usize::from(*ok);
+        }
     }
-    Ok(json!(result))
+    let [
+        total,
+        daily,
+        hourly,
+        fundamentals,
+        news,
+        deep_daily,
+        deep_hourly,
+        fundamentals_today,
+        news_today,
+    ] = counts;
+    Ok(
+        json!({"spec":u,"expected":end,"latest":last,"histories":histories,"total":total,"daily":daily,"hourly":hourly,
+            "dailyGaps":daily_gaps,"hourlyGaps":hourly_gaps,"fundamentalsToday":fundamentals_today,"newsToday":news_today,
+            "fundamentals":fundamentals,"news":news,"deepDaily":deep_daily,"deepHourly":deep_hourly,"current":total==u.size&&daily==total}),
+    )
 }
 
 fn lake_bars(stmt: &mut rusqlite::Statement<'_>, code: &str, end: &str) -> Vec<Bar> {
@@ -374,6 +394,87 @@ pub(super) fn hour(symbol: &str) -> Check<Value> {
     bars.reverse();
     Ok(json!({"hourly":bars}))
 }
+struct Update {
+    universe: Universe,
+    end: NaiveDate,
+    quote: Value,
+    retry: Option<std::collections::BTreeSet<String>>,
+}
+
+fn prepare(
+    db: &Connection,
+    id: &str,
+    now: DateTime<Utc>,
+    rebalance: bool,
+    daily_only: bool,
+) -> Check<(Value, Vec<Update>)> {
+    let all = id == "all";
+    if (all && (rebalance || daily_only)) || (rebalance && daily_only) {
+        return Err(BAD);
+    }
+    let mut tasks = vec![];
+    let mut total = 0;
+    for key in if all { ids(db)? } else { vec![id.to_owned()] } {
+        let u = Universe::fetch(db, &key)?;
+        let end = last_close(&u.area, now)?;
+        let (quote, retry) = if daily_only {
+            let status = coverage(db, &u, now)?;
+            if status["total"] == 0 {
+                return Err("Select constituents with a full update first.");
+            }
+            let symbols: std::collections::BTreeSet<_> = status["dailyGaps"]
+                .as_array()
+                .ok_or(IO)?
+                .iter()
+                .filter_map(|row| row["symbol"].as_str().map(str::to_owned))
+                .collect();
+            let quote = json!({"id":key,"end":end.to_string(),"from":(end - Months::new(u.years * 12)).to_string(),
+                "units":symbols.len(),"counts":{"D":symbols.len(),"H":0,"accounts":0,"news":0},"rebalance":false,
+                "dailyOnly":true,"symbols":symbols});
+            (quote, Some(symbols))
+        } else {
+            let select = u.formed.is_empty()
+                || rebalance
+                || (u.formed != end.to_string() && members(db, &key)?.len() < u.size);
+            (refresh::preview(db, &u, end, now, select)?, None)
+        };
+        total += quote["units"].as_u64().ok_or(IO)?;
+        tasks.push(Update {
+            universe: u,
+            end,
+            quote,
+            retry,
+        });
+    }
+    let plan = if all {
+        let parts: Vec<_> = tasks.iter().map(|t| &t.quote).collect();
+        json!({"id":"all","units":total,"lists":parts})
+    } else {
+        tasks.first().ok_or(BAD)?.quote.clone()
+    };
+    Ok((plan, tasks))
+}
+
+// All desktop windows share the store. A second process may read it during an import.
+fn acquire(path: &std::path::Path) -> Check<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|_| IO)?;
+    file.try_lock()
+        .map_err(|_| "Another window is updating Universes. Wait for it to finish.")?;
+    Ok(file)
+}
+
 pub(super) async fn request(
     client: Client,
     state: Progress,
@@ -384,6 +485,18 @@ pub(super) async fn request(
     let id = input["id"].as_str().unwrap_or_default().to_owned();
     if action == "progress" {
         return Ok(state.lock().await.clone());
+    }
+    if action == "scorecard" {
+        let ticker = input["symbol"].as_str().ok_or(BAD)?.to_owned();
+        return tokio::task::spawn_blocking(move || factors::detail(&database()?, &ticker))
+            .await
+            .map_err(|_| IO)?;
+    }
+    if action == "factors" {
+        let plan = serde_json::from_value(input["plan"].clone()).map_err(|_| BAD)?;
+        return tokio::task::spawn_blocking(move || factors::query(&database()?, &id, plan))
+            .await
+            .map_err(|_| IO)?;
     }
     if action == "list" {
         return tokio::task::spawn_blocking(move || catalog(&mut database()?))
@@ -403,25 +516,34 @@ pub(super) async fn request(
     if action == "create" {
         return Ok(json!({"id":create(&database()?,&input)?}));
     }
-    let db = database()?;
-    let u = Universe::fetch(&db, &id)?;
     let mut progress = state.lock().await;
     if progress["running"] == true {
         return Err("A Universe is already updating.");
     }
-    if action == "delete" && input["confirmed"] == true && u.order == "capitalization" {
+    let db = database()?;
+    let guard = if matches!(action, "start" | "delete") {
+        Some(acquire(&brief::root().join("universe-update.lock"))?)
+    } else {
+        None
+    };
+    if action == "delete"
+        && input["confirmed"] == true
+        && Universe::fetch(&db, &id)?.order == "capitalization"
+    {
         let tx = sql(db.unchecked_transaction())?;
         sql(tx.execute("DELETE FROM sets WHERE id=?", [&id]))?;
         sql(tx.execute("DELETE FROM members WHERE universe=?", [&id]))?;
         sql(tx.commit())?;
         return Ok(json!({"removed":true}));
     }
-    let end = last_close(&u.area, Utc::now())?;
-    let today = Utc::now().with_timezone(&Paris).date_naive();
-    let rebalance = u.formed.is_empty()
-        || input["rebalance"] == true
-        || u.formed != end.to_string() && members(&db, &id)?.len() < u.size;
-    let plan = refresh::preview(&db, &u, end, today, rebalance)?;
+    let now = Utc::now();
+    let (plan, tasks) = prepare(
+        &db,
+        &id,
+        now,
+        input["rebalance"] == true,
+        input["dailyOnly"] == true,
+    )?;
     drop(db);
     if action == "preview" {
         return Ok(plan);
@@ -429,11 +551,15 @@ pub(super) async fn request(
     if action != "start" || input["confirmed"] != true || input["plan"] != plan {
         return Err("Review the current data cost before updating.");
     }
+    if plan["units"] == 0 {
+        return Err("No downloads are due.");
+    }
     let secret = crate::credential::local().ok_or("Connect EODHD in Settings first.")?;
-    *progress = json!({"id":id,"running":true,"done":0,"total":u.size,"calls":0,"budget":plan["units"],"phase":"Preparing"});
+    *progress = json!({"id":id,"running":true,"done":0,"total":0,"calls":0,"budget":plan["units"],"phase":"Preparing"});
     let job = state.clone();
     tokio::spawn(async move {
-        let res = refresh::update(client, job.clone(), secret, u, end, today, rebalance).await;
+        let _guard = guard;
+        let res = refresh::update(client, job.clone(), secret, tasks, now).await;
         let mut p = job.lock().await;
         p["running"] = json!(false);
         p["phase"] = json!(res.err().unwrap_or("Update finished"));
@@ -461,12 +587,13 @@ mod tests {
     fn builtins_custom_cap_and_cost_ceiling() {
         let db = schema(Connection::open_in_memory().unwrap()).unwrap();
         let date = "2026-12-28".parse().unwrap();
+        let now = Utc::now();
         for (area, size, credits) in [("us", 1000, 23001), ("fr", 600, 14601)] {
             let u = Universe::fetch(&db, area).unwrap();
             assert_eq!(u.size, size);
             assert_eq!(u.years, 10);
             assert_eq!(
-                refresh::preview(&db, &u, date, date, true).unwrap()["units"],
+                refresh::preview(&db, &u, date, now, true).unwrap()["units"],
                 credits
             );
         }
@@ -478,7 +605,7 @@ mod tests {
         assert_eq!(u.name, "ITA 100");
         assert_eq!(u.exchange().unwrap(), "MI");
         assert_eq!(u.order, "capitalization");
-        let p = refresh::preview(&db, &u, date, date, true).unwrap();
+        let p = refresh::preview(&db, &u, date, now, true).unwrap();
         assert_eq!(p["from"], "2016-12-28");
         assert_eq!(p["units"], 2106);
     }

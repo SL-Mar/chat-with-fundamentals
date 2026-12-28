@@ -527,6 +527,26 @@ pub(crate) fn selection(area: &str, now: DateTime<Utc>, custom: Option<Rules>) -
     let cutoff = crate::universe::last_close(area, now)?.to_string();
     archive_selection(area, date, cutoff, notes, custom)
 }
+// Historical scanner signals must use the supplied read transaction only.
+pub(crate) fn replay_signal(c: &Connection, area: &str, cutoff: &str, days: usize) -> Check<Value> {
+    let mut audit = Audit::new();
+    let (dates, mut stocks, total) = rows(c, cutoff, area, &mut audit).map_err(|_| NO_DATA)?;
+    if dates.last().map(String::as_str) != Some(cutoff) || total == 0 {
+        return Err(NO_DATA);
+    }
+    let (suffix, proxy) = venue(area);
+    stocks.remove(&format!("{proxy}.{suffix}"));
+    let rules = Rules {
+        days,
+        ..Default::default()
+    };
+    let (candidates, _, _) = score(&stocks, &dates, &rules, &mut audit);
+    pick_baskets(&candidates, &rules, None, None, &mut audit, &[]);
+    Ok(
+        json!({"area":area,"date":cutoff,"coverage":stocks.len(),"total":total,"audit":{"rules":rules,"rows":audit}}),
+    )
+}
+
 fn archive_selection(
     area: &str,
     date: NaiveDate,

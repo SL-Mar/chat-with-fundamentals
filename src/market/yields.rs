@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 const MAX_FRACTION: f64 = 0.15;
 const US_VENUES: [&str; 2] = ["NYSE", "NASDAQ"];
 
-pub(super) fn eligible(n: f64) -> bool {
+pub(crate) fn eligible(n: f64) -> bool {
     n > 0.0 && n < MAX_FRACTION
 }
 

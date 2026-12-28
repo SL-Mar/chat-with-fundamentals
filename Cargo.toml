@@ -1,6 +1,6 @@
 [package]
 name = "chat-with-fundamentals"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2024"
 license = "Apache-2.0"
 description = "Local swing research with deterministic rankings, TradingView charts and EODHD fundamentals"

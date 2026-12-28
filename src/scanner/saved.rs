@@ -58,7 +58,7 @@ impl Scan {
         validate(&self.plan)
     }
 }
-fn run(report: &Value, p: &Value) -> Check<Value> {
+pub(super) fn run(report: &Value, p: &Value) -> Check<Value> {
     validate(p)?;
     let limit = p["count"].as_u64().ok_or(BAD)? as usize;
     let per_sector = report["audit"]["rules"]["sector"].as_u64().ok_or(BAD)? as usize;
@@ -130,7 +130,7 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
                 .map_err(|_| IO)?;
             list(&db)
         }
-        Some("run") => {
+        Some("run" | "replay") => {
             let s = if id > 0 {
                 list(&db)?["items"]
                     .as_array()
@@ -144,6 +144,18 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
             };
             let scan: Scan = serde_json::from_value(s).map_err(|_| BAD)?;
             scan.validate()?;
+            if input["action"] == "replay" {
+                if id <= 0 {
+                    return Err("Freeze the scan before replaying it.");
+                }
+                return super::replay::analyze(
+                    &scan.area,
+                    &scan.universe,
+                    scan.days,
+                    &scan.plan,
+                    &input,
+                );
+            }
             let mut report =
                 crate::universe::rank(&scan.universe, &scan.area, scan.days, &scan.symbols, 5)?;
             super::year::attach(&db, &mut report, &scan.plan)?;

@@ -33,7 +33,9 @@ For a shorter example, ask “Compare the French and US markets on a common base
 | Field | Constraints |
 | --- | --- |
 | `kind` | One of the operations below |
-| `area` | `fr` or `us` |
+| `area` | `fr` or `us`. Named Universe blocks also support `it`, `be` and `nl`. |
+| `universe` | Existing list ID for a momentum or financial ranking, for example `it-100-10` for ITA 100 with ten years |
+| `factors` | Financial ranking only. Set `metric`, `descending`, `limit` and `filters`. Each filter contains `field`, `op` and a numeric `value`. |
 | `count` | 1 through 10, normally 5 |
 | `days` | Lookback or horizon for the chosen operation, normally 21 |
 | `symbols` | Exchange-qualified symbols. Empty on a linked block means follow the selection. |
@@ -49,6 +51,7 @@ For a shorter example, ask “Compare the French and US markets on a common base
 | `candles` | One linked or explicit instrument. Hourly candles read the selected security’s saved Universe history. Minute bars require explicit SPY.US at 5m, 15m or 30m. SPY can also aggregate its saved minute bars to 1h. |
 | `fundamentals`, `news`, `risk` | A linked stock or one symbol |
 | `simulation` | A linked stock or one symbol and 2 through 5 sessions |
+| `factors` | A named Universe and a validated financial ranking with 1 to 20 results and up to five numeric filters. See [field definitions](../src/universe/factors.rs). |
 | `pairs` | Two distinct symbols and 20, 60, 120 or 252 sessions for the [spread and ratio study](../src/pairs.rs) |
 | `comparison` | Two distinct symbols and 0 for YTD or 21, 63, 126 or 252 sessions |
 | `forex` | One to ten currency pairs such as EURUSD.FOREX |

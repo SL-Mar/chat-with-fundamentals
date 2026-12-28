@@ -1,6 +1,8 @@
 """Offline regression checks for the daily chart, database indicator and saved blocks."""
 
 from pathlib import Path
+import gzip
+import json
 import os
 import runpy
 import sqlite3
@@ -12,6 +14,50 @@ from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[2]
 fixture = runpy.run_path(str(root / "examples/try_cwf.py"))["fixture"]
+
+
+def check_hourly(page, folder, symbol):
+    node = page.locator
+    switch = node('[data-interval="1H"]')
+    switch.click()
+    expect(node(".frame-status")).to_contain_text("No hourly bars")
+    expect(node('[data-interval="1D"]')).to_have_attribute("aria-pressed", "true")
+    hours = [
+        [1704292200 + i * 3600, 100 + i, 1000 + i, None, 99 + i, 101 + i, 98 + i]
+        for i in range(90)
+    ]
+    with sqlite3.connect(folder / "views.sqlite") as db:
+        db.execute(
+            "INSERT INTO series_data VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                symbol,
+                "H",
+                "2024-01-03",
+                "2024-01-07",
+                "2024-01-03",
+                "",
+                90,
+                "",
+                gzip.compress(json.dumps(hours).encode()),
+            ),
+        )
+    node("[data-expand]").click()
+    switch.click()
+    expect(node(".price-panel.enlarged")).to_have_attribute("data-frame", "1H")
+    expect(node("#reading")).to_contain_text("UTC")
+    expect(node('[data-study="20"]')).to_contain_text("179.50")
+    expect(node('[data-study="vwap"]')).to_contain_text("VWAP")
+    expect(node(".track-price")).to_have_count(0)
+    node('[data-period="24"]').click()
+    expect(node('[data-study="profile"]')).to_have_attribute("data-bars", "24")
+    node('[data-interval="1D"]').click()
+    expect(node(".price-panel.enlarged")).to_have_attribute("data-frame", "1D")
+    expect(node(".track-price")).to_have_count(1)
+    page.keyboard.press("Escape")
+    print(
+        "PASS real local hourly bars, missing data, UTC, SMA, VWAP, zoom and 1D restore",
+        flush=True,
+    )
 
 
 def check_volume(page):
@@ -137,7 +183,7 @@ def exercise(page, folder, url):
 
     node("[data-nav=scanner]").click()
     node("#scan-area").select_option("us")
-    selected = node('.scan-stock[aria-pressed=true]')
+    selected = node(".scan-stock[aria-pressed=true]")
     selected.wait_for()
     first = selected.get_attribute("data-scan")
     page.mouse.click(800, 14)
@@ -148,6 +194,7 @@ def exercise(page, folder, url):
     node(".event-dot").first.click()
     expect(node(".catalyst-list a").first).to_be_visible()
     button("close").click()
+    check_hourly(page, folder, first)
     check_volume(page)
     levels = node(".zones[data-count]")
     levels.wait_for()
@@ -195,6 +242,15 @@ def exercise(page, folder, url):
     query.fill("Compare LUMEN.US and ASTER.US over 60 sessions.")
     query.press("Enter")
     node(".pair-stats").wait_for()
+    expect(node(".pair-stats")).to_contain_text("60D return corr.")
+    expect(node(".pair-test")).to_contain_text("5% cutoff")
+    node(".pair-method").click()
+    expect(node("#modal")).to_contain_text("MacKinnon")
+    node("#pair-bps").fill("12")
+    expect(node("#pair-net")).to_contain_text("24.0 bp round trip")
+    button("close").click()
+    button("pairDays", "0:20").click()
+    expect(node(".pair-test")).to_contain_text("Use 60D or longer")
     node('[data-plot="ratio"]').click()
     expect(node('[data-plot="ratio"]')).to_have_class("active")
     button("pairDays", "0:120").click()
@@ -316,7 +372,9 @@ def check_close_only(page, url):
     expect(page.locator(".price-panel .chart-meta")).to_contain_text("credit")
     expect(page.locator(".live-trigger,.minute-layer")).to_have_count(0)
     assert page.evaluate("!window.cwfLive && !window.cwfMinutes")
-    print("PASS daily chart, dated close and refresh with streaming removed", flush=True)
+    print(
+        "PASS daily chart, dated close and refresh with streaming removed", flush=True
+    )
 
 
 def main(exe):

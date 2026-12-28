@@ -14,6 +14,7 @@ mod market;
 mod narrative;
 mod news;
 mod pairs;
+mod papers;
 pub mod phone;
 mod pulse;
 pub mod review;
@@ -189,6 +190,15 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         }
         "universes" => universe::request(state.client.clone(),state.updating.clone(),desktop_access(&state),input).await,
         "scans" => tokio::task::spawn_blocking(move || scanner::saved(input)).await.map_err(|_|"Scanner interrupted.")?,
+        "papers" => {
+            if !desktop_access(&state){return Err("Research notes are available on the desktop.");}
+            let _slot=if input["action"]=="extract"{Some(state.generation.enter(Job::Scan).await)}else{None};
+            papers::request(&state.client,input).await
+        }
+        "factor_plan" => {
+            let _slot=state.generation.enter(Job::Scan).await;
+            universe::factors::plan(&state.client,input).await
+        }
         "scan" => {
             scanner::select(&state.client,decode(input)?,&state.generation).await
         }
@@ -200,11 +210,9 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             tokio::task::spawn_blocking(move||match cmd.as_str(){
               "views"=>views::views(input),
               "records"=>views::records(input,state.workspace.as_deref()),
-              "rank"=>if let Some(id)=input["universe"].as_str(){
-                  universe::rank(id,input["area"].as_str().unwrap_or_default(),input["days"].as_u64().unwrap_or(0) as usize,&[],5)
-              }else{views::rank(input)},
+              "rank"=>views::rank(input),
               _=>match input["symbol"].as_str(){
-                  Some(t) if input["interval"]=="1h"=>universe::hour(t).or_else(|e|if t=="SPY.US"{hourly::study("bars",Value::Null)}else{Err(e)}),
+                  Some(t) if input["interval"]=="1h"=>universe::hour(t).or_else(|e|if t=="SPY.US" && input["storedOnly"]!=true{hourly::study("bars",Value::Null)}else{Err(e)}),
                   _=>hourly::study("bars",Value::Null)
               }
             }).await.map_err(|_|"View loading interrupted.")?

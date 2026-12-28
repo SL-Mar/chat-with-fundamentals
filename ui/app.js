@@ -30,7 +30,7 @@
     `<button type="button" class="${cl}" data-act="${a}" data-id="${esc(v)}">${esc(t)}</button>`;
   const opt = (k, l, v) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(l)}</option>`;
   const ticker = (t) => btn("ticker", t, t, "ticker"),
-    currency = (t) => (t?.endsWith(".PA") ? "EUR" : t?.endsWith(".US") ? "USD" : "local currency");
+    currency = (t) => (/\.(PA|MI|AS|BR)$/.test(t) ? "EUR" : t?.endsWith(".US") ? "USD" : "local currency");
   const metric = (k, v) => `<div><small>${esc(k)}</small><b>${v}</b></div>`;
   const panel = (title, body, action = "") =>
     `<section class="panel"><div class="spread paneltop"><h2>${esc(title)}</h2>${action}</div>${body}</section>`;
@@ -524,44 +524,150 @@
        ${plan ? `<div class="actions">${btn("prepare", "Size position", t, "primary")}</div>` : ""}
        </section>`;
   }
-  function graph(s, symbol = focus, analysis = reviewFor(symbol)) {
+  let chartInterval = "1D",
+    hourlyRange = 80;
+  function graph(s, symbol = focus, analysis = reviewFor(symbol), hours = null) {
     if (!s?.tape)
       return `<div class="box stack"><h3>Daily prices</h3><div>${btn("prices", "Load prices · 1 credit")}</div></div>`;
-    const t = s.tape,
-      levels = planFor(analysis),
+    const timed = !!hours;
+    const t = timed ? hourTape(hours) : s.tape,
+      levels = timed ? null : planFor(analysis),
       expected = brief.report?.[symbol.endsWith(".PA") ? "fr" : symbol.endsWith(".US") ? "us" : ""]?.expected,
-      stale = !!expected && t.date < expected;
+      stale = !!expected && t.date.slice(0, 10) < expected;
+    const interval = timed ? "1H" : "1D";
+    const periods = timed
+      ? [
+          [24, "24"],
+          [80, "80"],
+          [160, "160"],
+          [480, "480"],
+        ]
+      : [
+          [22, "1M"],
+          [63, "3M"],
+          [120, "6M"],
+          [252, "1Y"],
+        ];
+    const toggle = ["1D", "1H"]
+      .map(
+        (k) =>
+          `<button data-interval="${k}" aria-label="${k === "1D" ? "Daily" : "Hourly"} candles" aria-pressed="${interval === k}">${k}</button>`,
+      )
+      .join("");
     const n = t.close < 1 ? 4 : 2;
     const study = (k, label) => `<button data-study="${k}" aria-pressed="true">${label}</button>`;
-    return `<article class="panel price-panel">
-      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span><span data-close-move class="${sign(t.day)}">${pct(t.day)}</span>${alerts.button()}</div>
-      <div class="periods">${[22, 63, 120, 252].map((v, i) => `<button data-period="${v}">${["1M", "3M", "6M", "1Y"][i]}</button>`).join("")}
+    return `<article class="panel price-panel" data-frame="${interval}">
+      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span><span data-close-move title="${timed ? "Change since previous hourly bar" : "Daily change"}" class="${sign(t.day)}">${t.day == null ? "" : pct(t.day)}</span>${timed ? "" : alerts.button()}</div>
+      <div class="periods"><span class="chart-frame" role="group" aria-label="Candle interval">${toggle}</span>${timed ? "<small>Bars</small>" : ""}${periods.map(([v, label]) => `<button data-period="${v}">${label}</button>`).join("")}
       <button data-expand title="Expand chart" aria-label="Expand chart" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="16" height="16" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
       <div class="studies">
-        <b>1D</b>${study(20, "SMA 20 " + fmt(t.sma20, n))}${study(50, "SMA 50 " + fmt(t.sma50, n))}${window.cwfVolume.controls()}${levels ? study("levels", "Plan") : ""}${alerts.zones()}
+        ${[20, 50].map((k) => (t["sma" + k] != null ? study(k, "SMA " + k + " " + fmt(t["sma" + k], n)) : "")).join("")}${window.cwfVolume.controls(timed)}${levels ? study("levels", "Plan") : ""}${alerts.zones()}
       </div>
+      <small role="status" class="frame-status" hidden></small>
       <div id="reading" class="candle-info"></div>
-      <div id="chart" role="img" aria-label="Daily prices, volume by time and price, anchored VWAP and moving averages for ${esc(symbol)}"></div>
-      <div class="chart-meta"><span class="${stale ? "warn" : ""}">${esc(t.date)} · ${stale ? "Stale · Expected " + esc(expected) : s.source === "lake" ? "Local close" : "EODHD APIs"} · ${esc(symbol)} ${btn("buy", stale ? "↻ Update · 1 credit" : "↻ 1 credit", "prices:" + symbol, "link")}</span><a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ ↗</a></div>
-      <div class="tape-grid">
+      <div id="chart" role="img" aria-label="${timed ? "Hourly" : "Daily"} prices, volume by time and price, VWAP and moving averages for ${esc(symbol)}"></div>
+      <div class="chart-meta"><span class="${stale ? "warn" : ""}">${esc(t.date)} · ${timed ? "Saved hourly bars" + (stale ? " · Behind " + esc(expected) : "") : stale ? "Stale · Expected " + esc(expected) : s.source === "lake" ? "Local close" : "EODHD APIs"} · ${esc(symbol)} ${timed ? "" : btn("buy", stale ? "↻ Update · 1 credit" : "↻ 1 credit", "prices:" + symbol, "link")}</span><a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™ ↗</a></div>
+      ${
+        timed
+          ? ""
+          : `<div class="tape-grid">
         ${metric("5 sessions", gain(t.week))}${metric("21 sessions", gain(t.month))}${metric("ATR 14", fmt(t.atr14, n))}${metric("Volume / 20D", fmt(t.volume_ratio20) + "×")}
       </div>
-      ${t.price_gap ? '<p class="warn pad">Possible price discontinuity. Check corporate actions.</p>' : ""}</article>`;
+      ${t.price_gap ? '<p class="warn pad">Possible price discontinuity. Check corporate actions.</p>' : ""}`
+      }</article>`;
   }
-  function drawCursor() {
-    const node = $("#chart");
-    if (node)
-      removeChart = window.cwfChart(
-        node,
-        state.stocks[focus],
-        planFor(reviewFor(focus)),
-        range,
+  function hourTape(rows) {
+    const [ts, close] = rows.at(-1),
+      previous = rows.at(-2)?.[1];
+    const sma = (n) => (rows.length < n ? null : rows.slice(-n).reduce((a, r) => a + r[1], 0) / n);
+    return {
+      close,
+      date: new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC",
+      day: previous > 0 ? close / previous - 1 : null,
+      sma20: sma(20),
+      sma50: sma(50),
+    };
+  }
+
+  // Scanner and company detail use the same local-only interval switch.
+  function mountPrice(stock, symbol, analysis, dailyRange, remember) {
+    let box = $("#chart").closest(".price-panel"),
+      remove,
+      disposed = false,
+      request;
+    function draw(hours) {
+      const data = hours ? { bars: hours, tape: hourTape(hours) } : stock;
+      remove = window.cwfChart(
+        box.querySelector("#chart"),
+        data,
+        hours ? null : planFor(analysis),
+        hours ? hourlyRange : dailyRange,
         (n) => {
-          range = n;
+          if (hours) hourlyRange = n;
+          else {
+            dailyRange = n;
+            remember(n);
+          }
         },
         alerts,
-        focus,
+        symbol,
+        box.dataset.frame,
       );
+      for (const b of box.querySelectorAll("[data-interval]"))
+        b.onclick = () => safely(() => change(b.dataset.interval));
+    }
+    async function change(to) {
+      request?.abort();
+      const status = box.querySelector(".frame-status");
+      status.hidden = true;
+      if (box.dataset.frame === to) {
+        chartInterval = to;
+        return;
+      }
+      let hours = null;
+      if (to === "1H") {
+        const controller = (request = new AbortController());
+        status.textContent = "Reading saved hourly bars…";
+        status.hidden = false;
+        try {
+          const answer = await api(
+            "intraday",
+            { interval: "1h", symbol, storedOnly: true },
+            controller.signal,
+          );
+          if (!answer.hourly?.length) throw Error("No saved hourly bars.");
+          hours = answer.hourly;
+        } catch (e) {
+          if (!controller.signal.aborted && !disposed)
+            status.textContent = `${symbol} · ${e.message} Showing 1D.`;
+          return;
+        }
+        if (disposed || controller.signal.aborted || !box.isConnected) return;
+      }
+      chartInterval = to;
+      const expanded = box.classList.contains("enlarged");
+      remove();
+      const template = document.createElement("template");
+      template.innerHTML = graph(stock, symbol, analysis, hours);
+      const next = template.content.firstElementChild;
+      box.replaceWith(next);
+      box = next;
+      draw(hours);
+      if (expanded) box.querySelector("[data-expand]").click();
+    }
+    draw(null);
+    if (chartInterval === "1H") safely(() => change("1H"));
+    return () => {
+      disposed = true;
+      request?.abort();
+      remove();
+    };
+  }
+  function drawCursor() {
+    if ($("#chart"))
+      removeChart = mountPrice(state.stocks[focus], focus, reviewFor(focus), range, (n) => {
+        range = n;
+      });
   }
   let simulationDays = 5;
   function scenarios(s) {
@@ -779,7 +885,10 @@
       const m = q.match(/\b([136])\s*(?:months?|m)\b/i);
       range = /year|1y/i.test(q) ? 252 : m ? { 1: 22, 3: 63, 6: 120 }[m[1]] : 120;
       artifact = "chart";
-      return "Showing " + focus + " with up to " + range + " daily candles.";
+      chartInterval = /\b(?:hourly|1\s*h(?:ou)?r?|one[- ]hour)\b/i.test(q) ? "1H" : "1D";
+      return chartInterval === "1H"
+        ? "Checking saved hourly bars for " + focus + "."
+        : "Showing " + focus + " with up to " + range + " daily candles.";
     }
     if (
       /\b(financials?|fundamentals?|margin|earnings|income|balance sheet|revenue|cash flow|valuation|profit|roe|debt)\b/i.test(
@@ -1154,9 +1263,10 @@
       page = dest;
       render();
     },
+    universeStore: () => universes,
     checkUniverse: (id, inspect) => universes.check(id, inspect),
-    showScanner(q) {
-      return startScanner(q);
+    showScanner(q, spec) {
+      return startScanner(q, spec);
     },
     async showBrief(m) {
       area = m;
@@ -1197,11 +1307,6 @@
       page = "universes";
       render();
     },
-    open(id) {
-      if (modal.open) modal.close();
-      scanner.universe(id);
-      startScanner();
-    },
     updated() {
       views.clear();
       scanner.invalidate();
@@ -1209,6 +1314,7 @@
   });
   const pulse = window.cwfPulse({ api, esc, fmt, info: () => ({ model, automatic, page }) });
   const briefing = window.cwfBriefing({
+    universes,
     api,
     esc,
     btn,
@@ -1227,15 +1333,14 @@
     short,
     btn,
     views,
-    planFor,
     graph,
-    alerts,
+    mountPrice,
     safely,
     popup,
     info: () => ({ area, model, state }),
   });
-  function startScanner(q = "") {
-    scanner.open(q);
+  function startScanner(q = "", spec) {
+    scanner.open(q, spec);
     page = "scanner";
     render();
   }
@@ -1315,7 +1420,7 @@
         reloadButtons.forEach((el) => (el.disabled = true));
         try {
           views.clear();
-          await refresh();
+          await Promise.all([refresh(), universes.load()]);
           if (page === "company" && focus) {
             await views.load([focus], true);
             const rec = views.row(focus);
