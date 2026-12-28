@@ -882,12 +882,37 @@ button.live-trigger {
   position: absolute;
   inset: 0;
 }
-.minute-caption {
+.minute-context {
   position: absolute;
   z-index: 3;
   top: 6px;
   left: 8px;
   max-width: calc(100% - 82px);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  pointer-events: none;
+}
+.minute-context button.minute-recent {
+  border: 1px solid #326475;
+  background: #112e38;
+  color: #a4e7fc;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: normal;
+  pointer-events: auto;
+}
+.minute-context button.minute-recent:hover {
+  background: #194556;
+}
+.minute-context button.minute-recent[hidden] {
+  display: none;
+}
+.minute-caption {
+  pointer-events: auto;
   font-size: 11px;
   font-weight: 500;
   color: #b6c8d0;

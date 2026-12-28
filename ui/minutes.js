@@ -39,6 +39,17 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
   layer.className = "minute-layer";
   layer.innerHTML = '<div class="minute-plot"></div><span class="minute-caption"></span>';
   const [plot, caption] = layer.children;
+  const recent = document.createElement("button");
+  recent.type = "button";
+  recent.className = "minute-recent";
+  recent.hidden = true;
+  recent.textContent = "Load recent bars · 1 EODHD request";
+  recent.title = "Load up to 120 closed one-minute candles without reconnecting. Your plan’s limits apply.";
+  const context = document.createElement("div");
+  context.className = "minute-context";
+  context.append(recent, caption);
+  layer.append(context);
+  let connectedAt = Date.now();
   const pulse = document.createElement("span");
   pulse.className = "minute-pulse";
   layer.append(pulse);
@@ -201,7 +212,7 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
         : !b.trades
           ? "History"
           : b === latest
-            ? "Last traded minute"
+            ? "No trade this minute"
             : "Closed";
     clock.classList.toggle("forming", !!forming);
   }
@@ -211,22 +222,29 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
   });
   const timer = setInterval(updateClock, 1000);
   function repaint(fit = false) {
-    // A snapshot replaces prior values for that minute, including volume.
-    // The trade stream takes precedence where it overlaps the history call.
+    // A subscription can open with a single older trade. Keep the entire
+    // closed candle for that minute if available. Never sum overlapping bars.
     const all = new Map(history.map((b) => [b.time, b]));
-    for (const b of observed) all.set(b.time, b);
+    for (const b of observed) {
+      if (all.has(b.time) && (b.time + 60) * 1000 <= connectedAt) continue;
+      all.set(b.time, b);
+    }
     const sorted = Array.from(all.values()).sort((a, b) => a.time - b.time);
     const old = bars;
     bars = new Map(sorted.map((b) => [b.time, b]));
     latest = sorted.at(-1);
     const closedCount = sorted.filter((b) => !b.trades).length;
+    const seen = sorted.length - closedCount;
+    const priorOnly = latest?.trades && (latest.time + 60) * 1000 <= connectedAt;
     caption.textContent =
       [
         closedCount ? closedCount + (closedCount === 1 ? " recent bar" : " recent bars") : "",
         historyStatus,
-        observed.length
-          ? observed.length + " observed " + (observed.length === 1 ? "minute" : "minutes")
-          : "",
+        priorOnly
+          ? "Last trade predates connection"
+          : seen
+            ? seen + " observed " + (seen === 1 ? "minute" : "minutes")
+            : "",
       ]
         .filter(Boolean)
         .join(" · ") || "Waiting for first trade";
@@ -295,9 +313,18 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
     }
     read();
   }
-  async function load(demo) {
+  function ready(demo, withHistory) {
     if (loaded) return;
+    if (withHistory) void load(demo);
+    else recent.hidden = false;
+  }
+  recent.onclick = () => {
+    if (recent.hidden || signal.aborted) return;
+    void load(false);
+  };
+  async function load(demo) {
     loaded = true;
+    recent.hidden = true;
     historyStatus = "Loading recent bars…";
     repaint();
     try {
@@ -310,6 +337,10 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
     } catch {
       if (signal.aborted) return;
       historyStatus = "Recent bars unavailable";
+      if (!demo) {
+        recent.textContent = "Retry · 1 EODHD request";
+        recent.hidden = false;
+      }
     }
     repaint(true);
   }
@@ -325,6 +356,8 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
     requestAnimationFrame(highlight);
   }
   function reset() {
+    connectedAt = Date.now();
+    recent.hidden = true;
     previousVolume = 0;
     observed = [];
     hover = null;
@@ -340,5 +373,5 @@ window.cwfMinutes = function (node, start, strip, symbol, interval, request, sig
     controls.remove();
   }
   repaint();
-  return { update, load, reset, remove };
+  return { update, ready, reset, remove };
 };

@@ -304,7 +304,7 @@ window.cwfLive = (() => {
             if (!row) continue;
             const d = JSON.parse(row);
             clearTimeout(timeoutId);
-            if (withHistory && (d.state === "waiting" || d.state === "trade")) void minutes.load(useDemo);
+            if (d.state === "waiting" || d.state === "trade") minutes.ready(useDemo, withHistory);
             if (d.state === "trade") trade(d);
             else {
               erase();

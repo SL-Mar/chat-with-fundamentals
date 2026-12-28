@@ -338,9 +338,9 @@ def check_live(page, url):
             if(url==="/api/minute_history"){
                 window.historyCalls.push(JSON.parse(opts.body));
                 return new Promise(resolve=>{
-                    window.respondHistory=()=>{
+                    window.respondHistory=(rows)=>{
                         const bar = {time:minuteStart-60,open:94,high:94,low:94,close:94,volume:1212};
-                        resolve(new Response(JSON.stringify([bar,{...bar,time:minuteStart+120}])));
+                        resolve(new Response(JSON.stringify(rows || [bar,{...bar,time:minuteStart+120}])));
                     };
                 });
             }
@@ -401,7 +401,8 @@ def check_live(page, url):
     expect(node(".minute-layer")).to_be_visible()
     expect(node(".minute-values")).to_contain_text("C 98.00")
     expect(node(".minute-values")).to_contain_text("Vol 23")
-    expect(node(".minute-caption")).to_contain_text("1 observed minute")
+    expect(node(".minute-caption")).to_contain_text("Last trade predates connection")
+    expect(node(".minute-recent")).to_be_visible()
     expect(node("#reading")).to_be_hidden()
     assert page.evaluate("window.historyCalls.length===0")
     node(".minute-plot").click(button="right", position={"x": 120, "y": 50})
@@ -522,6 +523,35 @@ def check_live(page, url):
     assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
     page.evaluate("window.activeStream=null")
     print("PASS confirmed transfer, stale dialog and chart restore", flush=True)
+    # A quiet feed may replay only its last print, from a closed minute.
+    # An explicit history load can fill in the range without counting it twice.
+    trigger.click()
+    node("[data-start-live]").click()
+    page.evaluate("""() => {
+        window.priorTime = Math.floor(Date.now()/60000)*60-900;
+        window.prior={...tick,t:priorTime*1000,volume:14,vwap:98,price:98,
+          minutes:[{time:priorTime,open:98,high:98,low:98,close:98,volume:14,trades:1}]};
+        emit(prior)
+    }""")
+    expect(node(".minute-caption")).to_contain_text("predates connection")
+    expect(node(".minute-recent")).to_contain_text("1 EODHD request")
+    assert page.evaluate("window.historyCalls.length") == 1
+    stream_count = len(page.evaluate("window.subs"))
+    node(".minute-recent").click()
+    page.mouse.move(2, 2)
+    expect(node(".minute-recent")).to_be_hidden()
+    page.evaluate("""() => {
+        emit(prior);
+        respondHistory([{time:priorTime,open:96,high:101,low:95,close:98,volume:1600}])
+    }""")
+    expect(node(".minute-caption")).to_contain_text("1 recent bar")
+    expect(node(".minute-values")).to_contain_text("H 101.00")
+    expect(node(".minute-values")).to_contain_text("Vol 1,600")
+    expect(strip).to_contain_text("Vol 14")
+    assert page.evaluate("window.historyCalls.length") == 2
+    assert len(page.evaluate("window.subs")) == stream_count
+    trigger.click()
+    print("PASS quiet feed history on demand without restarting or double counting", flush=True)
     trigger.click()
     node("[data-start-live]").click()
     page.evaluate("window.stopped=false;emit({state:'denied'})")
