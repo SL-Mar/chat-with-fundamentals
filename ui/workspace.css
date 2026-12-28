@@ -600,7 +600,7 @@ button.track-price[aria-pressed="true"],
     font-size: 15px;
   }
 }
-/* Volume by time and price, anchored VWAP and transient live trades */
+/* Volume by time and price, anchored VWAP */
 .price-panel .price-head .line {
   gap: 8px;
 }
@@ -622,8 +622,7 @@ button.track-price[aria-pressed="true"],
   white-space: nowrap;
 }
 .vol-tools button,
-.price-panel .studies .vol-tools button,
-button.live-trigger {
+.price-panel .studies .vol-tools button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -677,8 +676,7 @@ button.live-trigger {
 .vol-tools button.unavailable {
   opacity: 0.55;
 }
-.vol-tools button:hover:not(:disabled),
-button.live-trigger:hover {
+.vol-tools button:hover:not(:disabled) {
   filter: brightness(1.3);
 }
 .block-chart-head {
@@ -720,128 +718,6 @@ button.live-trigger:hover {
 .alert-host:has(.sr-pop, .placing) .volume-tip {
   display: none;
 }
-.live-basis {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-.live-basis button {
-  text-align: left;
-  border: 1px solid #333739;
-  padding: 10px 12px;
-  background: #191c1e;
-  color: #b7c3c6;
-  font-weight: 600;
-  min-width: 0;
-  white-space: normal;
-}
-.live-basis button small {
-  display: block;
-  margin-top: 3px;
-  color: #a4afb2;
-  font-weight: 400;
-  font-size: 12px;
-}
-.live-basis button[aria-pressed="true"] {
-  border-color: #3c96ae;
-  background: #122e36;
-  color: #a1e9fa;
-}
-.live-basis button[aria-pressed="true"] small {
-  color: #b4cad2;
-}
-.live-basis button:hover {
-  border-color: #5bacbd;
-}
-.live-detail:not([hidden]) {
-  display: grid;
-  gap: 8px;
-}
-.live-detail p {
-  margin: 0;
-}
-.midpoint-label {
-  display: none;
-}
-.price-panel.midpoint-mode.show-minutes .price-head :is(.quote, [data-close-move]) {
-  display: none;
-}
-.price-panel.midpoint-mode.show-minutes .midpoint-label {
-  display: inline;
-  font-size: clamp(16px, 1.55vw, 26px);
-  color: #90e3fa;
-  font-variant-numeric: tabular-nums;
-}
-.midpoint-mode .live-strip .bid {
-  color: #59ddba;
-}
-.midpoint-mode .live-strip .ask {
-  color: #ff9aa6;
-}
-button.live-trigger {
-  gap: 6px;
-  color: #97dbe9;
-  background: #15282e;
-  white-space: nowrap;
-  padding-inline: 8px;
-}
-.live-trigger::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  border: 1px solid currentColor;
-}
-.live-trigger[aria-pressed="true"]::before {
-  background: currentColor;
-  border-radius: 1px;
-}
-.live-strip:not([hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 12px;
-  align-items: center;
-  padding: 5px 12px;
-  background: #11292f;
-  color: #bad7dc;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  line-height: 1.45;
-}
-.price-head .quote.stream-price {
-  color: #81e8ff;
-}
-.live-strip b {
-  color: #81e8ff;
-  font-weight: 600;
-}
-.live-strip.quiet:not([hidden]) {
-  background: #332818;
-  color: #e7cda5;
-}
-.live-strip.quiet b {
-  color: #ffcb84;
-}
-.live-transfer {
-  padding: 10px 12px;
-  color: #b6e8f6;
-  background: #12282e;
-  border-left: 2px solid #65cce7;
-  border-radius: 4px;
-  line-height: 1.5;
-}
-.live-strip button.live-retry {
-  margin-left: auto;
-  padding: 3px 9px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #0b2129;
-  background: #9ce3f6;
-  white-space: nowrap;
-}
-.live-strip button.live-retry:hover {
-  background: #c4f1ff;
-}
 @container (max-width:850px) {
   .block-chart-head .ohlc {
     flex-basis: 100%;
@@ -855,8 +731,7 @@ button.live-trigger {
   .block-chart-head .vol-tools [data-study="vwap"] span {
     display: none;
   }
-  .block-chart-head .vol-tools button,
-  .block-chart-head button.live-trigger {
+  .block-chart-head .vol-tools button {
     font-size: 11px;
     padding: 3px 4px;
   }
@@ -872,253 +747,53 @@ button.live-trigger {
   }
 }
 
-/* Minute chart shares a quote and stream with the original chart. */
-.minute-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  white-space: nowrap;
-  border-radius: 6px;
-  padding: 2px;
-  background: #101516;
-  border: 1px solid #293638;
+/* Inspect a saved chart without changing the layout or destroying its chart instance. */
+.block-controls [data-act="expandBlock"] {
+  padding: 5px;
+  line-height: 1;
 }
-.periods .minute-switch {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  border-radius: 4px;
+.block-controls [data-act="expandBlock"] svg {
+  display: block;
 }
-.minute-switch button,
-.price-panel .periods .minute-switch button {
-  font-size: 12px;
-  padding: 5px 9px;
-  border-radius: 4px;
-  color: #b1bbbf;
-  background: transparent;
+dialog.expanded-chart {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
   border: none;
-  font-weight: 600;
-}
-.minute-switch button[aria-pressed="true"],
-.price-panel .periods .minute-switch button[aria-pressed="true"] {
-  background: #163b49;
-  color: #97eaff;
-}
-.minute-switch button:hover {
-  color: white;
-}
-.minute-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 8;
-  isolation: isolate;
-  background: #121517;
-}
-.minute-source,
-.show-minutes .chart-meta > :not(.minute-source, a) {
-  display: none;
-}
-.show-minutes .chart-meta .minute-source {
-  display: inline;
-  color: #9fb6bf;
-}
-.minute-layer {
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
   overflow: hidden;
 }
-.minute-idle:not([hidden]) {
-  position: absolute;
-  z-index: 2;
-  inset: 34px 12px 14px;
-  pointer-events: none;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  text-align: center;
-  gap: 6px;
-  color: #b5c3c8;
-  font-size: 12px;
-  line-height: 1.55;
+.expanded-chart .view-block {
+  height: 100% !important;
+  border: 0;
+  border-radius: 0;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
 }
-.minute-idle strong {
-  font-size: clamp(14px, 1.3vw, 18px);
-  color: #ebeeee;
-}
-.minute-idle span {
-  max-width: 54ch;
-  text-wrap: balance;
-}
-.minute-idle .minute-recent {
-  margin-top: 6px;
-}
-.live-strip .socket-rtt {
-  font-size: 11px;
-  white-space: nowrap;
-  color: #ffd39d;
-  cursor: help;
-}
-.live-strip .socket-rtt[data-checked] {
-  color: #9bd8c5;
-}
-.live-strip .event-age {
-  color: #ceebf3;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.live-strip.quiet .event-age {
-  color: #ffd39d;
-}
-.awaiting-price.show-minutes .minute-info:has(.minute-values[data-time=""]) {
+.expanded-chart :is(.resizer, .handle, .appraisal, .block-controls button:not([data-act="expandBlock"])) {
   display: none;
 }
-.price-panel.awaiting-price.show-minutes:not(.midpoint-mode) .price-head .quote:before {
-  content: "Saved close";
-  margin-right: 7px;
-  letter-spacing: normal;
-  color: #aab8bf;
-  font-size: 12px;
-  font-weight: 500;
+.expanded-chart .block-top {
+  padding: 7px 12px;
 }
-.minute-pulse {
+.expanded-chart .block-top strong {
   pointer-events: none;
-  position: absolute;
-  z-index: 3;
-  opacity: 0;
-  width: 12px;
-  height: 12px;
-  margin: -6px 0 0 -6px;
-  border: 1px solid #78deff;
-  border-radius: 50%;
 }
-.minute-plot {
-  position: absolute;
-  inset: 0;
-}
-.minute-context {
-  position: absolute;
-  z-index: 3;
-  top: 6px;
-  left: 8px;
-  max-width: calc(100% - 82px);
+.expanded-chart .block-content:has(.tv-slot) {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  pointer-events: none;
+  flex-direction: column;
+  height: 100%;
 }
-.minute-layer button.minute-recent {
-  border: 1px solid #326475;
-  background: #112e38;
-  color: #a4e7fc;
-  padding: 5px 9px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: normal;
-  pointer-events: auto;
+.expanded-chart .block-content .tv-slot {
+  flex: 1 1 0;
+  min-height: 100px;
+  height: auto;
 }
-.minute-layer button.minute-recent:hover {
-  background: #194556;
-}
-.minute-layer button.minute-recent[hidden] {
-  display: none;
-}
-.minute-caption {
-  pointer-events: auto;
-  font-size: 11px;
-  font-weight: 500;
-  color: #b6c8d0;
-  text-shadow: 0 1px 3px #000;
-  background: #121517de;
-  padding: 1px 4px;
-  line-height: 1.35;
-  border-radius: 4px;
-}
-.minute-info {
-  padding: 6px 12px;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px 11px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  line-height: 1.4;
-  font-variant-numeric: tabular-nums;
-  color: #c0cdd4;
-  border-top: 1px solid #252b2f;
-}
-.minute-values {
-  white-space: pre-wrap;
-}
-.minute-at {
-  color: #b4dce9;
-  font-weight: 600;
-}
-.minute-clock {
-  margin-left: auto;
-  color: #a6b0bd;
-  white-space: nowrap;
-}
-.minute-clock.forming {
-  color: #62debf;
-}
-:is(.view-block, .price-panel):not(.show-minutes) :is(.minute-layer, .minute-info) {
-  visibility: hidden;
-}
-:is(.view-block, .price-panel):not(.show-minutes) .minute-info {
-  display: none;
-}
-.show-minutes .alert-host > :not(.minute-layer) {
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-.price-panel.show-minutes :is(.studies, #reading, .periods [data-period], .price-head .track-price),
-.view-block.show-minutes .block-chart-head :is(.ohlc, .vol-tools, .track-price, .zones) {
-  display: none !important;
-}
-.show-minutes .block-chart-head {
-  justify-content: flex-end;
-}
-.show-minutes .block-chart-head .minute-switch {
-  margin-right: auto;
-}
-.show-minutes .live-strip .base-caption {
-  display: none;
-}
-@media (max-width: 600px) {
-  .minute-info {
-    font-size: 11px;
-    padding: 4px 8px;
-    gap: 3px 6px;
-  }
-  .minute-values {
-    order: 2;
-    width: 100%;
-    white-space: normal;
-  }
-  .minute-switch button,
-  .price-panel .periods .minute-switch button {
-    padding: 5px 7px;
-  }
-  .live-strip:not([hidden]) {
-    font-size: 11px;
-    gap: 3px 7px;
-    padding: 4px 8px;
-  }
-}
-@container (max-width:540px) {
-  .minute-info {
-    padding: 3px 8px;
-    font-size: 11px;
-    gap: 2px 6px;
-  }
-  .minute-values {
-    order: 2;
-    width: 100%;
-    white-space: normal;
-  }
-  .minute-caption {
-    font-size: 10px;
-  }
+.expanded-chart .block-controls [data-act="expandBlock"] {
+  background: #263e37;
+  color: var(--accent);
 }
 
 /* Daily chart overlays */

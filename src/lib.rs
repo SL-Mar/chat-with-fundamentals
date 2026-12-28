@@ -8,7 +8,6 @@ pub mod data;
 mod fx;
 mod hourly;
 mod invalidation;
-mod live;
 mod narrative;
 mod news;
 mod pairs;
@@ -44,7 +43,9 @@ struct App {
     phone: Option<phone::Phone>,
     workspace: Option<Arc<workspace::Workspace>>,
     archive_error: bool,
+    quit: Option<Arc<tokio::sync::Notify>>,
     generation: Arc<Semaphore>,
+    coding: Arc<Semaphore>,
     outlook: Arc<tokio::sync::Mutex<Option<Value>>>,
     downloads: Arc<Semaphore>,
 }
@@ -104,9 +105,37 @@ async fn boundary(State(state): State<App>, req: Request, next: Next) -> Respons
 fn decode<T: DeserializeOwned>(v: Value) -> accounts::Check<T> {
     serde_json::from_value(v).map_err(|_| "Missing or invalid parameters.")
 }
+fn desktop_access(state: &App) -> bool {
+    cfg!(unix) && state.phone.is_none() && std::env::var_os("CWF_EXAMPLE").is_none()
+}
+fn coder_access(state: &App) -> bool {
+    desktop_access(state) && std::env::var_os("CWF_NO_MODEL").is_none()
+}
+fn providers(state: &App) -> Value {
+    json!({"canConfigure":desktop_access(state),
+       "eodhd":std::env::var_os("CWF_EXAMPLE").is_none() && credential::local().is_some(),
+       "openrouter":coder_access(state) && credential::coder().is_some(),
+       "coders":if coder_access(state){&views::coder::MODELS[..]}else{&[]}})
+}
 async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
     match op {
         "data"|"fx" if std::env::var_os("CWF_EXAMPLE").is_some()=>Err("External data is disabled in this practice session."),
+        "quit" => {
+            if state.phone.is_some() || input["confirmed"]!=true {return Err("Confirm closing this desktop session.");}
+            state.quit.as_ref().ok_or("Quit from the desktop app.")?.notify_one();
+            Ok(json!({"closing":true}))
+        }
+        "credentials" => {
+            if !desktop_access(&state) {return Err("Manage keys in the desktop app.");}
+            let change:credential::Change=decode(input)?;
+            change.apply()?;
+            Ok(providers(&state))
+        }
+        "view_coder" => {
+            if !coder_access(&state) {return Err("OpenRouter is disabled in this session.");}
+            let _slot=state.coding.try_acquire().map_err(|_|"Another View request is in progress.")?;
+            views::coder::design(&state.client,decode(input)?).await
+        }
         "compare" => sdk::compare(decode(input)?,chrono::Utc::now().with_timezone(&chrono_tz::Europe::Paris).date_naive()),
         "levels" => technical::study(decode(input)?),
         "context" => tokio::task::spawn_blocking(move||technical::context(decode(input)?))
@@ -234,7 +263,7 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         "plan" => Ok(json!(swing::size(&decode(input)?)?)),
         "init" => Ok(
             json!({"rules":screen::Rules::default(),"version":env!("CARGO_PKG_VERSION"),
-            "example":std::env::var_os("CWF_EXAMPLE").is_some(),"eodhd":credential::local().is_some(),"research":state.workspace.is_some(),"archiveError":state.archive_error,
+            "example":std::env::var_os("CWF_EXAMPLE").is_some(),"eodhd":std::env::var_os("CWF_EXAMPLE").is_none() && credential::local().is_some(),"providers":providers(&state),"desktop":state.quit.is_some(),"research":state.workspace.is_some(),"archiveError":state.archive_error,
             "shipping":state.workspace.as_ref().is_some_and(|w|w.shipping()),
             "pairedSession":state.phone.is_some().then_some(&state.session)}),
         ),
@@ -272,11 +301,6 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             })
             .await
             .map_err(|_| "Research interrupted.")?
-        }
-        "live_status" => Ok(live::active()),
-        "minute_history" => {
-            let _slot=state.downloads.try_acquire().map_err(|_|"Import in progress.")?;
-            live::history(&state.client,decode(input)?).await
         }
         "data" => {
             let _slot = state
@@ -327,12 +351,6 @@ async fn api(
     let Ok(Json(body)) = body else {
         return fail(StatusCode::BAD_REQUEST, "Invalid or oversized input.");
     };
-    if op == "live" {
-        return match decode(body) {
-            Ok(req) => live::start(req).await,
-            Err(e) => fail(StatusCode::BAD_REQUEST, e),
-        };
-    }
     match run(state, &op, body).await {
         Ok(answer) => Json(answer).into_response(),
         Err(e) => fail(StatusCode::BAD_REQUEST, e),
@@ -346,6 +364,21 @@ pub fn router(
     session: String,
     phone: Option<phone::Phone>,
 ) -> Result<Router, reqwest::Error> {
+    build_router(port, session, phone, None)
+}
+pub fn desktop_router(
+    port: u16,
+    session: String,
+    quit: Arc<tokio::sync::Notify>,
+) -> Result<Router, reqwest::Error> {
+    build_router(port, session, None, Some(quit))
+}
+fn build_router(
+    port: u16,
+    session: String,
+    phone: Option<phone::Phone>,
+    quit: Option<Arc<tokio::sync::Notify>>,
+) -> Result<Router, reqwest::Error> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -355,6 +388,7 @@ pub fn router(
         .build()?;
     let ws = workspace::Workspace::configured();
     let state = App {
+        quit,
         phone: phone.clone(),
         archive_error: ws.is_err(),
         workspace: ws.ok().flatten().map(Arc::new),
@@ -365,6 +399,7 @@ pub fn router(
         session,
         outlook: Default::default(),
         generation: Arc::new(Semaphore::new(1)),
+        coding: Arc::new(Semaphore::new(1)),
         downloads: Arc::new(Semaphore::new(2)),
     };
     Ok(Router::new()

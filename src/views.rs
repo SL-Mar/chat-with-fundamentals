@@ -1,5 +1,6 @@
 //! A View is an ordered, typed program. There is no script runner, URL,
 //! SQL, credential, tool invocation or order placement in its language.
+pub(crate) mod coder;
 use crate::{
     accounts::{Check, day, symbol},
     brief, chat,
@@ -537,7 +538,7 @@ pub fn rank(input: Value) -> Check<Value> {
 }
 
 const EDITOR: &str = "You design saved financial Views in English. Answer the user in one brief sentence. If a concrete View or change is requested, set build=true. Write an exact, short implementation instruction preserving the user's constraints. No need to ask about defaults. The default swing View is five strongest 21-session momentum longs in the active market with integrated candles, fundamentals and news. Otherwise answer questions about features or ask for one missing detail, set build=false. Capabilities: longs, shorts, stock candles, fundamentals, news, risk sizing, daily Monte Carlo, relative performance charts rebased to 100 (YTD or 21/63/126/252 sessions), pair spread charts, ratios and correlation, FX, yields, market briefing, heatmap, SPY study, watchlist, blank notes and an attached qualitative AI critique. No orders, forecasts or arbitrary code. No custom factors or price filters. If unsupported, say what is missing and set build=false. Return JSON.";
-const COMPILER: &str = "Compile the request to a COMPLETE JSON View program. No prose. Preserve unrelated existing blocks on edits. Keep the name short, English. Each block needs all fields. Defaults are area=active market (us or fr), interval=1D, count=5, days=21, symbols=[], width=full, appraisal=false. For a swing momentum list emit only one longs block (or shorts for weakest). It already shows candlesticks, fundamentals and news together. A long and short request needs both blocks. For momentum days=21 or 5. Use CWF SDK blocks. For performance over time on a common base, comparison takes two symbols and days=0 for YTD or 21/63/126/252 sessions. France and US market proxies are CAC.PA and SPY.US. For spread studies use pairs with two symbols and days=60. For forex include requested pairs such as EURUSD.FOREX, GBPUSD.FOREX, USDJPY.FOREX. For macro include a macro block. For US tickers use suffix .US, Paris .PA. For candles, news, risk, fundamentals or simulation use one explicit symbol or empty symbols to follow the selected row. Simulation uses 2 to 5 days. Intraday is supported only for SPY.US. Heatmap days=1,5,21. Watchlist requires symbols. All other symbols empty. Use half width for side by side blocks. For AI analysis set appraisal=true on the relevant block. Never invent individual tickers for rankings. Preserve the symbols of existing personal lists exactly.";
+const COMPILER: &str = "Compile the request to a COMPLETE JSON View program. No prose. Preserve unrelated existing blocks on edits. Keep the name short, English. Each block needs all fields. Defaults are area=active market (us or fr), interval=1D, count=5, days=21, symbols=[], width=full, appraisal=false. For a swing momentum list emit only one longs block (or shorts for weakest). It already shows candlesticks, fundamentals and news together. A long and short request needs both blocks. For momentum days=21 or 5. Use CWF SDK blocks. For performance over time on a common base, comparison takes two symbols and days=0 for YTD or 21/63/126/252 sessions. France and US market proxies are CAC.PA and SPY.US. For spread studies use pairs with two symbols and days=60. For forex include requested pairs such as EURUSD.FOREX, GBPUSD.FOREX, USDJPY.FOREX. For macro include a macro block. For US tickers use suffix .US, Paris .PA. For candles, news, risk, fundamentals or simulation use one explicit symbol or empty symbols to follow the selected row. Simulation uses 2 to 5 days. Intraday is supported only for SPY.US. Heatmap days=1,5,21. Watchlists and forex use one to ten symbols. Existing personal rankings can have up to 30. All other symbols empty. Use half width for side by side blocks. For AI analysis set appraisal=true on the relevant block. Never invent individual tickers for rankings. Preserve the symbols of existing personal lists exactly.";
 pub(crate) async fn structured(
     c: &Client,
     model: &str,
@@ -858,6 +859,14 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
         }
     }
 }
+fn program_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,
+       "properties":{"name":{"type":"string"},"blocks":{"type":"array","minItems":1,"maxItems":12,
+       "items":{"type":"object","additionalProperties":false,
+        "properties":{"kind":{"type":"string","enum":TYPES},"area":{"type":"string","enum":["us","fr"]},"count":{"type":"integer","minimum":1,"maximum":10},"days":{"type":"integer","enum":[0,1,2,3,4,5,20,21,60,63,120,126,252]},"symbols":{"type":"array","maxItems":30,"items":{"type":"string"}},"interval":{"type":"string","enum":["1D","1W","1M","5m","15m","30m","1h"]},"width":{"type":"string","enum":["full","half"]},"appraisal":{"type":"boolean"}},
+        "required":["kind","area","count","days","symbols","interval","width","appraisal"]}}},"required":["name","blocks"]})
+}
+
 pub async fn design(c: &Client, input: Value) -> Check<Value> {
     let model = input["model"].as_str().ok_or(INVALID)?;
     let q = input["question"]
@@ -904,9 +913,7 @@ pub async fn design(c: &Client, input: Value) -> Check<Value> {
         return Ok(json!({"message":text}));
     }
     task["instruction"] = reply["instruction"].clone();
-    let schema = json!({"type":"object","properties":{"name":{"type":"string"},"blocks":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object",
-        "properties":{"kind":{"type":"string","enum":TYPES},"area":{"type":"string","enum":["us","fr"]},"count":{"type":"integer","minimum":1,"maximum":10},"days":{"type":"integer","enum":[0,1,2,3,4,5,20,21,60,63,120,126,252]},"symbols":{"type":"array","maxItems":10,"items":{"type":"string"}},"interval":{"type":"string","enum":["1D","1W","1M","5m","15m","30m","1h"]},"width":{"type":"string","enum":["full","half"]},"appraisal":{"type":"boolean"}},
-        "required":["kind","area","count","days","symbols","interval","width","appraisal"]}}},"required":["name","blocks"]});
+    let schema = program_schema();
     let compiled = structured(c, model, COMPILER, &task, schema, 2000, false).await?;
     let mut p: Program = serde_json::from_value(compiled).map_err(|_| INVALID)?;
     if p.blocks.is_empty() {
@@ -918,6 +925,15 @@ pub async fn design(c: &Client, input: Value) -> Check<Value> {
         current.as_ref().is_none_or(|x| x.blocks.is_empty()),
         area,
     );
+    finish(p, current.as_ref(), notes, text)
+}
+
+fn finish(
+    mut p: Program,
+    current: Option<&Program>,
+    notes: Vec<String>,
+    text: String,
+) -> Check<Value> {
     let mut notes = notes.into_iter();
     for b in &mut p.blocks {
         match b.kind.as_str() {
@@ -949,7 +965,7 @@ pub async fn design(c: &Client, input: Value) -> Check<Value> {
     if notes.any(|n| !n.is_empty()) {
         return Err("This change would remove a note. Remove it manually first.");
     }
-    if p.blocks.is_empty() {
+    if p.blocks.is_empty() || p.blocks.len() > 12 {
         return Err(INVALID);
     }
     // A generated edit must never turn a private list into a whole-market
@@ -962,7 +978,7 @@ pub async fn design(c: &Client, input: Value) -> Check<Value> {
             .map(|b| b.symbols.clone())
             .collect::<Vec<_>>()
     };
-    if current.as_ref().map(lists).unwrap_or_default() != lists(&p) {
+    if current.map(lists).unwrap_or_default() != lists(&p) {
         return Err("Personal lists can only be changed with Edit block. Your View is unchanged.");
     }
     p.validate()?;

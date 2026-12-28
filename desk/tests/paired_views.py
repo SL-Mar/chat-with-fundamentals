@@ -88,6 +88,14 @@ def exercise(exe, folder, photos):
             )[0]
             == 403
         )
+        headers = {**pair, "Origin": origin, "Content-Type": "application/json"}
+        state = json.loads(exchange("POST", "/api/init", headers, "{}")[2])
+        assert not state["providers"]["canConfigure"] and not state["providers"]["coders"] and not state["desktop"]
+        headers["X-CWF-Session"] = state["pairedSession"]
+        for api in ("credentials", "view_coder"):
+            code, _, data = exchange("POST", "/api/" + api, headers, "{}")
+            assert code == 400
+            assert "desktop" in str(data) or "disabled" in str(data)
         manifest = json.loads(exchange("GET", "/manifest.webmanifest", pair)[2])
         assert manifest["start_url"] == manifest["scope"] == manifest["id"] == "/"
         assert manifest["short_name"] == "CWF"

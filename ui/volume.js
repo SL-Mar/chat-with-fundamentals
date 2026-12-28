@@ -93,7 +93,7 @@ window.cwfVolume = (() => {
         press(b, false);
         b.title = "No reported volume in this history.";
       }
-      return { remove() {}, live() {} };
+      return { remove() {} };
     }
     const hist = chart.addSeries(tv.HistogramSeries, {
       priceScaleId: "volume",
@@ -112,15 +112,6 @@ window.cwfVolume = (() => {
         : { time: r[0] },
     );
     hist.setData(baseline);
-    function live(bar) {
-      if (!bar) hist.setData(baseline);
-      else
-        hist.update({
-          time: bar.time,
-          value: bar.volume,
-          color: bar.close >= bar.open ? "#3bb3c9" : "#c15e6a",
-        });
-    }
     const showTime = (on) => {
       node.classList.toggle("time-volume", on);
       hist.applyOptions({ visible: on });
@@ -351,7 +342,7 @@ window.cwfVolume = (() => {
       help.remove();
       node.classList.remove("time-volume", "anchoring");
     }
-    return { remove, live };
+    return { remove };
   }
   return { mount, controls, profile, weighted };
 })();

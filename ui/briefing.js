@@ -324,8 +324,12 @@ window.cwfBriefing = function ({
         res.fr.date === res.us.date
           ? compact(res.fr.date)
           : states.map((s) => s.code + " " + compact(s.feed.date)).join(" · ");
-      if (missing) {
-        label = missing === "FR + US" ? "No archives" : missing + " missing";
+      if (missing === "FR + US") {
+        label = res.prices?.count ? "My prices" : "Empty";
+        detail = res.prices?.count ? res.prices.count + " price imports" : "Add a ticker to start";
+        warn = false;
+      } else if (missing) {
+        label = missing + " missing";
         detail = res.prices ? res.prices.count + " price imports" : "Check local data";
       } else if (old) {
         label = old + " stale";

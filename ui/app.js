@@ -80,7 +80,8 @@
   let state = { watch: [], plans: [], stocks: {}, books: [], rules: null };
   // IndexedDB holds optional imported datasets. The explicitly configured private
   // workspace owns the journal and watchlist across the owner's PC and phone.
-  let connected = false,
+  let desktop = false,
+    connected = false,
     artifact = "chart",
     journalTab = "plans",
     regime = "all";
@@ -319,19 +320,45 @@
     $("#status").textContent = model ? "⚙  Settings · Local AI" : "⚙  Settings";
     $("#status").classList.toggle("online", !!model);
   }
+  const setup = window.cwfSetup({
+    $,
+    btn,
+    popup,
+    modal,
+    affiliate,
+    api,
+    say,
+    render,
+    update(on) {
+      connected = on;
+      const link = $("#connection");
+      link.dataset.act = on || !setup.state().canConfigure ? "data" : "setup";
+      link.textContent = on
+        ? "EODHD · Import data"
+        : setup.state().canConfigure
+          ? "Set up API keys"
+          : "+ Connect EODHD APIs";
+      link.title = on
+        ? "Local EODHD key found. Review the credit cost before importing."
+        : "Use your own keys or try the offline demo.";
+    },
+  });
   function settings() {
     popup(
       "Settings and privacy",
       `
+ ${setup.state().canConfigure ? `<div class="spread key-settings"><span><b>API keys</b><small>${connected ? "EODHD key found" : "Market data optional"}${setup.state().openrouter ? " · OpenRouter key found" : ""}</small></span>${btn("setup", "Manage keys")}</div>` : ""}
  <label>Local model for Chat, Scanner and Views<select id="model">${opt("", "Rules only", model)}${models.map((m) => opt(m, m, model)).join("")}</select></label>
  <label class="check"><input type="checkbox" id="autoBrief" ${automatic ? "checked" : ""}> Prepare local market summaries and AI picks automatically</label>
  <small>Saved on this computer independently of browser data. These settings apply to new CWF sessions.</small>
  <div class="actions">${btn("models", "Refresh models")}<span class="muted">127.0.0.1 · port 11434</span></div>
- <p>Local Ollama receives the selected figures, your question and the last two exchanges. Briefings use market signals and eligible stocks. Scanner requests include the filters and candidate metrics. View generation uses your request and the current layout. Attached appraisals use the source block. Journal notes, private note blocks and keys are excluded.</p>
+ <details><summary>What the models can see</summary>
+ <p>Local Ollama uses the current question and selected records, filters or market signals. View generation uses your request and layout. Journal entries and private note contents stay out of automatic context.</p>
+ <p>The optional OpenRouter coder only receives the prompt and layout fields you review. No automatic cloud inference. Keep sensitive information out of prompts.</p></details>
  <label class="check"><input id="keep" type="checkbox" ${keep ? "checked" : ""} ${db ? "" : "disabled"}>Remember my data in this browser</label>
  <p>Imported data is stored unencrypted in this browser profile. Keys and conversations are excluded. ${shared ? "Paris and US plans, tracked trends and watchlists are stored separately on the PC. A paired phone can access them when configured. Clearing this checkbox keeps these records." : "This option also stores plans in this browser. Each port has its own storage."}</p>
  <p>Saved Views and data explicitly cached by their blocks stay on this computer, separate from browser storage.</p><p>Scheduled briefings stay in CWF’s private folder, independently of this browser. Both times follow Paris time. Prices come from the latest close.</p>
- <div class="actions">${btn("applySettings", "Save", "", "primary")}</div>
+ <div class="spread">${desktop ? btn("quitCwf", "Quit CWF", "", "ghost") : ""}${btn("applySettings", "Save", "", "primary")}</div>
  `,
     );
   }
@@ -686,7 +713,7 @@
     const n = t.close < 1 ? 4 : 2;
     const study = (k, label) => `<button data-study="${k}" aria-pressed="true">${label}</button>`;
     return `<article class="panel price-panel">
-      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span><span data-close-move class="${sign(t.day)}">${pct(t.day)}</span>${window.cwfLive.button(symbol)}${alerts.button()}</div>
+      <div class="price-head"><div class="line"><strong class="quote">${fmt(t.close, n)}</strong><span class="muted">${esc(currency(symbol))}</span><span data-close-move class="${sign(t.day)}">${pct(t.day)}</span>${alerts.button()}</div>
       <div class="periods">${[22, 63, 120, 252].map((v, i) => `<button data-period="${v}">${["1M", "3M", "6M", "1Y"][i]}</button>`).join("")}
       <button data-expand title="Expand chart" aria-label="Expand chart" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="16" height="16" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
       <div class="studies">
@@ -881,9 +908,15 @@
     return `<p class="terms"><b>Ad</b> · <a href="https://eodhd.com/pricing?via=slmar" target="_blank" rel="noopener noreferrer sponsored">Compare EODHD APIs plans ↗</a><br>Affiliate link. I may earn a commission on eligible subscriptions.</p>`;
   }
   function welcome() {
-    return `<section class="onboarding">
-      <div class="line"><strong>Explore a swing screen</strong><small>Fictional data · No key needed</small></div>
-      <div class="line">${btn("openPreview", "Try the interactive demo", "", "primary")}${btn("newList", "Rank my stocks", "us")}${btn("guide", "Getting started", "", "link")}</div>
+    const fresh = setup.state().canConfigure && !connected;
+    return `<section class="launch-pad" aria-label="Start here">
+      <button data-act="${fresh ? "setup" : "firstTicker"}" class="start-action">
+      <svg viewBox="0 0 36 32" width="36" height="32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M7 12v16m10-21v18M27 1v17"/><path fill="#161c1a" d="M4 16h6v7H4zM14 10h6v10h-6zM24 5h6v8h-6z"/></svg>
+      <span><b>${fresh ? "Use your own data" : "Open a daily chart"}</b><small>${fresh ? "Set up your API keys" : "Enter a US or Paris ticker"}</small></span></button>
+      <button data-act="openPreview" class="start-action">
+      <svg viewBox="0 0 36 32" width="36" height="32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="30" height="24" rx="3"/><path d="M3 11h30M14 11v17M18 22l4-4 3 2 4-5"/></svg>
+      <span><b>Try the offline demo</b><small>Fictional data · No key needed</small></span></button>
+      <div class="line">${btn("newList", "Rank my stocks", "us", "link")}${btn("guide", "Getting started", "", "link")}</div>
     </section>`;
   }
   function guide() {
@@ -892,9 +925,10 @@
       `<h3>1 · Try a screen</h3><p>Switch between longs and shorts, open a chart and inspect the rules behind a rank. The example uses fictional prices. It never writes to your library.</p>
     <div>${btn("openPreview", "Interactive demo")}</div>
     <h3>2 · Rank your own stocks</h3><p>Choose US or France and enter up to 30 symbols. Saving the View is free. Load daily prices when ready. Each symbol uses one API credit. You can add financials and headlines separately.</p>
-    <p>${connected ? "CWF found a local key. Review the cost before each import." : "Use your own EODHD APIs key when you load prices, or store it in `/.config/cwf/eodhd.key with permissions 600 and restart CWF."}</p>
+    <p>${connected ? "CWF found a local key. Review the cost before each import." : "Use your EODHD key to import data. You can also try the public AAPL.US example."}</p>
+    ${setup.state().canConfigure ? btn("setup", "Set up API keys") : ""}
     <div class="actions">${btn("newList", "Rank my stocks", "us", "primary")}${btn("demo", "Try public AAPL.US")}</div>
-    <h3>3 · Make it yours</h3><p>Add a weekly chart with + Block. Leave the symbol blank to follow the selected row. Drag a grip to reorder. Custom chat requests use local Ollama. Full-market screens require a separate market archive.</p>${affiliate()}`,
+    <h3>3 · Make it yours</h3><p>Add a weekly chart with + Block. Leave the symbol blank to follow the selected row. Drag a grip to reorder. Use Ollama locally or select AI View to review a custom OpenRouter request. Full-market screens require a separate market archive.</p>${affiliate()}`,
     );
   }
   function requestArtifact(q) {
@@ -1412,7 +1446,7 @@
         .join("");
       node.innerHTML = `
         <div><b>Do the top two outperform all five?</b>
-        <p>Each review uses the original ranking. Use the results to evaluate the rule. CWF keeps the live settings unchanged.</p></div>
+        <p>Each review uses the original ranking. Use the results to evaluate the rule. CWF keeps the current settings unchanged.</p></div>
         ${samples ? `<div class="review-groups">${samples}</div>` : "<p>Tracking starts with the first saved briefing. Results appear once prices cover the full test window.</p>"}
         ${result.rejected ? `<p class="warn">${result.rejected} briefings unavailable. Check archived dates and prices.</p>` : ""}
         <details><summary>How to read this review</summary><p>Each market is assessed once per day using its primary briefing. Measurement starts at the close on the publication date and spans ${days} sessions. We weight stocks equally and reverse the sign for shorts. A positive basket has a signed return above zero for the five stocks combined.</p>
@@ -1501,6 +1535,7 @@
     planFor,
     modal,
     welcome,
+    setup,
     affiliate,
     batch(on) {
       cancel = false;
@@ -1643,7 +1678,7 @@
     const rec = views.row(t);
     const existing = state.stocks[t] || {};
     if (!rec?.prices && !existing.tape && !rec?.profile && !existing.profile && !rec?.company)
-      return dataForm(t, "both");
+      return dataForm(t, "prices");
     state.stocks[t] = { ...existing, ...(rec?.prices || {}) };
     if (rec?.profile) state.stocks[t].profile = rec.profile;
     artifact = state.stocks[t].tape ? "chart" : "finance";
@@ -1705,6 +1740,23 @@
         return views.method(brief.report?.[area], v);
       case "guide":
         return guide();
+      case "setup":
+        return setup.open(v);
+      case "keyEdit": {
+        const row = $(`[data-provider="${v}"]`);
+        row.querySelector(".key-field").hidden = false;
+        row.querySelector("input").focus();
+        return;
+      }
+      case "keySave":
+      case "keyForget":
+        return setup.change(v, a === "keyForget");
+      case "firstTicker":
+        if (modal.open) modal.close();
+        if (page !== "home") await views.act("home", "");
+        $("#compose textarea").placeholder = "Enter a ticker, e.g. AAPL.US or AF.PA";
+        $("#compose textarea").focus();
+        return;
       case "alerts":
         return alerts.show();
       case "removeAlert":
@@ -1780,6 +1832,16 @@
         views.clear();
         briefing.retry();
         return refresh();
+      case "quitCwf":
+        if (!desktop || !confirm("Quit this CWF session? Unsaved edits in its tabs will be lost.")) return;
+        await api("quit", { confirmed: true });
+        try {
+          sessionStorage.removeItem("cwf.session");
+        } catch {}
+        modal.close();
+        document.body.innerHTML =
+          '<main class="home"><div class="chat-welcome"><h1>CWF closed</h1><p>You can close this tab. Open CWF again to start a new session.</p></div></main>';
+        return;
       case "settings":
         return settings();
       case "models":
@@ -2066,11 +2128,8 @@
       document.body.classList.add("practice");
       document.title = "CWF · Fictional practice session";
     }
-    connected = !!defaults.eodhd;
-    window.cwfLive.init({ request, popup, connected, practice: !!defaults.example });
-    $("#connection").textContent = connected ? "EODHD key found" : "+ Connect EODHD APIs";
-    if (connected)
-      $("#connection").title = "Import market data. Check connection and price age under Live on a chart.";
+    desktop = !!defaults.desktop;
+    setup.sync({ ...defaults.providers, eodhd: !!defaults.eodhd });
     state.rules = defaults.rules;
     await storage();
     // Translate legacy status codes without modifying the owner's notes.

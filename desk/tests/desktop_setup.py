@@ -1,0 +1,252 @@
+"""Exercise the actual desktop binary in an empty account with no paid transport."""
+
+import json
+import os
+import runpy
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def block(kind, interval="1D"):
+    return dict(
+        kind=kind,
+        area="us",
+        count=5,
+        days=21,
+        symbols=["AAPL.US"],
+        interval=interval,
+        width="full",
+        appraisal=False,
+    )
+
+
+def run(browser, exe, folder, photos):
+    isolated = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("SLMAR_QUANT_", "EODHD_", "CWF_", "OPENROUTER_"))
+    }
+    isolated.update(
+        HOME=str(folder), CWF_HOME=str(folder), SLMAR_QUANT_HOME=str(folder)
+    )
+    proc = subprocess.Popen(
+        [exe, "--desktop", "--no-browser", "--port", "0"],
+        env=isolated,
+        cwd=folder,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        proc.stdout.readline()
+        address = proc.stdout.readline().strip()
+        assert address.startswith("http://127.0.0.1:")
+        origin = address.split("/#")[0]
+        page = browser.new_page(viewport={"width": 1366, "height": 768})
+        page.set_default_timeout(6500)
+        errors = []
+        calls = []
+        data = []
+        page.on("pageerror", lambda e: errors.append(type(e).__name__))
+
+        def isolate(route):
+            r = route.request
+            if not r.url.startswith(origin + "/"):
+                errors.append("Unexpected off-device request")
+                return route.abort()
+            if r.url.endswith("/api/models"):
+                return route.fulfill(json=[])
+            if r.url.endswith("/api/data"):
+                data.append(1)
+                return route.abort()
+            if r.url.endswith("/api/view_coder") and r.post_data_json["confirmed"]:
+                calls.append(r.post_data_json["model"])
+                if len(calls) > 1:
+                    return route.fulfill(
+                        status=400, json={"error": "Fixture interrupted."}
+                    )
+                return route.fulfill(
+                    json={
+                        "message": "",
+                        "program": {
+                            "name": "Two horizons",
+                            "blocks": [
+                                block("candles"),
+                                block("candles", "1W"),
+                                block("news"),
+                            ],
+                        },
+                    }
+                )
+            return route.continue_()
+
+        def shot(name):
+            if photos:
+                page.screenshot(path=str(photos / ("byok-" + name + ".png")))
+
+        page.route("**/*", isolate)
+        page.goto(address)
+        el = page.locator
+
+        def button(name):
+            return el('[data-act="' + name + '"]').first
+
+        def save_key(provider, value):
+            box = el('[data-provider="' + provider + '"]')
+            box.locator("input").fill(value)
+            box.locator('[data-act="keySave"]').click()
+            expect(box.locator("small.pos")).to_have_text("Key found")
+
+        expect(el(".launch-pad")).to_be_visible()
+        expect(el(".coder-trigger")).to_be_visible()
+        shot("start")
+        el(".launch-pad [data-act=setup]").click()
+        expect(el(".provider-list")).to_be_visible()
+        expect(el("dialog a[rel~=sponsored]")).to_have_count(1)
+        for width, height in [(1366, 768), (390, 844), (320, 640)]:
+            page.set_viewport_size({"width": width, "height": height})
+            page.mouse.move(1, 1)
+            shot("setup-" + str(width))
+            assert el("dialog").evaluate("n=>n.scrollWidth<=n.clientWidth+1"), width
+        page.set_viewport_size({"width": 1366, "height": 768})
+        k = el('[data-provider="eodhd"] input')
+        k.fill("invalid key")
+        el('[data-act="keySave"][data-id="eodhd"]').click()
+        expect(el("#problem")).to_be_visible()
+        assert not (folder / "eodhd.key").exists() and k.input_value() == ""
+        market = "fixture-market-value"
+        coder = "sk-" + "or-" + "fictional-input-only-1"
+        el('[data-provider="openrouter"] input').fill(coder)
+        save_key("eodhd", market)
+        assert el('[data-provider="openrouter"] input').input_value() == coder
+        save_key("openrouter", coder)
+        for name, value in [("eodhd", market), ("openrouter", coder)]:
+            path = folder / (name + ".key")
+            assert (
+                path.stat().st_mode & 0o777 == 0o600
+                and path.read_text().strip() == value
+            )
+        assert not data and not calls
+        print(
+            "PASS blank desktop, optional setup, private keys, mobile fit and no provider calls",
+            flush=True,
+        )
+        page.reload()
+        expect(el("#connection")).to_contain_text("Import data")
+        prompt = el("#compose textarea")
+        prompt.fill("AF.PA")
+        prompt.press("Enter")
+        expect(el("#kind")).to_have_value("prices")
+        assert not data
+        button("close").click()
+        sample = runpy.run_path(
+            str(Path(__file__).resolve().parents[2] / "examples/build_preview.py")
+        )
+        _, _, bars = next(sample["price_samples"]())
+        tape = {"date": bars[-1][0], "close": bars[-1][1]}
+        with sqlite3.connect(folder / "views.sqlite") as db:
+            db.execute(
+                "INSERT INTO cache VALUES(?,?,?,?)",
+                (
+                    "prices",
+                    "AAPL.US",
+                    tape["date"],
+                    json.dumps({"bars": bars, "tape": tape}),
+                ),
+            )
+        prompt.fill("Create a daily and weekly AAPL.US chart with the latest news")
+        el(".coder-trigger").click()
+        expect(el(".coder-review")).to_be_visible()
+        expect(el(".coder-review")).to_contain_text("One paid request")
+        shot("review")
+        button("close").click()
+        assert not calls and not data
+        el(".coder-trigger").click()
+        el("#cloud-model").select_option("openai/gpt-5.4-mini")
+        el("#confirm-coder").click()
+        expect(el(".view-block")).to_have_count(3)
+        expect(el(".tv-slot")).to_have_count(2)
+        expect(el(".tv-slot canvas").first).to_be_visible()
+        expect(el("[data-grain]").nth(0)).to_have_value("1D")
+        expect(el("[data-grain]").nth(1)).to_have_value("1W")
+        expect(el(".block-chart-head .ohlc").first).to_contain_text(tape["date"])
+        page.mouse.move(2, 2)
+        shot("sample-layout")
+        card = el('.view-block[data-index="0"]')
+        initial = card.bounding_box()
+        old_canvas = card.locator(".tv-slot canvas").first.element_handle()
+        card.locator("[data-act=expandBlock]").click()
+        expanded = el("dialog.expanded-chart .tv-slot")
+        expect(expanded).to_be_visible()
+        assert expanded.bounding_box()["height"] > 500
+        shot("expanded")
+        page.keyboard.press("Escape")
+        expect(el("dialog.expanded-chart")).to_have_count(0)
+        assert old_canvas.evaluate("n=>n.isConnected")
+        assert abs(card.bounding_box()["height"] - initial["height"]) <= 1
+        print(
+            "PASS expand and restore the same chart without saving a resize", flush=True
+        )
+        assert calls == ["openai/gpt-5.4-mini"] and not data
+        assert not errors, errors[:2]
+        print(
+            "PASS local preview and cancellation, one simulated remote build with selected model",
+            flush=True,
+        )
+        prompt.fill("Add fundamentals below the latest headlines")
+        el(".coder-trigger").click()
+        expect(el(".coder-review details")).to_contain_text("3 blocks")
+        expect(el("#cloud-model")).to_have_value("openai/gpt-5.4-mini")
+        el("#confirm-coder").click()
+        expect(el(".answer")).to_contain_text("Fixture interrupted")
+        expect(el(".view-block")).to_have_count(3)
+        assert len(calls) == 2 and not data
+        page.reload()
+        el("#viewList .view-entry").first.click()
+        expect(el(".view-block")).to_have_count(3)
+        expect(el(".tv-slot")).to_have_count(2)
+        assert len(calls) == 2 and not data
+        with sqlite3.connect(folder / "views.sqlite") as db:
+            dump = "".join(db.iterdump())
+        stored = page.evaluate("JSON.stringify([localStorage,sessionStorage])")
+        for value in (market, coder):
+            assert all(value not in text for text in [dump, stored, page.content()])
+        el("#status").click()
+        el("dialog [data-act=setup]").click()
+        page.on("dialog", lambda d: d.accept())
+        el('[data-act="keyForget"][data-id="openrouter"]').click()
+        expect(el('[data-provider="openrouter"] input')).to_be_visible()
+        assert (
+            not (folder / "openrouter.key").exists() and (folder / "eodhd.key").exists()
+        )
+        assert not data and not errors, errors[:2]
+        print(
+            "PASS failed edit, saved View reload, no secrets in browser or database, separate key removal",
+            flush=True,
+        )
+        button("close").click()
+        el("#status").click()
+        button("quitCwf").click()
+        expect(el("h1")).to_have_text("CWF closed")
+        assert proc.wait(timeout=8) == 0
+        print("PASS confirmed desktop quit stops just this process", flush=True)
+        page.close()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw, tempfile.TemporaryDirectory() as tmp:
+        br = pw.chromium.launch(headless=True)
+        run(
+            br,
+            Path(sys.argv[1]).resolve(),
+            Path(tmp),
+            Path(sys.argv[2]) if len(sys.argv) > 2 else None,
+        )
+        br.close()

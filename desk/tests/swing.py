@@ -277,7 +277,7 @@ def exercise(exe, out, w, h):
                             "Show the five best swing stocks with a custom yield filter."
                         )
                         page.locator(".answer").get_by_text(
-                            "Start Ollama", exact=False
+                            "No View model is active. Choose + Block", exact=False
                         ).wait_for()
                         assert page.locator(".view-block").count() == 0
                     page.close()

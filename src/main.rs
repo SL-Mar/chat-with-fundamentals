@@ -19,7 +19,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mut port = 8766u16;
     let mut open = true;
-    let mut desktop = false;
+    let mut desktop = std::env::args_os().len() == 1;
     let mut phone = None;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -89,7 +89,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let assigned = listener.local_addr()?.port();
     let url = format!("http://127.0.0.1:{assigned}/#{key}");
     let paired = phone.is_some();
-    let app = chat_with_fundamentals::router(assigned, key, phone)?;
+    let quit = std::sync::Arc::new(tokio::sync::Notify::new());
+    let app = if desktop && !paired {
+        chat_with_fundamentals::desktop_router(assigned, key, quit.clone())?
+    } else {
+        chat_with_fundamentals::router(assigned, key, phone)?
+    };
     if !paired {
         if desktop && std::env::var_os("CWF_EXAMPLE").is_none() {
             tokio::spawn(async {
@@ -130,8 +135,11 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => (),
+                _ = quit.notified() => (),
+            }
         })
         .await?;
     Ok(())

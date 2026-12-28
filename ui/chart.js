@@ -146,14 +146,11 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
   }
   const reading = box.querySelector("#reading");
   const indices = new Map(rows.map((r, i) => [r[0], i]));
-  let cursorTime, liveBar;
+  let cursorTime;
   const inspected = () => {
-    const partial = liveBar && (cursorTime == null || liveBar.time === cursorTime);
-    const row = partial
-      ? [liveBar.time, liveBar.close, liveBar.volume, null, liveBar.open, liveBar.high, liveBar.low]
-      : rows[indices.get(cursorTime) ?? last];
+    const row = rows[indices.get(cursorTime) ?? last];
     const fields = [
-      ["", (partial ? "Partial · " : "") + row[0]],
+      ["", row[0]],
       ...(complete
         ? [
             ["O", money.format(row[4])],
@@ -180,18 +177,6 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
   chart.subscribeCrosshairMove((p) => {
     cursorTime = p.time;
     inspected();
-  });
-  const unlive = window.cwfLive.bind(node, candles, ticker, {
-    chart,
-    rows,
-    complete,
-    volume,
-    interval: "1D",
-    through: rows[last][0],
-    onBar(bar) {
-      liveBar = bar;
-      inspected();
-    },
   });
   const select = (n) => {
     days = n;
@@ -237,7 +222,6 @@ window.cwfChart = function mount(node, data, plan, days, setRange, alerts, ticke
   );
   return () => {
     unbind?.();
-    unlive();
     volume.remove();
     document.removeEventListener("keydown", escape);
     enlarge(false);

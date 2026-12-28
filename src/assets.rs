@@ -52,6 +52,8 @@ pub async fn asset(Path(name): Path<String>) -> Response {
                 "\n})();"
             ),
         ),
+        "setup.js" => ("text/javascript", include_str!("../ui/setup.js")),
+        "setup.css" => ("text/css", include_str!("../ui/setup.css")),
         "sdk.js" => ("text/javascript", include_str!("../ui/sdk.js")),
         "briefing.js" => ("text/javascript", include_str!("../ui/briefing.js")),
         "daily.js" => ("text/javascript", include_str!("../ui/daily.js")),
@@ -63,8 +65,6 @@ pub async fn asset(Path(name): Path<String>) -> Response {
         "views.js" => ("text/javascript", include_str!("../ui/views.js")),
         "views.css" => ("text/css", include_str!("../ui/views.css")),
         "volume.js" => ("text/javascript", include_str!("../ui/volume.js")),
-        "minutes.js" => ("text/javascript", include_str!("../ui/minutes.js")),
-        "live.js" => ("text/javascript", include_str!("../ui/live.js")),
         "chart.js" => ("text/javascript", include_str!("../ui/chart.js")),
         "charts.js" => (
             "text/javascript",

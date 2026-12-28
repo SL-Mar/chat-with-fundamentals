@@ -1,8 +1,8 @@
 # Chat with Fundamentals 3.0
 
-**Which stocks made the list, what changed since yesterday, and why?**
+**Open the daily chart. Describe the workspace you want. Reuse it at the next close.**
 
-Chat with Fundamentals is an open-source Rust app for swing traders. Describe a View in plain English, inspect the rules behind every rank and reopen it at the next close. Calculations run locally. An optional local Ollama model can build a layout, summarize both markets and choose from a list of eligible stocks.
+Chat with Fundamentals is an open-source Rust app for swing traders. Explore candlesticks, support and resistance, volume by price and anchored VWAP. Ask for a View in plain English, then resize and rearrange its blocks. Rust checks the layout and computes the indicators locally. An optional OpenRouter coder can build custom Views. Local Ollama can also help with analysis.
 
 **[Try the interactive demo](docs/try-cwf.html)** · Use **Download raw file** on GitHub and open `try-cwf.html` in your browser. The demo works offline with 16 fictional companies. No installation, account or API key needed.
 
@@ -12,7 +12,23 @@ Switch from **21 sessions** to **5 sessions**. See which names entered the list.
 
 ## Try it in five minutes
 
-For the full local app, build with Rust 1.89 or newer and a C compiler for the bundled SQLite. Linux is the tested platform.
+### Run the Linux executable
+
+If you have the Linux x86-64 archive, extract it and open `CWF`. The executable contains the interface and chart library. It opens a local session in your default browser. A compatible Linux system with a browser and `xdg-open` is sufficient. There is no separate Rust, Python or model installation for end users.
+
+1. Choose **Try the offline demo** to inspect a fictional stock screen with no keys. Switch sides and check **Why this rank?**.
+2. Choose **Use your own data** to save an EODHD key for market data. Enter `AF.PA` or `AAPL.US` in Chat. Review the cost of importing daily prices. Select **Keep a copy** if you want to reuse the data in saved Views across sessions.
+3. For custom layouts, add an optional OpenRouter key under **Settings → Manage keys**. Paste the prompt below into Chat and choose **AI View**. Check the model, symbols and request before clicking **Build View · 1 request**. Only this last click sends the paid request.
+4. Use the expand icon to inspect a chart, then Escape to return. Reopen the View from the sidebar. Loading a saved layout uses local data. Check the latest date before refreshing.
+5. To stop the local desktop process, use **Settings → Quit CWF**. Closing a tab leaves it running.
+
+> Build a View with daily and weekly candles for AF.PA side by side. Add a news block for AF.PA underneath.
+
+This builds a layout. Missing prices and headlines have their own import actions and costs. A personal key alone does not populate the France or US market archives. Start with one ticker or a personal list.
+
+### Build from source
+
+To compile locally, use Rust 1.89 or newer and a C compiler for the bundled SQLite. Linux is the tested platform.
 
 ```sh
 git clone https://github.com/SL-Mar/chat-with-fundamentals.git
@@ -21,7 +37,7 @@ cargo build --release --locked
 ./target/release/chat-with-fundamentals --desktop
 ```
 
-Keep this process running. The app opens a private session on this computer. The default address is `127.0.0.1:8766`. With `--desktop`, CWF chooses another local port if needed. Use the complete link printed by the program and keep it private. Ctrl+C stops the process.
+The app opens a private session on this computer. The default address is `127.0.0.1:8766`. With `--desktop`, CWF chooses another local port if needed. Use the complete link printed by the program and keep it private. Ctrl+C stops the process.
 
 ### Rank your stocks
 
@@ -57,22 +73,22 @@ python3 examples/try_cwf.py
 
 The practice folder is temporary. Its records disappear when you stop the process. It uses fictional companies, a separate local database and no personal EODHD key. The template and manual editor work without Ollama.
 
-### Configure the local key once
+### Bring your own keys
 
-On Linux, CWF reads the personal token from `~/.config/cwf/eodhd.key`. The file must have no group or other permissions. Symlinks are refused. To set up a new file without putting the value in your command history, use Bash.
+Each provider is optional. The **Settings → Manage keys** dialog saves, replaces or forgets each key separately. An existing private key file is detected automatically. Saving checks the format locally. The first provider request checks access. **Forget key** removes the local file and does not revoke a key at its provider.
 
-```bash
-install -d -m 700 "$HOME/.config/cwf"
-(
-  set -o noclobber
-  umask 077
-  read -rsp 'EODHD token (hidden) ' cwf_token
-  printf '\n'
-  printf '%s\n' "$cwf_token" > "$HOME/.config/cwf/eodhd.key"
-)
-```
+| Provider | Used for | Private file on Linux |
+| --- | --- | --- |
+| [EODHD](https://eodhd.com/financial-apis/quick-start-with-our-financial-data-apis) | Requested imports of prices, accounts and headlines | `~/.config/cwf/eodhd.key` |
+| [OpenRouter](https://openrouter.ai/settings/keys) | Custom View generation after review | `~/.config/cwf/openrouter.key` |
 
-Restart CWF. **EODHD APIs connected** means it found a usable local file. It does not check your subscription until you request data. The local token stays out of the browser and the model. For an isolated workspace with `CWF_HOME` set, CWF looks for `eodhd.key` in that folder. When the file is absent, the import dialog can take a temporary key.
+Saved keys are unencrypted files with mode `0600`. CWF refuses symlinks, hard links and files open to other users. For an isolated workspace with `CWF_HOME` set, both files live in that directory. The import dialog can also accept a temporary EODHD key. The browser sends the password input to the local Rust process. Saved values are never sent back to the interface, the View database or model prompts. Keep credentials and personal information out of Chat.
+
+**OpenRouter** receives one prompt plus the active market and existing block settings, including symbols, for each confirmed request. The dialog shows the input before sending it. Layout titles, note contents, holdings, journal records, stored prices and chat history are excluded from the automatic context. OpenRouter and its selected provider process the approved input remotely. Choose [Qwen3 Coder](https://openrouter.ai/qwen/qwen3-coder) or [GPT‑5.4 Mini](https://openrouter.ai/openai/gpt-5.4-mini) at review. Check current pricing on the model pages. CWF requests [structured output](https://openrouter.ai/docs/guides/features/structured-outputs), blocks automatic retries and validates the result against the [View SDK](docs/VIEW-SDK.md). A declined or failed request leaves the previous View intact. A provider may bill for a response even if it fails validation.
+
+Key management and OpenRouter inference are desktop-only. Practice sessions cannot call the paid coder. Set `CWF_NO_MODEL=1` to disable both local and hosted inference. Market briefings, company questions, scanner analysis and AI appraisals remain local.
+
+### Review market data costs
 
 | Explicit request | Estimated API credits |
 | --- | ---: |
@@ -93,7 +109,7 @@ Ask in Chat or select **+ New View**. Try these requests with the corresponding 
 - “Monitor EUR/USD, GBP/USD and the US and French bond yields.”
 - “Create a weekly SPY chart and attach an AI critique.”
 
-Simple momentum requests, linked daily, weekly or monthly charts and named FX pairs with yields work directly, even when the model is busy. For custom Views the same local model handles two roles. It clarifies your intent, then generates a structured View. Rust accepts only known blocks, bounded settings and valid symbol formats. Inspect the saved program under **•••**. Generated instructions cannot run arbitrary code, change the ranking engine, place orders or spend credits. Inspect the result after each edit. **Undo** restores the preceding layout during that session.
+Simple momentum requests, linked daily, weekly or monthly charts and named FX pairs with yields work directly, even when the model is busy. If you use Ollama without OpenRouter, the local model clarifies your intent and then generates a structured View. With an OpenRouter key, custom requests open the review dialog. **AI View** goes straight to that path even when a shortcut matches. Rust accepts only known blocks, bounded settings and valid symbol formats. Inspect the saved program under **•••**. Generated instructions cannot run arbitrary code, change the ranking engine, place orders or spend credits. Inspect the result after each edit. **Undo** restores the preceding layout during that session.
 
 **Attach AI** adds a short appraisal of the source block. For a chart, CWF also compares two consecutive five-bar moves and checks the latest close against the preceding ten closes. That calculation stays visible even if the AI is unavailable. AI text can be wrong. Check it against the numbers and dates. The daily narrative uses aggregate market signals. Company questions use selected price and financial records, up to three companies and two recent model exchanges. Journal entries and private note text are excluded.
 
@@ -115,36 +131,13 @@ The **Database status** panel shows the estimated EODHD cost for each instrument
 - **AVWAP** draws an anchored volume-weighted average price in purple. It starts at the first of the last 21 bars, or the earliest available bar for shorter histories. Select the target beside it, then click a breakout, earnings day or swing low to change the start. CWF remembers your anchor for that symbol and interval until reload. Zooming preserves the anchor.
 - **VWAP** on historical intraday SPY charts starts over at the first available bar of each New York date. It includes any extended hours present. Both historical lines use the [bar average of high, low and close](https://www.tradingview.com/support/solutions/43000652199-vwap-auto-anchored/), weighted by bar volume. A different interval can change the estimate. Missing inputs can disable a study.
 
-### Follow one stock live
+### Work from the close
 
-Choose the source under **Live** before you connect. Both modes use one EODHD WebSocket for the whole workspace.
-
-- **Trades** is the default. Each execution updates the candle, traded volume and VWAP.
-- **Midpoint** draws each one-minute candle from the average of the best bid and ask on the connected venue. The candle can move between executions. Bid and ask lines show the spread. The strip gives the price and displayed size on each side. **Quotes** counts updates during that minute. A change in size alone leaves the candle at the same price.
-
-Midpoint prices are indicative. They can differ from your broker’s quotes or a price you can execute. A valid two-sided quote is needed. Bid and ask lines disappear for quotes older than a minute. History, studies, volume, alerts and the original chart stay separate. Use **Stop live → Live** to change source.
-
-Open **AAPL.US → Live → Free demo stream** outside practice mode to test the connection. For your own subscription, choose **Live → Start live** on a US or Paris stock. For subscriber streams, the Rust app sends your local key directly to EODHD over a secure WebSocket. The browser only receives the resulting figures and connection status. Check [EODHD streaming access and symbol coverage](https://eodhd.com/financial-apis/new-real-time-data-api-websockets) for your plan.
-
-**Read Ping and price age separately.** Ping is the round trip from CWF to EODHD. A quick reply confirms the connection. The age beside the price is measured from the trade or quote timestamp. The [European feed](https://eodhd.com/financial-apis/new-real-time-data-api-websockets) covers the BXE, CXE and DXE books at Cboe Europe. A trade on Euronext Paris can be missing from this feed. The US feed covers Cboe EDGX. Neither provides every execution across the market.
-
-CWF checks the socket every ten seconds. If eight seconds pass without a matching reply or a valid market update during the check, CWF drops the socket and retries on the same streaming slot. It retries twice, after two and four seconds. A connection lasting 90 seconds restores both retries. A quiet symbol stays connected while replies keep arriving. If prices keep coming but a reply is missing, **Ping unconfirmed** replaces the old round-trip time. No extra history request is needed for these checks.
-
-**Check the timestamp.** An open socket can receive a price from an earlier minute on connection. CWF shows it as a reference and tells you how old it was on arrival. It stays out of current candles, volume and VWAP. The age keeps ticking while the feed is quiet. Multiple older updates can indicate delayed delivery. A single old price alone cannot establish a fixed delay. On a quiet feed, **Switch to midpoint** replaces the trade subscription with quotes for the same symbol. **Switch to trades** goes back. These actions restart the live chart on one socket.
-
-**Live opens on 1m.** The current minute has its own price scale. Trades mode includes volume bars. The ring marks the last observed price. It pulses on fresh trades or changes to the midpoint. **Forming** counts down to the next minute. Use **Daily** or the original interval to check the wider move, then **1m** to return. Changing the chart interval keeps the selected stream connected. Times on the minute chart are local.
-
-In Trades mode, select **Include up to 120 recent 1-minute bars** before connecting for context. This makes one extra [EODHD history request](https://eodhd.com/financial-apis/new-real-time-data-api-websockets) if your plan allows it. You can also choose **Load recent bars** on the connected chart without restarting Live. Closed historical bars remain available while you wait for a new trade. The free trade demo includes this request. History stays in memory and contributes nothing to the live trade count, volume or VWAP. Minutes with no reported trades stay blank and gaps over 30 minutes are compressed. If the history request fails, live trades can still draw the chart.
-
-In Trades mode, the first execution starts a **partial candle**. A blue ring marks the price while the high and low are equal. The candle can stay flat when trading is sparse. Check the trade count and time in the live strip. Every received trade updates the candle and its volume, including executions between screen updates. Today’s values cover the observed portion of the session. Weekly and monthly candles also include prior saved days in the same period.
-
-The trade strip shows the latest execution, share count, local time, observed volume and VWAP. CWF divides the sum of each execution price times its share count by the total shares received. Coverage is limited to Cboe EDGX for US names and Cboe Europe for covered Paris names. Other venues and trades before the connection are missing. Reconnecting or changing the trading date restarts both totals. After a minute without a fresh trade, the price line disappears.
-
-Choose **Stop live** or leave the chart to disconnect and restore the saved bars. CWF permits one upstream WebSocket per local workspace, including demo streams and separate app windows. Starting another chart in the same window switches the stream. If another window is live, choose **Live → Move live here**. CWF disconnects that stream, restores the old chart and opens the new one. The free demo has its own **Move demo here** button. If the other window runs an older build, use **Stop live** there and **Try again** here. CWF keeps trades in memory. Saved candles, studies, rankings, support and resistance, and closing-price alerts use the saved history.
+The company chart opens on daily candles. The footer shows the date of the last available close and an update action. Saved Views can also show weekly and monthly bars or existing SPY intraday history. Price alerts check imported closes. CWF does not stream prices or execute orders.
 
 ### AI and rules
 
-**Settings** saves your model choice and the automatic briefing option on this computer. Choose **Rules only** to keep model inference off. With automatic briefings enabled, opening Chat or Market briefing asks the local model for a market summary and separate daily ideas. The rules remain visible while it works. Selecting a stock keeps the chart in place when the model finishes.
+**Settings** saves your model choice and the automatic briefing option on this computer. Choose **Rules only** to disable local inference. The separate **AI View** action always requires confirmation for a hosted request. With automatic briefings enabled, opening Chat or Market briefing asks the local model for a market summary and separate daily ideas. The rules remain visible while it works. Selecting a stock keeps the chart in place when the model finishes.
 
 For each market CWF starts from the eligible 21-session ranking, checks that one share fits, and takes up to nine names per side with at most two per known sector. The model reviews the supplied rows and can return up to five per side. Rust checks identifiers, side, sector count and cited metric names. **How AI chose these stocks** opens the pool and highlights the cited metrics. The ordering is a model judgment. The **Momentum rules** or **Paper shortlist** tab shows the separate original selection. Neither the saved briefing nor its recorded outcomes are rewritten by AI.
 
@@ -254,6 +247,20 @@ Open the private HTTPS address on the paired phone. Reopen or refresh an existin
 - Use only a trusted personal device. Do not expose the loopback server directly to a network, commit provider data or share a session link.
 - CWF does not connect to a broker. Simulations omit costs, borrow availability, gaps at execution and slippage. [A stop price does not guarantee a fill](https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-15).
 
+## Package the Linux app
+
+On x86-64 Linux, use Python 3.11 or later and the Rust build prerequisites. The packager reads the pinned dependencies and includes the executable, a start guide and the bundled license notices. Use `--offline` when the dependencies are already cached.
+
+```sh
+python3 -B desktop/package_linux.py
+cd dist
+sha256sum --check CWF-3.0.0-linux-x86_64.tar.gz.sha256
+tar -xzf CWF-3.0.0-linux-x86_64.tar.gz
+./CWF-3.0.0/CWF
+```
+
+The archive is local. Building it does not publish a release or include your configured accounts, data or model weights.
+
 ## Verify a build
 
 ```sh
@@ -265,6 +272,7 @@ python3 -B desk/tests/swing.py target/release/chat-with-fundamentals
 python3 -B desk/tests/paired_views.py target/release/chat-with-fundamentals
 python3 -B examples/build_preview.py --check
 python3 -B desk/tests/first_visit.py target/release/chat-with-fundamentals
+python3 -B desk/tests/desktop_setup.py target/release/chat-with-fundamentals
 ```
 
 The offline preview is built from generated prices using the same Rust engine. Regenerate it with `python3 -B examples/build_preview.py` after changing the preview or ranking logic. `--check` verifies the committed files without replacing them.

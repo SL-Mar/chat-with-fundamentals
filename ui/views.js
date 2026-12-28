@@ -224,6 +224,7 @@ window.cwfViews = function (env) {
   }
   const grid = window.cwfGrid({ current, edit, move, safely, blockOptions });
   function cleanup() {
+    restoreChart?.();
     grid.reset();
     epoch++;
     for (const c of charts) c.remove();
@@ -264,6 +265,7 @@ window.cwfViews = function (env) {
    <textarea rows="${landing ? 2 : 1}" maxlength="850" aria-label="Ask CWF" placeholder="${landing ? "Ask about a stock or describe a View…" : "Change this View or ask about a stock…"}">${esc(inputDraft)}</textarea>
    <div class="spread">${landing ? btn("blockPicker", "＋ Block", "", "ghost") : btn("blockPicker", "＋", "", "ghost")}
    ${landing ? `<small class="engine">${esc(model() || "Local tools")}</small>` : ""}
+   ${env.setup.state().coders?.length ? btn("cloudView", "AI View", "", "coder-trigger") : ""}
    <button type="submit" class="send" aria-label="Send request" ${designing ? "disabled" : ""}>${designing ? "…" : "↑"}</button></div></form>`;
   }
   function measured(b) {
@@ -397,6 +399,7 @@ window.cwfViews = function (env) {
    <strong>${esc(caption(b))}</strong><span class="binding"></span>
    <div class="block-controls">${b.kind === "candles" ? intervalSelect(b, i) : ""}${["longs", "shorts"].includes(b.kind) ? btn("why", "Why these?", i, "link") : ""}
    ${!["note", "risk", "briefing"].includes(b.kind) ? btn("attach", b.appraisal ? "✧ AI on" : "✧ AI", i, b.appraisal ? "active" : "ghost") : ""}
+   ${b.kind === "candles" ? `<button type="button" data-act="expandBlock" data-id="${i}" aria-label="Expand chart" title="Expand chart" aria-pressed="false" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" width="17" height="17" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button>` : ""}
    <button type="button" class="ghost" data-act="blockOptions" data-id="${i}" aria-label="Edit ${esc(caption(b))} block" title="Edit block or set size">•••</button>
    ${grid.controls(i, esc(caption(b)))}</div></div>
    <div class="block-body">
@@ -406,6 +409,44 @@ window.cwfViews = function (env) {
            .join("")
    }
    </div><div class="bottom-chat"><div class="answer" aria-live="polite">${esc(lastMessage)}</div>${compose()}</div>`;
+  }
+  // Temporarily move the existing chart into a native modal. The grid keeps
+  // its scroll position, and the saved block dimensions never change.
+  let restoreChart = null;
+  function expandChart(i) {
+    if (restoreChart) return restoreChart();
+    const el = $(`.view-block[data-index="${i}"]`);
+    const button = el?.querySelector("[data-act=expandBlock]");
+    if (!button || !el.querySelector(".tv-slot")) return;
+    const slot = document.createElement("div");
+    slot.style.height = el.getBoundingClientRect().height + "px";
+    slot.style.gridColumn = getComputedStyle(el).gridColumn;
+    const overlay = document.createElement("dialog");
+    overlay.className = "expanded-chart";
+    overlay.setAttribute("aria-label", "Expanded candlestick chart");
+    el.replaceWith(slot);
+    overlay.append(el);
+    document.body.append(overlay);
+    const label = (title, on) => {
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      button.setAttribute("aria-pressed", String(on));
+    };
+    label("Collapse chart", true);
+    restoreChart = () => {
+      restoreChart = null;
+      overlay.close();
+      slot.replaceWith(el);
+      overlay.remove();
+      label("Expand chart", false);
+      button.focus({ preventScroll: true });
+    };
+    overlay.oncancel = (e) => {
+      e.preventDefault();
+      restoreChart?.();
+    };
+    overlay.showModal();
+    button.focus({ preventScroll: true });
   }
   function intervalSelect(b, i) {
     return `<select data-grain="${i}" aria-label="Chart interval">${Object.entries(intervals)
@@ -641,12 +682,85 @@ window.cwfViews = function (env) {
       answer("Saved locally · " + quick.blocks.map(caption).join(" + "));
       return save(quick, base);
     }
+    if (env.setup.state().openrouter) return reviewCloud(q);
     if (!model()) {
-      answer("Start Ollama and refresh models in Settings for custom requests, or choose a block below.");
+      answer(
+        env.setup.state().coders?.length
+          ? "For a custom layout, choose AI View to set up OpenRouter, or choose + Block to build it here."
+          : "No View model is active. Choose + Block to build a custom layout here.",
+      );
       return;
     }
+    return generate(
+      base,
+      {
+        model: model(),
+        current: base?.program?.blocks.length ? base.program : null,
+        question: q,
+        area: env.info().area,
+        previous: prior,
+      },
+      false,
+    );
+  }
+
+  let preferredCoder = "";
+  async function reviewCloud(q) {
+    if (designing) return;
+    const providers = env.setup.state();
+    if (!providers.coders?.length) return;
+    if (!providers.openrouter) return env.setup.open("openrouter");
+    if (!q) {
+      const field = $("#compose textarea");
+      const example = active?.program?.blocks.length
+        ? "Add a weekly AAPL.US chart next to the daily chart. Keep the existing blocks."
+        : "Build a daily AAPL.US chart with weekly candles and recent headlines side by side below it.";
+      field.value = inputDraft = example;
+      field.focus();
+      field.select();
+      answer("Edit this example or describe your own View. Choose AI View to review the request.");
+      return;
+    }
+    const base = active;
+    const field = $("#compose textarea");
+    const model = providers.coders.includes(preferredCoder) ? preferredCoder : providers.coders[0];
+    const request = {
+      model,
+      question: q,
+      current: base?.program?.blocks.length ? base.program : null,
+      area: env.info().area,
+    };
+    const { preview } = await api("view_coder", { ...request, confirmed: false });
+    if (base !== active || !valid(field) || field.value.trim() !== q) return;
+    const symbols = [...new Set(preview.current.flatMap((b) => b.symbols))];
+    popup(
+      base?.program?.blocks.length ? "Edit this View" : "Build a View",
+      `
+      <section class="coder-review">
+       <p>One paid request to OpenRouter and the selected model provider. The price depends on the model and token use.</p>
+       <label>View coder<select id="cloud-model">${providers.coders.map((m) => opt(m, m, model)).join("")}</select></label>
+       <div class="prompt-review">${esc(preview.request)}</div>
+       <details><summary>What will be sent · ${preview.current.length} blocks${symbols.length ? " · " + symbols.length + " symbols" : ""}</summary>
+       <p>Your prompt, active market and these layout settings go with the CWF block instructions. Remove private details from the prompt.</p>
+       <pre>${esc(JSON.stringify(preview, null, 2))}</pre></details>
+       <small>Saved prices, note text, the journal and the EODHD key stay on this computer. The coder can compose the 16 supported block types. It cannot run arbitrary code or buy data.</small>
+       <div class="actions">${btn("close", "Cancel")}<button class="primary" type="button" id="confirm-coder">${base?.program?.blocks.length ? "Update" : "Build"} View · 1 request</button></div>
+      </section>`,
+    );
+    $("#confirm-coder").onclick = () =>
+      safely(async () => {
+        if (base !== active || !valid(field) || field.value.trim() !== q)
+          throw Error("The View changed. Reopen the request.");
+        preferredCoder = $("#cloud-model").value;
+        modal.close();
+        await generate(base, { ...request, model: preferredCoder, confirmed: true }, true);
+      });
+  }
+  async function generate(base, request, cloud) {
+    if (designing) return;
+    const q = request.question;
     designing = true;
-    answer("Designing your View locally…");
+    answer(cloud ? "Building your View with " + request.model + "…" : "Designing your View locally…");
     const field = $("#compose textarea");
     if (field) {
       field.value = q;
@@ -654,18 +768,12 @@ window.cwfViews = function (env) {
       $("#compose .send").disabled = true;
     }
     try {
-      const res = await api("design", {
-        model: model(),
-        current: base?.program?.blocks.length ? base.program : null,
-        question: q,
-        area: env.info().area,
-        previous: prior,
-      });
+      const res = await api(cloud ? "view_coder" : "design", request);
       if (base !== active || !valid(field)) return;
-      prior = q.slice(0, 600) + " " + res.message;
+      prior = cloud ? "" : q.slice(0, 600) + " " + res.message;
       answer(
         res.program
-          ? "Built by " + model() + " · " + res.program.blocks.map(caption).join(" + ")
+          ? "Built by " + request.model + " · " + res.program.blocks.map(caption).join(" + ")
           : res.message,
       );
       inputDraft = "";
@@ -1021,7 +1129,13 @@ window.cwfViews = function (env) {
       },
       grid: { vertLines: { color: "#1e1e1e" }, horzLines: { color: "#252525" } },
       rightPriceScale: { borderVisible: false },
-      timeScale: { timeVisible: timed, secondsVisible: false, borderColor: "#292929", rightOffset: 2 },
+      timeScale: {
+        lockVisibleTimeRangeOnResize: true,
+        timeVisible: timed,
+        secondsVisible: false,
+        borderColor: "#292929",
+        rightOffset: 2,
+      },
       handleScroll: { vertTouchDrag: false, mouseWheel: false },
       handleScale: { mouseWheel: false, pinch: true },
     });
@@ -1043,8 +1157,7 @@ window.cwfViews = function (env) {
     );
     s.setData(data);
     const volumeStudy = window.cwfVolume.mount(node, c, s, bars, priceFormat, ticker, interval);
-    const partials = new Map();
-    let liveBar, hovered;
+    let hovered;
     const volumes = new Map(bars.map((r) => [r[0], r[2]]));
     const compactVol = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
     const length = Math.min(90, bars.length);
@@ -1052,13 +1165,11 @@ window.cwfViews = function (env) {
     c.timeScale().setVisibleLogicalRange({ from: Math.max(-1, bars.length - 90), to: bars.length + gap });
     const text = node.parentNode.querySelector(".ohlc");
     function read() {
-      const bar = partials.get(hovered?.time) || hovered || liveBar || data.at(-1);
-      const partial = partials.has(bar.time);
+      const bar = hovered || data.at(-1);
       const d = timed
         ? new Date(bar.time * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC"
         : bar.time;
       text.textContent =
-        (partial ? "Partial · " : "") +
         d +
         "    " +
         (complete
@@ -1066,7 +1177,7 @@ window.cwfViews = function (env) {
               .map((k) => k[0].toUpperCase() + " " + fmt(bar[k], precision))
               .join("    ")
           : "Close " + fmt(bar.value, precision));
-      const volume = partial ? bar.volume : volumes.get(bar.time);
+      const volume = volumes.get(bar.time);
       if (Number.isFinite(volume) && volume > 0) text.textContent += "    Vol " + compactVol.format(volume);
     }
     c.subscribeCrosshairMove((p) => {
@@ -1074,25 +1185,6 @@ window.cwfViews = function (env) {
       read();
     });
     read();
-    const unlive = window.cwfLive.bind(node, s, ticker, {
-      chart: c,
-      rows: bars,
-      interval,
-      volume: volumeStudy,
-      complete,
-      through: tape?.date,
-      onBar(bar) {
-        if (!bar) {
-          partials.clear();
-          hovered = null;
-          liveBar = null;
-        } else {
-          liveBar = { ...bar, value: bar.close };
-          partials.set(bar.time, liveBar);
-        }
-        read();
-      },
-    });
     const detach = env.alerts.bind(
       node,
       c,
@@ -1106,7 +1198,6 @@ window.cwfViews = function (env) {
     charts.push({
       remove() {
         detach();
-        unlive();
         volumeStudy.remove();
         c.remove();
       },
@@ -1288,8 +1379,9 @@ window.cwfViews = function (env) {
           env.info().brief.report?.[t.endsWith(".PA") ? "fr" : t.endsWith(".US") ? "us" : ""]?.expected;
         const date = stock?.tape?.date;
         const behind = !timed && date && expected && date < expected;
-        node.innerHTML = `<div class="block-chart-head"><div class="ohlc"></div>${window.cwfVolume.controls(timed)}${window.cwfLive.button(t)}${env.alerts.zones() + (!timed && stock?.tape ? env.alerts.button() : "")}</div><div class="tv-slot"></div><div class="chart-meta"><small class="${behind ? "warn" : ""}">${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : esc(date || "Through last available close")} ${behind ? btn("buy", "Stale · Update 1 credit", "prices:" + t, "link") : ""}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
+        node.innerHTML = `<div class="block-chart-head"><div class="ohlc"></div>${window.cwfVolume.controls(timed)}${env.alerts.zones() + (!timed && stock?.tape ? env.alerts.button() : "")}</div><div class="tv-slot"></div><div class="chart-meta"><small class="${behind ? "warn" : ""}">${esc(t)} · ${intervals[b.interval]} · ${timed ? "Historical · UTC" : esc(date || "Through last available close")} ${behind ? btn("buy", "Stale · Update 1 credit", "prices:" + t, "link") : ""}</small><a target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™ ↗</a></div>`;
         plot(node.querySelector(".tv-slot"), data, t, stock?.tape, b.interval);
+        if (el.querySelector(".tv-slot canvas")) el.querySelector("[data-act=expandBlock]").hidden = false;
         input = chartReading(el, data, t, b.interval);
         if (!input) {
           const note = el.querySelector(".appraisal p");
@@ -1753,6 +1845,10 @@ window.cwfViews = function (env) {
         enter({ program: { name: "Untitled View", blocks: [] } });
         $("#compose textarea").focus();
         return;
+      case "expandBlock":
+        return expandChart(i);
+      case "cloudView":
+        return reviewCloud($("#compose textarea").value.trim());
       case "idea":
         return send(ideas[i][2], i);
       case "view": {

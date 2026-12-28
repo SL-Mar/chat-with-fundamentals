@@ -54,9 +54,13 @@ The renderer loads both price series and passes dated closes to the [comparison 
 | `watchlist` | One to ten symbols |
 | `briefing`, `macro`, `study`, `note` | No symbols |
 
-## What the local agent can do
+## How the View builder works
 
-Common commands use a direct parser. For other requests the selected local model first decides whether it can build a View. A second structured call compiles a complete program. Rust checks it before saving. Personal list membership is edited manually. Private note text is removed before compilation and restored on the computer. Existing block sizes are retained when a matching block survives an edit.
+Common commands use a direct parser. With Ollama, the selected local model first decides whether it can build a View. A second structured call compiles a complete program.
+
+**AI View** uses a separate, optional [OpenRouter compiler](../src/views/coder.rs). A local preview constructs the outbound input from the request, active market and an explicit list of layout fields. A confirmed call asks for one complete [structured response](https://openrouter.ai/docs/guides/features/structured-outputs) with a build decision, message, name and blocks. If a capability is missing the model can return a clarification with no blocks. The API accepts only the models offered by CWF. The desktop app uses a fixed endpoint, no redirects and no automatic retries. Opening a saved View does not invoke OpenRouter.
+
+Both routes return a program using the same operations. Rust checks it before saving. Personal list membership is edited manually. Private note text is removed before compilation and restored on the computer. Existing block sizes are retained when a matching block survives an edit.
 
 The language has no operation for shell commands, SQL, arbitrary JavaScript, URLs, credential access, paid imports or orders. CWF requires a separate user action to request a paid feed. A new calculation needs a coded study, input validation, unit tests and a renderer. The model cannot install new operations. Use **Inspect saved rules** in the block menu to check the actual program after an edit.
 
@@ -69,6 +73,7 @@ cargo test --locked --workspace
 cargo build --locked
 python3 -B desk/tests/chart_workspace.py target/debug/chat-with-fundamentals
 python3 -B desk/tests/swing.py target/debug/chat-with-fundamentals
+python3 -B desk/tests/desktop_setup.py target/debug/chat-with-fundamentals
 ```
 
 The browser tests use temporary workspaces. The one-click credit test intercepts the request locally with a mock feed.

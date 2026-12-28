@@ -77,7 +77,8 @@ pub fn validate(r: &Request) -> Check<()> {
     {
         return Err("The demo uses AAPL.US.");
     }
-    if !(3..=160).contains(&r.key.len())
+    if r.key.starts_with("sk-")
+        || !(3..=160).contains(&r.key.len())
         || !r
             .key
             .bytes()
