@@ -45,8 +45,9 @@ window.cwfScanner = function ({
     close: "Close",
     turnoverM: "Turnover M",
     volumeRatio: "Vol / median",
-    belowHighPct: "Below high %",
-    aboveLowPct: "Above low %",
+    belowHighPct: "Below 20D closing high %",
+    aboveLowPct: "Above 20D closing low %",
+    below52wHighPct: "Below 52W high %",
   };
   const name = (t) => t?.replace(/\.(US|PA)$/, "");
   const inScanner = () => !!$("#scanner");
@@ -139,6 +140,16 @@ window.cwfScanner = function ({
     const rules = r.audit.rules;
     return `${rules.days}D momentum · Price ≥ ${rules.price} · Median traded value ≥ ${short(rules.liquidity)} · Median volume ≥ ${short(r.audit.minVolume)} · Max ${rules.sector} per named sector per side`;
   }
+  function coverage(r) {
+    const y = r.yearHigh;
+    if (!y) return "";
+    return `${y.from} to ${y.end} · Highest daily high over ${y.sessions} sessions · ${y.usable}/${y.total} complete histories on the requested side. ${y.total - y.usable} excluded.${y.usable ? "" : " Check daily coverage in Universes."}`;
+  }
+  function highText(row) {
+    return row?.high52w
+      ? `Close ${fmt(row.close)} · High ${fmt(row.high52w)} on ${row.high52wDate} · ${fmt(row.below52wHighPct, 4)}% below`
+      : "";
+  }
   function pool() {
     const columns = Array.from(
       new Set([
@@ -152,12 +163,13 @@ window.cwfScanner = function ({
     popup(
       "Frozen rules",
       `<p>${esc(planText())}</p><small>${esc(baseRules(report))}. Only eligible stocks with room for one share qualify. Ties use ticker order.</small>
+      ${report.yearHigh ? `<p>${esc(coverage(report))}</p>` : ""}
       <p>${ai.picks.length} picks from ${ai.matched} matches · ${esc(report.date)} · First ${ai.pool.length} rows shown</p>
-      <div class="scroll"><table class="pool-audit"><thead><tr><th>Symbol</th>${columns.map((k) => `<th>${fields[k]}</th>`).join("")}<th>Decision</th></tr></thead><tbody>
+      <div class="scroll"><table class="pool-audit"><thead><tr><th>Symbol</th>${report.yearHigh ? "<th>Close</th><th>52W high</th><th>High date</th>" : ""}${columns.map((k) => `<th>${fields[k]}</th>`).join("")}<th>Decision</th></tr></thead><tbody>
       ${ai.pool
         .map((r) => {
           const i = ai.picks.findIndex((p) => r.symbol === p.symbol);
-          return `<tr><td>${esc(r.symbol)}</td>${columns.map((k) => `<td>${fmt(r[k])}</td>`).join("")}<td>${i >= 0 ? "Pick " + (i + 1) : r.capped ? "Sector cap" : "Below cutoff"}</td></tr>`;
+          return `<tr><td>${esc(r.symbol)}</td>${report.yearHigh ? `<td>${fmt(r.close)}</td><td>${fmt(r.high52w)}</td><td>${esc(r.high52wDate)}</td>` : ""}${columns.map((k) => `<td>${fmt(r[k])}</td>`).join("")}<td>${i >= 0 ? "Pick " + (i + 1) : r.capped ? "Sector cap" : "Below cutoff"}</td></tr>`;
         })
         .join("")}</tbody></table></div><button id="base-audit">Inspect eligibility</button>`,
     );
@@ -223,7 +235,14 @@ window.cwfScanner = function ({
     const evidence = frozen ? ai.picks.find((p) => p.symbol === t) : null;
     const facts = evidence ? ai.pool.find((p) => p.symbol === t) : null;
     const why = evidence
-      ? evidence.evidence.map((k) => fields[k] + " " + fmt(facts[k])).join(" · ")
+      ? [
+          highText(facts),
+          ...evidence.evidence
+            .filter((k) => k !== "below52wHighPct")
+            .map((k) => fields[k] + " " + fmt(facts[k])),
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : r.rank
         ? `${r.side === "long" ? "Long" : "Short"} #${r.rank} · Sorted #${r.order} · ${days}D ${gain(r.momentum)} · ${short(r.turnover)} turnover`
         : esc(r.reason);
@@ -304,7 +323,7 @@ window.cwfScanner = function ({
   }
   async function ask(q) {
     if (!q || busy || !report) return;
-    if (!info().model) {
+    if (!info().model && !/\b52\s*[-‑–]?\s*w/i.test(q)) {
       error = "Choose a local Ollama model in Settings to create rules. Saved scans still work.";
       summary();
       return;
@@ -316,7 +335,7 @@ window.cwfScanner = function ({
     }
     let next = area;
     if (/\b(?:US|USA|United States|American)\b/i.test(q)) next = "us";
-    if (/\b(?:France|French|Paris)\b/i.test(q)) next = "fr";
+    if (/\b(?:FR|France|French|Paris)\b/i.test(q)) next = "fr";
     if (next !== area) {
       changeUniverse(next);
       queued = q;
@@ -372,20 +391,29 @@ window.cwfScanner = function ({
     const compare = { gte: "≥", gt: ">", lte: "≤", lt: "<" };
     const name = $("#scan-area").selectedOptions[0].textContent;
     const caption = () => esc(name + " · " + planText(p));
-    const outcome = (x) =>
-      esc(
-        x.report.date +
+    const outcome = ({ report: r, result }) => {
+      const texts = result.picks.map(({ symbol }) => {
+        const row = result.pool.find((x) => x.symbol === symbol);
+        return symbol + (row?.high52w ? " · " + highText(row) : "");
+      });
+      return [
+        r.date +
+          (r.date === r.expected ? "" : " · Stale · Expected " + r.expected) +
           " · " +
-          x.result.matched +
-          " matches · " +
-          (x.result.picks.map((r) => r.symbol).join(", ") || "No picks"),
-      );
+          result.matched +
+          " matches",
+        coverage(r),
+        texts.length ? texts.join(r.yearHigh ? "\n" : ", ") : "No picks",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    };
     popup(
       "Freeze scanner rules",
       `<p>${esc(q)}</p>
       <div class="scan-review"><b id="proposed-rules">${caption()}</b>
       <small>${esc(baseRules(preview.report))}. Ties use ticker order.</small></div>
-      <p id="proposed-results" aria-live="polite">${outcome(preview)}</p>
+      <p id="proposed-results" aria-live="polite">${esc(outcome(preview))}</p>
       <details class="rule-editor"><summary>Edit proposed rules</summary>
       <div class="line"><select aria-label="Direction" id="rule-side">${options({ long: "Long", short: "Short", both: "Both" }, p.side)}</select>
       <select aria-label="Result count" id="rule-count">${[1, 2, 3, 4, 5].map((i) => opt(String(i), "Top " + i, String(p.count))).join("")}</select>
@@ -399,6 +427,8 @@ window.cwfScanner = function ({
     const submit = $("#freeze-scan"),
       output = $("#proposed-results"),
       editor = $(".rule-editor");
+    const unavailable = (x) => x.report.yearHigh && x.report.yearHigh.usable === 0;
+    submit.disabled = !!unavailable(preview);
     let revision = 0;
     const renderFilters = () => {
       $("#rule-filters").innerHTML = p.filters
@@ -436,7 +466,7 @@ window.cwfScanner = function ({
         const checked = await api("scans", { action: "run", scan });
         if (id !== revision || !output.isConnected) return;
         output.textContent = outcome(checked);
-        submit.disabled = false;
+        submit.disabled = !!unavailable(checked);
       } catch (e) {
         if (id === revision) output.textContent = e.message;
       }

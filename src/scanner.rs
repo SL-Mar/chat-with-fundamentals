@@ -1,5 +1,6 @@
 //! The local model defines an inspectable plan once. Replays use only Rust.
 mod saved;
+mod year;
 use crate::{accounts::Check, chat, views};
 use reqwest::Client;
 pub(super) use saved::request as saved;
@@ -35,6 +36,7 @@ fn metric(r: &Value, key: &str) -> Option<f64> {
         "turnoverM" => ("turnover", 1e-6),
         "volumeRatio" => ("volRatio", 1.),
         "belowHighPct" => ("gapHigh", -100.),
+        year::FIELD => (year::FIELD, 1.),
         "aboveLowPct" => ("gapLow", 100.),
         _ => return None,
     };
@@ -47,7 +49,7 @@ fn pool(report: &Value, plan: &Value) -> Check<Vec<Value>> {
         .ok_or(BAD)?;
     let sort = plan["sort"]
         .as_str()
-        .filter(|v| FIELDS.contains(v))
+        .filter(|v| FIELDS.contains(v) || *v == year::FIELD)
         .ok_or(BAD)?;
     let desc = plan["descending"].as_bool().ok_or(BAD)?;
     let filters = plan["filters"]
@@ -58,7 +60,7 @@ fn pool(report: &Value, plan: &Value) -> Check<Vec<Value>> {
     for f in filters {
         let field = f["field"]
             .as_str()
-            .filter(|v| FIELDS.contains(v))
+            .filter(|v| FIELDS.contains(v) || *v == year::FIELD)
             .ok_or(BAD)?;
         let op = f["op"]
             .as_str()
@@ -98,6 +100,14 @@ fn pool(report: &Value, plan: &Value) -> Check<Vec<Value>> {
         let mut item = json!({"symbol":t,"side":direction,"sector":r["sector"]});
         for key in FIELDS {
             item[key] = json!(metric(r, key).ok_or(BAD)?);
+        }
+        if sort == year::FIELD || rules.iter().any(|(field, _, _)| *field == year::FIELD) {
+            let Some(distance) = metric(r, year::FIELD) else {
+                continue;
+            };
+            item[year::FIELD] = json!(distance);
+            item["high52w"] = r["high52w"].clone();
+            item["high52wDate"] = r["high52wDate"].clone();
         }
         out.push(item);
     }
@@ -220,7 +230,11 @@ fn clarify(plan: &mut Value, question: &str) -> Check<()> {
     }
     Ok(())
 }
-pub async fn select(c: &Client, req: Request) -> Check<Value> {
+pub(crate) async fn select(
+    c: &Client,
+    req: Request,
+    queue: &crate::local_queue::Queue,
+) -> Check<Value> {
     let Request {
         area,
         days,
@@ -243,6 +257,11 @@ pub async fn select(c: &Client, req: Request) -> Check<Value> {
     {
         return Err("Choose the requested market in the Scanner before building rules.");
     }
+    if let Some(plan) = year::plan(&question)? {
+        saved::validate(&plan)?;
+        return Ok(json!({"model":"CWF local rules","plan":plan}));
+    }
+    let _slot = queue.enter(crate::local_queue::Job::Scan).await;
     chat::verify(c, &model).await?;
     let field = json!({"type":"string","enum":FIELDS});
     let schema = json!({"type":"object","properties":{

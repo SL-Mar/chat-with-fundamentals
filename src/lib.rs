@@ -190,8 +190,7 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         "universes" => universe::request(state.client.clone(),state.updating.clone(),desktop_access(&state),input).await,
         "scans" => tokio::task::spawn_blocking(move || scanner::saved(input)).await.map_err(|_|"Scanner interrupted.")?,
         "scan" => {
-            let _slot=state.generation.enter(Job::Scan).await;
-            scanner::select(&state.client,decode(input)?).await
+            scanner::select(&state.client,decode(input)?,&state.generation).await
         }
         "pair" => pairs::study(decode(input)?),
         "alerts" => tokio::task::spawn_blocking(move || alerts::request(input))

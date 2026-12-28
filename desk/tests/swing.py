@@ -171,6 +171,18 @@ def exercise(exe, out, w, h):
                     fit("brief")
                     sidebar()
                     page.locator("[data-nav=scanner]").click()
+                    if w == 1440:
+                        page.locator("#scan-area").select_option("us")
+                        page.locator(".scan-stock").first.wait_for()
+                        field = page.locator("#scan-prompt input")
+                        field.fill("3 longs within 3% of their 52W high")
+                        field.press("Enter")
+                        page.locator("#proposed-results").wait_for()
+                        # Practice history has 220 sessions. Do not silently use the short window.
+                        assert "Below 52W high % ≤ 3" in page.locator("#proposed-rules").inner_text()
+                        assert "Check daily coverage" in page.locator("#proposed-results").inner_text()
+                        assert page.locator("#freeze-scan").is_disabled()
+                        page.keyboard.press("Escape")
                     page.locator("#scan-area").select_option("fr")
                     page.locator("#scan-detail [data-act=ticker]").first.click()
                     page.locator("#chart canvas").first.wait_for()

@@ -144,8 +144,9 @@ fn library(mut db: Connection, input: Value) -> Check<Value> {
             };
             let scan: Scan = serde_json::from_value(s).map_err(|_| BAD)?;
             scan.validate()?;
-            let report =
+            let mut report =
                 crate::universe::rank(&scan.universe, &scan.area, scan.days, &scan.symbols, 5)?;
+            super::year::attach(&db, &mut report, &scan.plan)?;
             let result = run(&report, &scan.plan)?;
             Ok(json!({"report":report,"result":result,"scan":scan}))
         }

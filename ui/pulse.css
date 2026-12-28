@@ -634,6 +634,10 @@ button.pulse-card:hover {
   }
 }
 
+#proposed-results {
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
 .rule-editor {
   padding: 8px 0;
   border-top: 1px solid var(--line);
