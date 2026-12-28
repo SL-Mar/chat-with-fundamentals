@@ -2,6 +2,7 @@
 //! Only a reviewed request can call EODHD. Numbers come from the tool.
 mod results;
 mod transport;
+mod yields;
 use crate::{
     accounts::{Check, symbol},
     chat, credential, views,
@@ -221,11 +222,17 @@ impl Query {
                         return Err(INVALID);
                     }
                 }
+                let mut limit = k;
                 scope = match s.as_str() {
                     "PA" => "Paris (.PA) listings, regardless of headquarters".into(),
                     "US" => "US exchange listings".into(),
                     _ => format!("{s} listings"),
                 };
+                if self.metric == "dividend_yield" {
+                    // Reserve room in this one read for duplicate or malformed listings.
+                    limit = (k * 5).clamp(25, 100);
+                    scope = yields::apply(self, &mut filters, &scope)?;
+                }
                 let title = format!(
                     "{} {k} by {}",
                     if self.direction == "desc" {
@@ -239,7 +246,7 @@ impl Query {
                     "stock_screener",
                     5,
                     title,
-                    json!({"filters":filters,"sort":format!("{}.{}",self.metric,self.direction),"limit":k}),
+                    json!({"filters":filters,"sort":format!("{}.{}",self.metric,self.direction),"limit":limit}),
                 )
             }
             "search" if bounded_text(s) => (

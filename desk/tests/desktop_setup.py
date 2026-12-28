@@ -370,6 +370,83 @@ def run(browser, exe, folder, photos):
             "PASS waiting, cancellation, draft retention and one submission per user action without billing",
             flush=True,
         )
+        # Replace just the model proposal and the paid read. Use the actual
+        # Rust planner to generate the venue, range and provider request.
+        page.reload()
+        expect(prompt).to_be_visible()
+        yield_plan = {}
+
+        def yield_proposal(route):
+            query = {
+                "tool": "screen",
+                "subject": "US",
+                "limit": 5,
+                "metric": "dividend_yield",
+                "direction": "desc",
+                "filters": [{"field": "sector", "op": "=", "value": "Technology"}],
+            }
+            response = route.fetch(post_data=json.dumps({"query": query}))
+            yield_plan.update(response.json())
+            route.fulfill(response=response)
+
+        def yield_read(route):
+            reads.append(route.request.post_data_json)
+            route.fulfill(
+                json={
+                    "title": yield_plan["title"],
+                    "scope": yield_plan["scope"],
+                    "name": "stock_screener",
+                    "unit": "%",
+                    "retrieved": "2026-01-08 10:00 UTC",
+                    "note": "Test data. Payments have not been independently checked.",
+                    "columns": ["Company", "Dividend yield", "Sector"],
+                    "rows": [
+                        {
+                            "ticker": f"EX{i}.US",
+                            "cells": [f"Technology company {i}", v, "Technology"],
+                        }
+                        for i, v in enumerate([5, 4.77, 3.2, 1.4, 0.34], 1)
+                    ],
+                }
+            )
+
+        page.route("**/api/market_plan", yield_proposal)
+        page.route("**/api/market_read", yield_read)
+        prompt.fill("Which five US technology stocks have the highest dividend yield?")
+        prompt.press("Enter")
+        expect(el("#market-run")).to_be_visible()
+        criteria = el(".market-criteria").inner_text()
+        assert all(
+            t in criteria
+            for t in ["NYSE and Nasdaq", "above 0%", "below 15%", "Technology"]
+        )
+        assert len(reads) == 2 and yield_plan["args"]["limit"] == 25
+        assert ["dividend_yield", "<", 0.15] in yield_plan["args"]["filters"]
+        shot("yield-review")
+        el("#market-run").click()
+        expect(el(".market-symbol")).to_have_count(5)
+        expect(el(".market-criteria")).to_have_text(criteria)
+        expect(el(".market-scroll strong")).to_have_text(
+            ["5.00%", "4.77%", "3.20%", "1.40%", "0.34%"]
+        )
+        assert len(reads) == 3 and reads[-1] == dict(
+            query=yield_plan["query"], units=5, confirmed=True
+        )
+        for width, height in [(1366, 768), (390, 844), (320, 640)]:
+            page.set_viewport_size({"width": width, "height": height})
+            expect(el(".market-sector").first).to_be_hidden()
+            expect(el(".market-ranks th").last).to_be_hidden()
+            expect(el(".market-scroll strong").last).to_be_in_viewport()
+            shot("yield-" + str(width))
+            assert el(".market-scroll").evaluate("n=>n.scrollWidth<=n.clientWidth+1")
+            assert el("dialog").evaluate("n=>n.scrollWidth<=n.clientWidth+1")
+        assert not errors and not data and len(calls) == 2
+        page.set_viewport_size({"width": 1366, "height": 768})
+        button("close").click()
+        print(
+            "PASS dividend yield criteria, percent display, mobile table and one approved read",
+            flush=True,
+        )
         el("#status").click()
         button("quitCwf").click()
         expect(el("h1")).to_have_text("CWF closed")

@@ -61,6 +61,10 @@
   color: #b5cce6;
   white-space: nowrap;
 }
+.market-ranks :is(td, th):nth-child(4) {
+  text-align: right;
+}
+.market-one-sector tr > :last-child,
 .market-sector {
   display: none;
 }
@@ -68,7 +72,7 @@
   .market-ranks tr > :last-child {
     display: none;
   }
-  .market-ranks .market-sector {
+  .market-ranks:not(.market-one-sector) .market-sector {
     display: block;
     font-size: 11px;
     color: #aaa;
@@ -80,6 +84,7 @@
     white-space: normal;
   }
   .market-ranks th:nth-child(4) {
+    max-width: 90px;
     white-space: normal;
   }
   .market-ranks td:nth-child(2) {

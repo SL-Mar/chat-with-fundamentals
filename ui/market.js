@@ -72,19 +72,37 @@ window.cwfMarket = (env, makeView) => {
   };
   const review = (p) =>
     `<details><summary>Inspect the request · ${esc(p.name)}</summary><pre>${esc(JSON.stringify(p.args, null, 2))}</pre></details>`;
+  function criteria(plan, scope, unit = "") {
+    const filters = (plan.query.filters || []).map(({ field, op, value }) => {
+      if (field === "sector" || field === "industry") return value;
+      const number = Number(value);
+      const formatted =
+        field === "dividend_yield"
+          ? number.toLocaleString("en-US", { style: "percent", maximumFractionDigits: 6 })
+          : number.toLocaleString("en-US", { maximumFractionDigits: 8 });
+      return `${field.replaceAll("_", " ")} ${op} ${formatted}`;
+    });
+    const details = [...filters, scope, unit === "%" ? "" : unit].filter(Boolean).join(" · ");
+    return `<strong class="market-criteria">${esc(details)}</strong>`;
+  }
   function show(plan, m, q) {
     const tickers = m.rows.map((r) => r.ticker).filter(Boolean);
     const save = tickers.length > 0 && tickers.length <= 10;
     const rank = plan.query.tool === "screen";
     const unit = m.unit || "";
+    const singleSector = rank && plan.query.filters?.some((filter) => filter.field === "sector");
     const display = (v, i) => {
       if (v === null || v === "") return "N/A";
       if (typeof v !== "number") return esc(v);
       const exact = v.toLocaleString("en-US", { maximumFractionDigits: 10 });
       if (rank && i === 1) {
+        if (unit === "%") {
+          const value = v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+          return `<strong title="${esc(exact)}%">${esc(value)}%</strong>`;
+        }
         const value =
           Math.abs(v) >= 1e6 ? env.short(v) : v.toLocaleString("en-US", { maximumFractionDigits: 4 });
-        return `<strong title="${esc(exact)}">${esc(value)}${unit === "%" ? "%" : ""}</strong>`;
+        return `<strong title="${esc(exact)}">${esc(value)}</strong>`;
       }
       return esc(exact);
     };
@@ -97,8 +115,8 @@ window.cwfMarket = (env, makeView) => {
     popup(
       m.title,
       `<div class="market-answer">
-    <strong>${esc(m.scope)}${unit && unit !== "%" ? " · " + esc(unit) : ""}</strong>
-    <div class="market-scroll${rank ? " market-ranks" : ""}"><table><thead><tr>${rank ? "<th>#</th>" : ""}${tickers.length ? "<th>Symbol</th>" : ""}${m.columns.map((s, i) => `<th>${esc(s)}${i === 1 && rank ? (plan.query.direction === "desc" ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
+    ${criteria(plan, m.scope, unit)}
+    <div class="market-scroll${rank ? " market-ranks" : ""}${singleSector ? " market-one-sector" : ""}"><table><thead><tr>${rank ? "<th>#</th>" : ""}${tickers.length ? "<th>Symbol</th>" : ""}${m.columns.map((s, i) => `<th>${esc(s)}${i === 1 && rank ? (plan.query.direction === "desc" ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
     <small>EODHD MCP · Retrieved ${esc(m.retrieved)}<br>${esc(m.note)}</small>
     ${review(plan)}
     <div class="actions">${env.info().model ? '<button type="button" id="market-explain">Explain locally</button>' : ""}${save ? '<button type="button" class="primary" id="market-save">Save as a View</button>' : ""}${btn("close", "Done")}</div>
@@ -163,12 +181,11 @@ window.cwfMarket = (env, makeView) => {
       );
       return;
     }
-    const filtered = p.query.filters?.map((f) => [f.field, f.op, f.value].join(" ")).join(" · ") || "";
     popup(
       p.title,
       `<div class="market-answer">
     <div class="market-question">${esc(q)}</div>
-    <strong>${esc(p.scope)}</strong>${filtered ? `<div>${esc(filtered)}</div>` : ""}
+    ${criteria(p, p.scope)}
     <small>${esc(source)} · EODHD MCP · ${p.units} estimated API credit${p.units === 1 ? "" : "s"}<br>Only the parameters below go to EODHD. Coverage depends on your plan.</small>
     ${review(p)}
     <div class="actions">${btn("close", "Cancel")}<button class="primary" type="button" id="market-run">Look up · ${p.units} credit${p.units === 1 ? "" : "s"}</button></div></div>`,

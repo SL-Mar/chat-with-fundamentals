@@ -1,4 +1,4 @@
-use super::{Call, Query};
+use super::{Call, Query, yields};
 use crate::accounts::{Check, num, string, symbol};
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -57,8 +57,15 @@ fn screen(q: &Query, data: &[Value]) -> Check<Value> {
         q.metric.as_str(),
         "market_capitalization" | "adjusted_close" | "earnings_share"
     );
+    let yield_rank = q.metric == "dividend_yield";
+    let mut invalid_yields = 0;
     for row in data {
-        if !string(&row["exchange"]).eq_ignore_ascii_case(&q.subject) || !matches_filters(row, q) {
+        let on_exchange = if yield_rank && q.subject == "US" {
+            yields::us_listing(row)
+        } else {
+            string(&row["exchange"]).eq_ignore_ascii_case(&q.subject)
+        };
+        if !on_exchange || !matches_filters(row, q) {
             continue;
         }
         let ticker = format!(
@@ -69,7 +76,12 @@ fn screen(q: &Query, data: &[Value]) -> Check<Value> {
         if !symbol(&ticker) {
             continue;
         }
-        let Some(n) = num(&row[&q.metric]) else {
+        let number = num(&row[&q.metric]);
+        if yield_rank && !number.is_some_and(yields::eligible) {
+            invalid_yields += 1;
+            continue;
+        }
+        let Some(n) = number else {
             continue;
         };
         if q.metric == "market_capitalization" && n <= 0. {
@@ -83,11 +95,7 @@ fn screen(q: &Query, data: &[Value]) -> Check<Value> {
                 _ => c,
             });
         }
-        let figure = if q.metric == "dividend_yield" {
-            n * 100.
-        } else {
-            n
-        };
+        let figure = if yield_rank { n * 100. } else { n };
         ranked.push((figure, ticker, row));
     }
     if currencies.len() > 1 {
@@ -122,11 +130,27 @@ fn screen(q: &Query, data: &[Value]) -> Check<Value> {
             break;
         }
     }
-    let mut note = String::from(
-        "Latest provider snapshot, ranked by listing. The request time is not a market close.",
-    );
+    let mut note = if yield_rank {
+        if rows.is_empty() {
+            return Err(
+                "No listings met the dividend yield screen. Check the venue and filters. CWF skips missing and out-of-range yields.",
+            );
+        }
+        String::from(
+            "CWF excludes extreme yields, including some genuine payouts. Dividend payments have not been independently checked.",
+        )
+    } else {
+        String::from(
+            "Latest provider snapshot, ranked by listing. The request time is not a market close.",
+        )
+    };
+    if invalid_yields > 0 {
+        note.push_str(&format!(
+            " CWF skipped {invalid_yields} missing or out-of-range yield values."
+        ));
+    }
     if rows.len() < q.limit {
-        note.push_str(" Fewer verified listings than requested.");
+        note.push_str(" Fewer matching listings than requested.");
     }
     if money && unit.is_empty() {
         note.push_str(" Currency not supplied. Values are in provider units.");
@@ -252,7 +276,12 @@ pub(super) fn format(q: &Query, call: &Call, raw: &Value) -> Check<Value> {
         }
     };
     out["name"] = json!(call.name);
-    out["title"] = json!(call.title);
+    let count = out["rows"].as_array().map_or(0, Vec::len);
+    out["title"] = if q.metric == "dividend_yield" && count < q.limit {
+        json!(format!("Dividend yield · {count} of {} requested", q.limit))
+    } else {
+        json!(call.title)
+    };
     out["scope"] = json!(call.scope);
     out["retrieved"] = json!(Utc::now().format("%Y-%m-%d %H:%M UTC").to_string());
     Ok(out)
