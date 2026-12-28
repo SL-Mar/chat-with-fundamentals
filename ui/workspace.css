@@ -794,6 +794,177 @@ button.live-trigger {
   }
 }
 
+/* Minute chart shares a quote and stream with the original chart. */
+.minute-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  border-radius: 6px;
+  padding: 2px;
+  background: #101516;
+  border: 1px solid #293638;
+}
+.periods .minute-switch {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+}
+.minute-switch button,
+.price-panel .periods .minute-switch button {
+  font-size: 12px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  color: #b1bbbf;
+  background: transparent;
+  border: none;
+  font-weight: 600;
+}
+.minute-switch button[aria-pressed="true"],
+.price-panel .periods .minute-switch button[aria-pressed="true"] {
+  background: #163b49;
+  color: #97eaff;
+}
+.minute-switch button:hover {
+  color: white;
+}
+.minute-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  isolation: isolate;
+  background: #121517;
+}
+.minute-source,
+.show-minutes .chart-meta > :not(.minute-source, a) {
+  display: none;
+}
+.show-minutes .chart-meta .minute-source {
+  display: inline;
+  color: #9fb6bf;
+}
+.minute-layer {
+  overflow: hidden;
+}
+.minute-pulse {
+  pointer-events: none;
+  position: absolute;
+  z-index: 3;
+  opacity: 0;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border: 1px solid #78deff;
+  border-radius: 50%;
+}
+.minute-plot {
+  position: absolute;
+  inset: 0;
+}
+.minute-caption {
+  position: absolute;
+  z-index: 3;
+  top: 6px;
+  left: 8px;
+  max-width: calc(100% - 82px);
+  font-size: 11px;
+  font-weight: 500;
+  color: #b6c8d0;
+  text-shadow: 0 1px 3px #000;
+  background: #121517de;
+  padding: 1px 4px;
+  line-height: 1.35;
+  border-radius: 4px;
+}
+.minute-info {
+  padding: 6px 12px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px 11px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: #c0cdd4;
+  border-top: 1px solid #252b2f;
+}
+.minute-values {
+  white-space: pre-wrap;
+}
+.minute-at {
+  color: #b4dce9;
+  font-weight: 600;
+}
+.minute-clock {
+  margin-left: auto;
+  color: #a6b0bd;
+  white-space: nowrap;
+}
+.minute-clock.forming {
+  color: #62debf;
+}
+:is(.view-block, .price-panel):not(.show-minutes) :is(.minute-layer, .minute-info) {
+  visibility: hidden;
+}
+:is(.view-block, .price-panel):not(.show-minutes) .minute-info {
+  display: none;
+}
+.show-minutes .alert-host > :not(.minute-layer) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+.price-panel.show-minutes :is(.studies, #reading, .periods [data-period], .price-head .track-price),
+.view-block.show-minutes .block-chart-head :is(.ohlc, .vol-tools, .track-price, .zones) {
+  display: none !important;
+}
+.show-minutes .block-chart-head {
+  justify-content: flex-end;
+}
+.show-minutes .block-chart-head .minute-switch {
+  margin-right: auto;
+}
+.show-minutes .live-strip .base-caption {
+  display: none;
+}
+@media (max-width: 600px) {
+  .minute-info {
+    font-size: 11px;
+    padding: 4px 8px;
+    gap: 3px 6px;
+  }
+  .minute-values {
+    order: 2;
+    width: 100%;
+    white-space: normal;
+  }
+  .minute-switch button,
+  .price-panel .periods .minute-switch button {
+    padding: 5px 7px;
+  }
+  .live-strip:not([hidden]) {
+    font-size: 11px;
+    gap: 3px 7px;
+    padding: 4px 8px;
+  }
+}
+@container (max-width:540px) {
+  .minute-info {
+    padding: 3px 8px;
+    font-size: 11px;
+    gap: 2px 6px;
+  }
+  .minute-values {
+    order: 2;
+    width: 100%;
+    white-space: normal;
+  }
+  .minute-caption {
+    font-size: 10px;
+  }
+}
+
 /* Daily chart overlays */
 .event-strip {
   position: absolute;

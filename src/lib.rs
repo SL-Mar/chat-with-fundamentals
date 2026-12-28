@@ -274,6 +274,10 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             .await
             .map_err(|_| "Research interrupted.")?
         }
+        "minute_history" => {
+            let _slot=state.downloads.try_acquire().map_err(|_|"Import in progress.")?;
+            live::history(&state.client,decode(input)?).await
+        }
         "data" => {
             let _slot = state
                 .downloads

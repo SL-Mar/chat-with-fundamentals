@@ -176,6 +176,7 @@ window.cwfLive = (() => {
     strip.hidden = true;
     node.before(strip);
     let handle = null,
+      minutes = null,
       quote = null,
       timeoutId;
     function erase() {
@@ -190,6 +191,8 @@ window.cwfLive = (() => {
       start.textContent = "Live";
       start.setAttribute("aria-pressed", "false");
       strip.hidden = true;
+      minutes?.remove();
+      minutes = null;
       erase();
       pendingBar.clear();
     }
@@ -208,9 +211,15 @@ window.cwfLive = (() => {
         return el;
       };
       const shown = pendingBar.update(d.bar);
+      minutes.update(d);
       const n = d.bar?.trades;
       strip.hidden = false;
       strip.classList.toggle("quiet", late);
+      const observed = field("");
+      const labelBar = field("Partial " + interval + " · ");
+      labelBar.className = "base-caption";
+      if (shown) observed.append(labelBar, qty(n) + (n === 1 ? " trade · Waiting for next" : " trades"));
+      else observed.textContent = "Trade predates chart";
       strip.replaceChildren(
         field(label + " " + price(d.price), true),
         field(
@@ -219,17 +228,13 @@ window.cwfLive = (() => {
             time.format(d.t) +
             (age >= 60 ? " · " + Math.floor(age / 60) + "m ago" : ""),
         ),
-        field(
-          shown
-            ? "Partial " + interval + " · " + qty(n) + (n === 1 ? " trade · Waiting for next" : " trades")
-            : "Trade predates chart",
-        ),
+        observed,
         field("Vol " + qty(d.volume)),
         field("VWAP " + price(d.vwap), true),
         field("since " + time.format(d.start) + " · " + venue),
       );
       strip.title =
-        "Local time. Candles include only observed trades for today. Total volume and VWAP start at connection or the new trading date. Indicators and alerts use saved data.";
+        "Local time. Trade count, volume and VWAP cover the connected feed. Recent history is separate. Daily indicators and alerts use saved data.";
       if (late || !shown) {
         erase();
         return;
@@ -247,11 +252,12 @@ window.cwfLive = (() => {
           axisLabelTextColor: "#b5efff",
         });
     }
-    async function run(useDemo) {
+    async function run(useDemo, withHistory) {
       current?.();
       current = stop;
       handle = new AbortController();
       const session = handle;
+      minutes = window.cwfMinutes(node, start, strip, symbol, interval, request, session.signal);
       start.textContent = "Stop live";
       start.setAttribute("aria-pressed", "true");
       show(messages.connecting);
@@ -280,6 +286,7 @@ window.cwfLive = (() => {
             if (!row) continue;
             const d = JSON.parse(row);
             clearTimeout(timeoutId);
+            if (withHistory && (d.state === "waiting" || d.state === "trade")) void minutes.load(useDemo);
             if (d.state === "trade") trade(d);
             else {
               erase();
@@ -300,6 +307,7 @@ window.cwfLive = (() => {
                 );
               } else {
                 waitingSince = 0;
+                minutes.reset();
                 end = messages[d.state] || messages.unavailable;
                 show(end);
               }
@@ -330,14 +338,19 @@ window.cwfLive = (() => {
       popup(
         "Live trades · " + symbol,
         `<p>Stream one symbol from EODHD via ${venue}. One live chart is available across CWF windows. This feed covers only this venue’s executions. Volume and VWAP begin with the first received trade and reset on reconnect.</p>
-      <p>The first trade starts a partial candle. Today’s open, high, low and volume only cover trades received here. Studies and alerts use saved bars. Stop live or leave the chart to restore saved prices.</p>
+      <p>Watch the current <b>1m</b> candle form with each trade. Switch back to your chart without disconnecting. The first minute is partial. Alerts still use saved closes.</p>
+      ${connected ? '<label class="check"><input type="checkbox" data-minute-history> Include up to 120 recent 1-minute bars</label><small>One extra history request to EODHD. Your plan’s limits apply.</small>' : ""}
+      ${canDemo ? "<small>The free demo includes recent minute bars when available.</small>" : ""}
       <small>${connected ? "Uses your local EODHD key and one streaming slot. A live subscription and symbol coverage are required." : "A local EODHD key with live access is needed for subscriber streams."}</small>
       <div class="line">${connected ? '<button class="primary" data-start-live>Start live</button>' : ""}${canDemo ? "<button data-start-demo>Free demo stream</button>" : ""}</div>`,
       );
       for (const b of document.querySelectorAll("[data-start-live],[data-start-demo]")) {
         b.onclick = () => {
-          b.closest("dialog").close();
-          if (node.isConnected) void run(b.hasAttribute("data-start-demo"));
+          const demo = b.hasAttribute("data-start-demo");
+          const dialog = b.closest("dialog");
+          const history = demo || !!dialog.querySelector("[data-minute-history]")?.checked;
+          dialog.close();
+          if (node.isConnected) void run(demo, history);
         };
       }
     };

@@ -333,7 +333,17 @@ def check_live(page, url):
             api=module;
         }});
         window.subs = [];
+        window.historyCalls = [];
         window.fetch = (url, opts) => {
+            if(url==="/api/minute_history"){
+                window.historyCalls.push(JSON.parse(opts.body));
+                return new Promise(resolve=>{
+                    window.respondHistory=()=>{
+                        const bar = {time:minuteStart-60,open:94,high:94,low:94,close:94,volume:1212};
+                        resolve(new Response(JSON.stringify([bar,{...bar,time:minuteStart+120}])));
+                    };
+                });
+            }
             if (url !== "/api/live") return real(url, opts);
             window.subs.push(JSON.parse(opts.body));
             const body = new ReadableStream({start(controller) {
@@ -372,8 +382,20 @@ def check_live(page, url):
         window.tick = {state:'trade',start:Date.now()-4000,price:98,size:23,
                        t:Date.now(),volume:23,vwap:98,session:'open',
                        bar:{time:newDay,open:98,high:98,low:98,close:98,volume:23,trades:1}};
+        window.minuteStart=Math.floor(Date.now()/60000)*60-120;
+        tick.minutes=[{...tick.bar,time:minuteStart}];
         emit(tick)
     }""")
+    expect(node("[data-scale=minute]")).to_have_attribute("aria-pressed", "true")
+    expect(node(".minute-layer")).to_be_visible()
+    expect(node(".minute-values")).to_contain_text("C 98.00")
+    expect(node(".minute-values")).to_contain_text("Vol 23")
+    expect(node(".minute-caption")).to_contain_text("1 observed minute")
+    expect(node("#reading")).to_be_hidden()
+    assert page.evaluate("window.historyCalls.length===0")
+    node(".minute-plot").click(button="right", position={"x": 120, "y": 50})
+    expect(node(".alert-at")).to_have_count(0)
+    page.mouse.move(2, 2)
     expect(strip).to_contain_text("1 trade · Waiting for next")
     expect(node("#reading")).to_contain_text("Partial")
     expect(node(".price-head .quote")).to_have_text("98.00")
@@ -389,6 +411,7 @@ def check_live(page, url):
     page.evaluate("""() => {
         tick={...tick,price:95,volume:100,vwap:96.5,
               bar:{time:newDay,open:98,high:102,low:91,close:95,volume:100,trades:4}};
+        tick.minutes=[{...tick.bar,time:minuteStart}];
         emit(tick); emit(tick);
     }""")
     expect(strip).to_contain_text("VWAP 96.50")
@@ -403,6 +426,25 @@ def check_live(page, url):
              last.open===98 && last.high===102 && last.low===91 && last.close===95 &&
              hist.data().at(-1).value===100;
     }""")
+    expect(node(".minute-values")).to_contain_text("H 102.00")
+    expect(node(".minute-values")).to_contain_text("L 91.00")
+    expect(node(".minute-values")).to_contain_text("Vol 100")
+    node("[data-scale=base]").click()
+    expect(node("#reading")).to_be_visible()
+    expect(node(".minute-layer")).to_be_hidden()
+    node("[data-scale=minute]").click()
+    expect(node(".minute-values")).to_contain_text("Vol 100")
+    assert page.evaluate("window.subs.length===1 && window.historyCalls.length===0")
+    page.evaluate("""() => {
+        const bar={time:minuteStart+120,open:97,high:97,low:97,close:97,volume:2,trades:1};
+        tick={...tick,price:97,volume:102,size:2,bar:{...tick.bar,close:97,volume:102,trades:5},
+              minutes:[...tick.minutes,bar]};
+        emit(tick);
+    }""")
+    expect(node(".minute-caption")).to_contain_text("2 observed minutes")
+    expect(node(".minute-values")).to_contain_text("C 97.00")
+    expect(node(".minute-values")).to_contain_text("Vol 2")
+    expect(strip).to_contain_text("Vol 102")
     page.evaluate("emit({...tick,t:Date.now()-90000})")
     expect(strip).to_contain_text("Last trade")
     expect(node("#reading")).to_contain_text("Partial")
@@ -411,13 +453,32 @@ def check_live(page, url):
     expect(node(".price-head .quote")).to_have_text(saved_quote)
     assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
     page.evaluate("emit({...tick,t:Date.now()})")
-    expect(strip).to_contain_text("4 trades")
+    expect(strip).to_contain_text("5 trades")
     trigger.click()
     expect(strip).to_be_hidden()
     assert page.evaluate("window.stopped")
     assert page.evaluate("JSON.stringify([prices.data(),hist.data()])===saved")
     print(
         "PASS single trade, candle OHLC, volume, heartbeat and exact restore",
+        flush=True,
+    )
+    expect(node(".minute-layer")).to_have_count(0)
+    trigger.click()
+    node("[data-minute-history]").check()
+    node("[data-start-live]").click()
+    page.evaluate("emit({state:'waiting'});emit(tick);emit(tick)")
+    page.wait_for_function("window.historyCalls.length===1")
+    page.evaluate("window.respondHistory()")
+    expect(node(".minute-caption")).to_contain_text("1 recent bar")
+    expect(node(".minute-caption")).to_contain_text("2 observed minutes")
+    expect(node(".minute-values")).to_contain_text("C 97.00")
+    expect(strip).to_contain_text("Vol 102")
+    assert page.evaluate(
+        "window.historyCalls.length===1 && historyCalls[0].interval==='1m' && historyCalls[0].confirmed"
+    )
+    trigger.click()
+    print(
+        "PASS 1m updates, quiet minute, switching, opt-in and delayed history overlap",
         flush=True,
     )
     trigger.click()
