@@ -26,6 +26,8 @@ Ask “Compare the French and US markets YTD on a common base.” CWF can create
 
 The renderer loads both price series and passes dated closes to the [comparison study](../src/sdk.rs). YTD requires a shared close within ten days before January 1 and at least one shared observation during the year. Each line is scaled by its own initial close. Gaps are never filled. The two example instruments are ETF proxies for the markets. No currency conversion, dividends or adjustment for differences in closing times is applied.
 
+For a shorter example, ask “Compare the French and US markets on a common base over 63 sessions.” The block uses `days: 63` and needs 64 shared closes. See [the worked comparison](WORKFLOWS.md#compare-france-and-the-us).
+
 ## Block fields
 
 | Field | Constraints |

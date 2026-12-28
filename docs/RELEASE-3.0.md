@@ -1,34 +1,38 @@
 # Chat with Fundamentals v3.0
 
-A local swing trading workspace for Linux x86-64. Start with two markets, ask a question and keep the rules or chart you want to use tomorrow.
+A local Rust workspace for discretionary swing trading. Start in Chat, inspect a chart, then save the question or the exact rules you want to run again.
 
-## What changed
+[Illustrated examples](https://github.com/SL-Mar/chat-with-fundamentals/blob/v3.0.0/docs/WORKFLOWS.md) · [Installation and privacy](https://github.com/SL-Mar/chat-with-fundamentals/blob/v3.0.0/README.md) · [Universe coverage and API costs](https://github.com/SL-Mar/chat-with-fundamentals/blob/v3.0.0/docs/UNIVERSES.md)
 
-- **Chat** checks US and French indexes on entry, switches to index futures outside cash hours and shows time to the next opening. Quotes carry source times and may be delayed.
-- **Scanner** turns a plain-English request into a proposed set of rules. Edit thresholds, inspect the matching stocks and freeze the screen as a tab. Rust performs subsequent rankings locally.
-- **Market briefing** combines index and sector performance, volatility, commodities, foreign exchange and flagged headlines. An optional local Ollama model summarizes each market.
-- **Universes** adds US 1000, FR 600 and custom lists such as ITA 100. Review data coverage and credit estimates before a manual update.
-- **Views** support right-click creation, resizing, rearranging and removal. Freeze an answer with a linked chart or review a saved market query before running it again.
-- **Charts** include daily candlesticks, three support and resistance grades, catalyst markers, alerts, volume profile and anchored VWAP. Saved hourly history is available through the chart interval selector.
+## Install on Linux
 
-## Install
-
-Download `CWF-3.0.0-linux-x86_64.tar.gz` and its `.sha256` file into the same folder. Run these commands there.
+Download **CWF-3.0.0-linux-x86_64.tar.gz** and its **.sha256** file from the release assets. The prebuilt version needs x86-64 Linux, glibc 2.39 or later, the GCC runtime, a browser and `xdg-open`. Run these commands in the download folder.
 
 ```sh
-sha256sum --check CWF-3.0.0-linux-x86_64.tar.gz.sha256
-tar -xzf CWF-3.0.0-linux-x86_64.tar.gz
+sha256sum --check CWF-3.0.0-linux-x86_64.tar.gz.sha256 &&
+tar -xzf CWF-3.0.0-linux-x86_64.tar.gz &&
 ./CWF-3.0.0/CWF
 ```
 
-CWF opens a private local browser session. Keep its full address private. Try the offline sample first or connect your own EODHD account in **Settings**. OpenRouter is optional and requires a separate approval for each request. No keys, market histories or model weights come with the download.
+Archive SHA-256 is `670627d351b9336c3a7c394e9f42de936315c2b85bbaad6b5ab9d799715f065f`.
 
-## Upgrading
+CWF opens a private local browser session. Keep its full address private. Choose **Try the offline demo** for fictional prices or **Use your own data** to connect EODHD. The download includes no account keys, personal market histories or model weights.
 
-Quit the previous desktop session from **Settings**. Back up your private CWF settings and data folders before replacing the executable. Launch the new executable with the same profile. Existing keys and Views stay on this machine. The Journal and More tools sections have been removed from the workspace. Older records are left in place. A paired phone needs the same build running on its host.
+## Three ways to start
 
-## Coverage and limitations
+- In the demo, open **Why this rank?** for `LIRIO.US`. A gain of 14.99% fails two liquidity checks.
+- In Chat or a company question, ask **What are the 5 best candidates for swing trading in FR market tomorrow?** CWF checks closing data first. If the close is missing, review the update cost or inspect a clearly dated historical screen.
+- In Scanner with a year of daily data, enter **3 longs within 3% of their 52W high**. Rust checks the highest daily high across the last 52 weeks, includes exactly 3% and orders the closest names first. Previously saved screens keep their original definitions. Make a new tab to replace a 20-session closing-high rule.
 
-CWF does not stream prices or submit orders. A missing quote appears as unavailable. Automatic public market requests can be disabled with `CWF_NO_QUOTES=1`. The cash calendars cover 2026 and 2027. Historical depth depends on venue and subscription. A green Universe certifies the latest daily close only. **Confirm download** can consume substantial API credits.
+## What changed
 
-[Installation and privacy](https://github.com/SL-Mar/chat-with-fundamentals#readme) · [Universe coverage and credit examples](https://github.com/SL-Mar/chat-with-fundamentals/blob/main/docs/UNIVERSES.md)
+- **Chat and Market briefing** show dated indexes, futures outside cash hours, cash opening times, sectors, commodities, currencies and highlighted news. Local Ollama can summarize market conditions.
+- **Scanner** displays selection rules, exclusions, coverage and the ranking date. Ollama can propose custom filters. Saved rules run locally in Rust.
+- **Universes** includes US 1000 and FR 600. Create other lists by market capitalization. **Update** previews the cost. **Confirm download** can use substantial EODHD credits.
+- **Charts and Views** include daily candlesticks, three support and resistance grades, dated news, close-based alerts, volume profile, anchored VWAP and stored hourly bars. Add, move, resize and remove linked blocks. Optional OpenRouter requests require individual review.
+
+## Upgrading and limits
+
+Quit the previous desktop session from **Settings**. Back up your private settings and data folders before replacing the executable. Launch with the same profile to reuse keys and Views. The Journal and More tools sections have been removed from the workspace. Older records stay in place.
+
+This release provides a Linux executable and source code. CWF does not stream prices or submit orders. Automatic public market requests can be disabled with `CWF_NO_QUOTES=1`. Cash calendars cover 2026 and 2027. Historical depth depends on venue and subscription. A green Universe certifies the latest daily close only.

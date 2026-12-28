@@ -27,7 +27,7 @@ Custom lists support the US, France, Italy, Belgium and the Netherlands. CWF req
 ## Reading the status
 
 - **Green** means every requested constituent has a daily bar for the latest completed cash session in that market. During trading the target is normally the previous session. The target advances at the cash cutoff, including supported half days. Weekends and market holidays are skipped.
-- **Incomplete** means that membership or a closing bar is missing. **Not loaded** means there are no constituents. Compare the daily count with the target. An exchange may have closed before the provider has published its bars.
+- **Incomplete** means some members or closing bars are missing. **Stale** means there is daily history but no member has the required close. **No daily bars** means membership exists without a saved close. **Not loaded** means there are no constituents. Compare the daily count with the target. An exchange may have closed before the provider has published its bars.
 - **Hourly** counts symbols with saved hourly data reaching at least the target session date. The importer skips the current unfinished hour. Hourly charts show up to the latest 2,400 bars in UTC. The history span is a separate measure of how far back the saved data starts, allowing a week around the requested date. It does not certify every intervening hour.
 - **Fundamentals** counts saved metric snapshots. Available fields depend on the instrument. **News checked** counts symbols with a recorded news check, including successful checks with no headlines. The update requests up to 30 stories per symbol over seven dates. These are current snapshots, not ten years of accounts or headlines.
 - CWF reuses data for the same symbol across Universes. Removing a custom list keeps the downloaded data. A saved scan referencing a removed list needs that definition again.
@@ -42,8 +42,12 @@ CWF estimates against [EODHD API limits](https://eodhd.com/financial-apis/api-li
 | FR 600 | 2,001 | 12,600 | 14,601 |
 | ITA 100 | 6 | 2,100 | 2,106 |
 
+For example, ITA 100 needs one exchange listing request and a screener lookup estimated at five credits, then up to 100 × (1 + 5 + 10 + 5) credits for the four datasets. This gives 6 + 2,100 = 2,106 estimated credits. A normal refresh can cost less when records are already current.
+
+The ten-year setting is a request window. [EODHD lists one-hour historical coverage from October 2020](https://eodhd.com/financial-apis/intraday-historical-data-api) for US equities and other exchanges. A successful response may be shorter than the requested window. Daily history, hourly history, current financial metrics and recent headlines have different coverage.
+
 These are request estimates. Provider accounting and plan limits apply. Check [hourly availability](https://eodhd.com/financial-apis/intraday-historical-data-api) for your venue. Twenty years can require two hourly requests per instrument. Newly listed companies, suspended instruments and ETFs can have limited history or missing fields.
 
 CWF checks the plan again before the first request. It skips records that are already current, requests a full daily range when prices need updating, and overlaps the last saved hourly date when extending the hourly series. Responses are deduplicated by instrument and timestamp. Completed downloads remain available if a request is interrupted. Five consecutive coverage errors stop that job. Check your subscription and the missing records before resuming.
 
-[Back to setup](../README.md) · [Universe code](../src/universe.rs) · [Update code](../src/universe/refresh.rs) · [Scanner code](../src/scanner/saved.rs)
+[Worked examples](WORKFLOWS.md) · [Back to setup](../README.md) · [Universe code](../src/universe.rs) · [Update code](../src/universe/refresh.rs) · [Scanner code](../src/scanner/saved.rs)
