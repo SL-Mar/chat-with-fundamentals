@@ -533,6 +533,73 @@ window.cwfViews = function (env) {
     return [...new Set(names)];
   }
   // Keep the common screens available while a local model is starting or busy.
+  // A market-wide shortlist can be requested while a single company is open.
+  // Keep the grammar bounded so an unsupported filter is never silently dropped.
+  function swingProgram(q, fallback) {
+    if (/\b[\w-]+\.(?:pa|us)\b/i.test(q)) return;
+    let text = q
+      .trim()
+      .toLowerCase()
+      .replace(/[,?!.]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!/\b(momentums?|longs?|shorts?|swing)\b/.test(text)) return;
+    const window = text.match(/\b(?:over |by |using |last )?(5|21)[ -]?(?:d|days?|sessions?)\b/);
+    if (window) text = text.replace(window[0], " ").replace(/\s+/g, " ").trim();
+    const words = text.split(" ");
+    const allowed =
+      "what which are would be can you please give list select pick find show me make a an build create the with and for of on in stocks stock names best strongest weakest top bottom momentum momentums long longs short shorts us usa american fr france paris french market swing trade trades trading candidates picks opportunities candles candlesticks news latest headlines financials fundamentals view today tomorrow next session day".split(
+        " ",
+      );
+    const counts = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    const numbers = words.filter((w) => counts.includes(w) || /^(?:[1-9]|10)$/.test(w));
+    if (numbers.length !== 1 || !words.every((w) => allowed.includes(w) || w === numbers[0])) return;
+    const us = /\b(us|usa|american)\b/.test(text);
+    const fr = /\b(fr|france|french|paris)\b/.test(text);
+    const short = /\b(weakest|bottom|shorts?)\b/.test(text);
+    if ((fr && us) || (short && /\b(longs?|strongest)\b/.test(text))) return;
+    const area = fr ? "fr" : us ? "us" : fallback;
+    if (!["fr", "us"].includes(area)) return;
+    const count = Number(numbers[0]) || counts.indexOf(numbers[0]);
+    const days = Number(window?.[1] || 21);
+    const name = market(area) + (short ? " shorts" : " momentum") + " · " + days + "D";
+    return { name, blocks: [block(short ? "shorts" : "longs", { area, count, days })] };
+  }
+  async function buildSwing(q, ticker = "") {
+    const fallback = ticker.endsWith(".PA") ? "fr" : ticker.endsWith(".US") ? "us" : env.info().area;
+    const p = swingProgram(q, fallback);
+    if (!p) return false;
+    if (await env.checkUniverse(p.blocks[0].area, () => openSwing(p, true))) await openSwing(p, false);
+    return true;
+  }
+  async function openSwing(p, historical) {
+    const first = p.blocks[0];
+    const existing = items.find(({ program }) => {
+      const [b] = program.blocks;
+      return (
+        program.blocks.length === 1 &&
+        b.kind === first.kind &&
+        !b.symbols.length &&
+        b.area === first.area &&
+        b.count === first.count &&
+        b.days === first.days
+      );
+    });
+    let target = existing;
+    if (!target) {
+      const out = await api("views", { action: "save", program: p, id: 0, rev: 0 });
+      items = out.items;
+      target = items.find((v) => v.id === out.saved);
+    }
+    const message =
+      (historical ? "Historical screen · Up to " : "Next session · Up to ") +
+      first.count +
+      (first.kind === "longs" ? " longs" : " shorts") +
+      " by " +
+      first.days +
+      "-session momentum. Based on saved closes. Check the date and setup before trading.";
+    enter(target, "", message);
+  }
   // Leave unsupported constraints to the conversational editor.
   function quickView(q, base) {
     const text = q
@@ -596,39 +663,20 @@ window.cwfViews = function (env) {
         ],
       };
     }
-    const words = text.split(" ");
-    const allowed =
-      "a an add build create find show me make the with and for of stocks stock names best strongest weakest top bottom momentum momentums long longs short shorts us american france paris french swing trade trades candidates candles candlesticks news latest headlines financials fundamentals view".split(
-        " ",
-      );
-    const counts = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-    const allCounts = words.filter((w) => counts.includes(w) || /^(?:[1-9]|10)$/.test(w));
-    if (
-      allCounts.length === 1 &&
-      words.every((w) => allowed.includes(w) || w === allCounts[0]) &&
-      /\b(momentums?|longs?|shorts?|swing)\b/.test(text)
-    ) {
-      const us = /\b(us|american)\b/.test(text);
-      const fr = /\b(france|french|paris)\b/.test(text);
-      const short = /\b(weakest|bottom|shorts?)\b/.test(text);
-      if ((fr && us) || (short && /\b(longs?|strongest)\b/.test(text))) return;
-      const area = fr ? "fr" : us ? "us" : env.info().area;
-      const count = Number(allCounts[0]) || counts.indexOf(allCounts[0]);
-      const name = market(area) + (short ? " shorts" : " momentum");
-      return { name, blocks: [block(short ? "shorts" : "longs", { area, count })] };
-    }
     const fx = text.match(/\b[a-z]{3}\/[a-z]{3}\b/g) || [];
     if (
       fx.length &&
       fx.length <= 10 &&
       /\b(macro|yields?)\b/.test(text) &&
-      words.every(
-        (w) =>
-          fx.includes(w) ||
-          "monitor show track create build make a an me the view to for with and fx forex macro bond yield yields"
-            .split(" ")
-            .includes(w),
-      )
+      text
+        .split(" ")
+        .every(
+          (w) =>
+            fx.includes(w) ||
+            "monitor show track create build make a an me the view to for with and fx forex macro bond yield yields"
+              .split(" ")
+              .includes(w),
+        )
     ) {
       const p = localTemplate(1);
       p.blocks[0].symbols = [...new Set(fx.map((v) => v.replace("/", "").toUpperCase() + ".FOREX"))];
@@ -640,6 +688,7 @@ window.cwfViews = function (env) {
     if (/(?:api[_ -]?(?:token|key)|password|bearer)\s*[:=]|\b[A-Za-z0-9._-]{30,}\b/i.test(q))
       throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
     if (await buildComparison(q)) return;
+    if (i < 0 && (await buildSwing(q))) return;
     if (i < 0 && (await marketChat.ask(q, selected))) return;
     const base = active;
     const scan = q.match(
@@ -675,6 +724,7 @@ window.cwfViews = function (env) {
       return env.askStock(stock, q);
     }
     if (i >= 0) {
+      if (i === 0 && !(await env.checkUniverse("us", () => openSwing(localTemplate(0), true)))) return;
       inputDraft = "";
       answer("");
       if (i === 0 && !base?.program?.blocks.length) {
@@ -709,21 +759,12 @@ window.cwfViews = function (env) {
           ),
       );
       if (!base && existing) return enter(existing);
-      if (i === 0 && !localMarket("us")) return configure(preset.blocks[0], -1, true);
       return save(preset);
     }
     const quick = quickView(q, base);
     if (quick) {
       prior = "";
       inputDraft = "";
-      const first = quick.blocks[0];
-      if (
-        !base?.program.blocks.length &&
-        momentum(first) &&
-        !first.symbols.length &&
-        !localMarket(first.area)
-      )
-        return configure(first, -1, true);
       answer("Saved locally · " + quick.blocks.map(caption).join(" + "));
       return save(quick, base);
     }
@@ -1083,6 +1124,11 @@ window.cwfViews = function (env) {
     );
   }
   function listTools(r, b, i) {
+    if (r.universe) {
+      const stale = r.date !== r.expected;
+      const partial = r.coverage < r.total || r.total < r.target;
+      return `<div class="list-tools"><span class="${stale || partial ? "warn" : ""}">${esc(r.universe)} · ${esc(r.date)}${stale ? " · Stale · Expected " + esc(r.expected) : ""} · ${r.coverage}/${r.total} aligned${r.total < r.target ? " · " + r.target + " requested" : ""}</span>${btn("universes", "Universes ↗", "", "link")}</div>`;
+    }
     if (!r.personal) return "";
     const n = r.missing?.length || b.symbols.length;
     const units = n + " credit" + (n === 1 ? "" : "s");
@@ -1288,10 +1334,10 @@ window.cwfViews = function (env) {
         return `<div class="fx-item"><div class="spread"><b>${esc(t.slice(0, 3) + "/" + t.slice(3, 6))}</b>${data.length > 1 ? gain(last[1] / data.at(-2)[1] - 1) : ""}</div>
       <div class="spread"><strong>${fmt(last?.[1], t.includes("JPY") ? 3 : 5)}</strong>${spark(data.map((x) => x[1]))}</div>
       <small>${esc(last?.[0] || "No ECB fixing")}</small>
-      ${market ? candles(market) + `<small>EODHD APIs · ${esc(market.at(-1)[0])}</small>` : btn("buy", "Add candles · 1 credit", "prices:" + t, "link")}</div>`;
+      ${market ? candles(market) + `<small>EODHD APIs · ${esc(market.at(-1)[0])}</small>` : document.body.classList.contains("practice") ? "" : btn("buy", "Add candles · 1 credit", "prices:" + t, "link")}</div>`;
       })
       .join("")}</div>
-      <div class="spread"><small><a target="_blank" rel="noopener noreferrer" href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html">ECB reference rates ↗</a> · Daily change · Cross rates via EUR</small>${btn("ecb", "Update ECB", "", "link")}</div></div>`;
+      <div class="spread"><small><a target="_blank" rel="noopener noreferrer" href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html">ECB reference rates ↗</a> · Daily change · Cross rates via EUR</small>${document.body.classList.contains("practice") ? "<small>Offline practice</small>" : btn("ecb", "Update ECB", "", "link")}</div></div>`;
   }
   function studyHtml(v) {
     const download = btn("buy", "Refresh SPY · 5 credits", "spy_hour:SPY.US", "link");
@@ -1407,9 +1453,9 @@ window.cwfViews = function (env) {
         if (!names.length) {
           const m = movement(r, b);
           node.innerHTML = `${listTools(r, b, i)}<div class="rank-empty">${
-            r.personal && r.missing.length === b.symbols.length
+            b.symbols.length && r.personal && r.missing.length === b.symbols.length
               ? `<strong>Ready to rank your stocks</strong><p>${esc(b.symbols.join("  ·  "))}</p><small>Load daily prices to run the ${b.days}-session screen. You’ll review the cost before connecting to EODHD APIs.</small>`
-              : `<p>No ${b.kind} passed all checks for ${esc(r.date)}. ${r.date !== r.expected ? "Prices are stale." : ""}</p><div class="line">${btn("why", "Inspect exclusions", i, "link")}${m ? btn("changes", "Changes · " + m.label, i, "link") : ""}</div>`
+              : `<p>${r.coverage ? "No " + b.kind + " passed all checks" : "No symbols have 22 aligned closes"} for ${esc(r.date)}. ${r.date !== r.expected ? "Prices are stale." : ""}</p><div class="line">${btn("why", "Inspect exclusions", i, "link")}${m ? btn("changes", "Changes · " + m.label, i, "link") : ""}</div>`
           }</div>`;
           return;
         }
@@ -1496,7 +1542,7 @@ window.cwfViews = function (env) {
         break;
       case "forex":
         await load(b.symbols);
-        if (!fx) fx = await api("fx", { action: "read" });
+        if (!fx && !document.body.classList.contains("practice")) fx = await api("fx", { action: "read" });
         node.innerHTML = rates(b);
         break;
       case "macro":
@@ -1550,7 +1596,7 @@ window.cwfViews = function (env) {
       } catch (e) {
         if (n !== epoch) return;
         elements[i].querySelector(".block-content").innerHTML =
-          `<div class="rank-empty"><p>${esc(e.message)}</p><div class="line">${btn("personalize", b.symbols.length ? "Edit list" : "Use my own list", i, "primary")}${btn("guide", "Getting started", "", "link")}</div></div>`;
+          `<div class="rank-empty"><p>${esc(e.message)}</p><div class="line">${b.symbols.length ? "" : btn("universes", "Open Universes", "", "primary")}${btn("personalize", b.symbols.length ? "Edit list" : "Use my own list", i, "link")}${btn("guide", "Getting started", "", "link")}</div></div>`;
       }
     }
     await Promise.all(
@@ -2154,6 +2200,7 @@ window.cwfViews = function (env) {
     summary,
     briefingNews,
     buildComparison,
+    buildSwing,
     askMarket: marketChat.ask,
     freezeReply: (reply, symbol) =>
       freeze(

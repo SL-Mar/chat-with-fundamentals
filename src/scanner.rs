@@ -279,9 +279,7 @@ pub(crate) async fn daily(
     let b = tokio::task::spawn_blocking(move || {
         crate::brief::selection(
             &market,
-            chrono::Utc::now()
-                .with_timezone(&chrono_tz::Europe::Paris)
-                .date_naive(),
+            chrono::Utc::now(),
             Some(crate::screen::Rules::default()),
         )
     })

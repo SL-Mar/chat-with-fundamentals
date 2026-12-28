@@ -41,6 +41,12 @@ A green dot means the latest daily bar is present for every member.
 Market briefing requests public quotes and headlines. Quotes may be delayed.
 Set CWF_NO_QUOTES=1 before launching CWF to disable these background feeds.
 
+Try "What are the 5 best candidates for swing trading in FR market tomorrow?"
+in Chat or a company question. Check the closing date, then Why these? for
+the figures and filters. This screen uses saved prices and requires no model.
+For illustrated workflows see
+https://github.com/SL-Mar/chat-with-fundamentals/blob/v3.0.0/docs/WORKFLOWS.md
+
 Scanner can turn plain English into rules with local Ollama. Review the
 proposal, edit filters and freeze it as a tab. Replays use local prices.
 

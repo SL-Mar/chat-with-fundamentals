@@ -32,7 +32,7 @@ fn venue(area: &str) -> Check<(&'static str, &'static str)> {
         _ => Err(BAD),
     }
 }
-fn last_close(area: &str, now: DateTime<Utc>) -> Check<NaiveDate> {
+pub(crate) fn last_close(area: &str, now: DateTime<Utc>) -> Check<NaiveDate> {
     let cash = if area == "us" { "us" } else { "fr" };
     let schedule = crate::pulse::session(cash, now);
     let cutoff = schedule["close"]
@@ -209,6 +209,7 @@ fn catalog(db: &mut Connection) -> Check<Value> {
         let mut rows = sql(q.query([&id]))?;
         let mut counts = [0usize; 7];
         let mut last = String::new();
+        let mut histories = 0usize;
         while let Some(r) = sql(rows.next())? {
             let s: String = sql(r.get(0))?;
             let field = |i: usize| r.get::<_, String>(i).unwrap_or_default();
@@ -220,6 +221,7 @@ fn catalog(db: &mut Connection) -> Check<Value> {
             {
                 d = d.max(day);
             }
+            histories += usize::from(!d.is_empty());
             last = last.max(d.clone());
             counts[0] += 1;
             for (i, ok) in [
@@ -245,7 +247,7 @@ fn catalog(db: &mut Connection) -> Check<Value> {
             deep_daily,
             deep_hourly,
         ] = counts;
-        result.push(json!({"spec":u,"expected":end,"latest":last,"total":total,"daily":daily,"hourly":hourly,
+        result.push(json!({"spec":u,"expected":end,"latest":last,"histories":histories,"total":total,"daily":daily,"hourly":hourly,
             "fundamentals":fundamentals,"news":news,"deepDaily":deep_daily,"deepHourly":deep_hourly,"current":total==u.size&&daily==total}));
     }
     Ok(json!(result))
@@ -446,6 +448,8 @@ mod tests {
     fn regional_previous_close_respects_holidays_and_half_days() {
         let close =
             |area: &str, ts: &str| last_close(area, ts.parse().unwrap()).unwrap().to_string();
+        assert_eq!(close("fr", "2026-12-28T16:29:59Z"), "2026-12-24");
+        assert_eq!(close("fr", "2026-12-28T16:30:00Z"), "2026-12-28");
         assert_eq!(close("fr", "2026-12-24T12:54:59Z"), "2026-12-23");
         assert_eq!(close("fr", "2026-12-24T12:55:00Z"), "2026-12-24");
         assert_eq!(close("us", "2026-12-24T17:59:59Z"), "2026-12-23");

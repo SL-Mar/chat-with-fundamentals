@@ -1,6 +1,6 @@
 //! Rank explicitly chosen symbols from the View cache. A missing or stale
 //! member is never replaced with an archive member or a different listing.
-use super::{Audit, BTreeStock, calendar, pick_baskets, prior_ranks, score, trading};
+use super::{Audit, BTreeStock, pick_baskets, prior_ranks, score, trading};
 use crate::{
     accounts::{Bar, Check},
     screen::{self, Rules, Stock},
@@ -69,17 +69,11 @@ fn window(stocks: &[Stock], days: &[String], audit: &mut Audit) -> BTreeStock {
 
 pub(crate) fn personal_selection(
     area: &str,
-    today: NaiveDate,
+    now: chrono::DateTime<chrono::Utc>,
     rules: Rules,
     stocks: &[Stock],
 ) -> Check<Value> {
-    let (cutoff, _) = calendar(area, today);
-    selection_through(
-        area,
-        cutoff.parse().map_err(|_| "Invalid session date.")?,
-        rules,
-        stocks,
-    )
+    selection_through(area, crate::universe::last_close(area, now)?, rules, stocks)
 }
 
 pub(crate) fn selection_through(
@@ -165,7 +159,27 @@ mod tests {
         }
     }
     fn run(stocks: &[Stock]) -> Value {
-        personal_selection("us", at(), Rules::default(), stocks).unwrap()
+        personal_selection(
+            "us",
+            "2026-12-28T20:59:59Z".parse().unwrap(),
+            Rules::default(),
+            stocks,
+        )
+        .unwrap()
+    }
+    #[test]
+    fn personal_list_advances_after_the_close_and_flags_missing_data() {
+        let stocks = [stock("ONE.US", 1.)];
+        assert_eq!(run(&stocks)["expected"], "2026-12-24");
+        let s = personal_selection(
+            "us",
+            "2026-12-28T21:00:00Z".parse().unwrap(),
+            Rules::default(),
+            &stocks,
+        )
+        .unwrap();
+        assert_eq!(s["expected"], "2026-12-28");
+        assert_eq!(s["date"], "2026-12-24");
     }
     #[test]
     fn list_uses_adjusted_closes_and_the_same_sector_and_liquidity_rules() {

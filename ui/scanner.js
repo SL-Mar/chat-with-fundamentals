@@ -64,7 +64,7 @@ window.cwfScanner = function ({
     if (!universeId && !subset) universeId = area;
     if (q) {
       if (/\b(?:us|usa|american)\b/i.test(q)) area = "us";
-      if (/\b(?:france|french|paris)\b/i.test(q)) area = "fr";
+      if (/\b(?:fr|france|french|paris)\b/i.test(q)) area = "fr";
       frozen = 0;
       universeId = area;
       source = "";

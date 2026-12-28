@@ -799,6 +799,7 @@
       throw Error("Keep keys out of chat. Use the EODHD APIs connection instead.");
     if (sending) return;
     if (await views.buildComparison(q)) return;
+    if (await views.buildSwing(q, focus)) return;
     if (await views.askMarket(q, focus, false, true)) return;
     if (/^((ask (the )?)?scan(ner)?\b|pick (me )?(\d|one|two|three|four|five)\b)/i.test(q))
       return startScanner(q.replace(/^(ask (the )?)?scan(ner)?\s*[: ]?\s*/i, ""));
@@ -1153,6 +1154,7 @@
       page = dest;
       render();
     },
+    checkUniverse: (id, inspect) => universes.check(id, inspect),
     showScanner(q) {
       return startScanner(q);
     },
@@ -1191,6 +1193,10 @@
     safely,
     say,
     setup,
+    show() {
+      page = "universes";
+      render();
+    },
     open(id) {
       if (modal.open) modal.close();
       scanner.universe(id);

@@ -137,9 +137,9 @@ fn read_bar(row: &rusqlite::Row, off: usize) -> rusqlite::Result<Bar> {
     ))
 }
 /// Read the archive clock without running the scanner or loading the shortlist.
-/// Both dates use the same pre-session cut-off as the market briefing.
-pub(crate) fn archive_clock(area: &str, now: DateTime<Utc>) -> Value {
-    let (expected, _) = calendar(area, now.with_timezone(&Paris).date_naive());
+/// An interactive status check follows the latest completed cash session.
+pub(crate) fn archive_clock(area: &str, now: DateTime<Utc>) -> Check<Value> {
+    let expected = crate::universe::last_close(area, now)?.to_string();
     let last = db(area)
         .ok()
         .and_then(|c| {
@@ -151,7 +151,7 @@ pub(crate) fn archive_clock(area: &str, now: DateTime<Utc>) -> Value {
             .ok()
         })
         .filter(|d| day(d));
-    json!({"expected":expected,"date":last})
+    Ok(json!({"expected":expected,"date":last}))
 }
 pub fn chart(ticker: &str) -> Check<Value> {
     if !symbol(ticker) {
@@ -163,12 +163,11 @@ pub fn chart(ticker: &str) -> Check<Value> {
         "US" => "us",
         _ => return Err(NO_DATA),
     };
+    let cutoff = crate::universe::last_close(area, Utc::now())?.to_string();
     let conn = db(area)?;
-    let mut stmt=conn.prepare("SELECT date,close,volume,open,high,low FROM bars WHERE code=? AND close>0 AND volume>0 AND date<? AND flag IS NULL ORDER BY date DESC LIMIT 750").map_err(|_|NO_DATA)?;
+    let mut stmt=conn.prepare("SELECT date,close,volume,open,high,low FROM bars WHERE code=? AND close>0 AND volume>0 AND date<=? AND flag IS NULL ORDER BY date DESC LIMIT 750").map_err(|_|NO_DATA)?;
     let mut rows: Vec<_> = stmt
-        .query_map(params![code, Utc::now().date_naive().to_string()], |r| {
-            read_bar(r, 0)
-        })
+        .query_map(params![code, cutoff], |r| read_bar(r, 0))
         .map_err(|_| NO_DATA)?
         .collect::<Result<_, _>>()
         .map_err(|_| NO_DATA)?;
@@ -519,10 +518,22 @@ fn prior_ranks(
 }
 
 pub fn market(area: &str, date: NaiveDate) -> Check<Value> {
-    selection(area, date, None)
+    let (cutoff, notes) = calendar(area, date);
+    archive_selection(area, date, cutoff, notes, None)
 }
-pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> Check<Value> {
-    let (cutoff, mut notes) = calendar(area, date);
+pub(crate) fn selection(area: &str, now: DateTime<Utc>, custom: Option<Rules>) -> Check<Value> {
+    let date = now.with_timezone(&Paris).date_naive();
+    let (_, notes) = calendar(area, date);
+    let cutoff = crate::universe::last_close(area, now)?.to_string();
+    archive_selection(area, date, cutoff, notes, custom)
+}
+fn archive_selection(
+    area: &str,
+    date: NaiveDate,
+    cutoff: String,
+    mut notes: Vec<String>,
+    custom: Option<Rules>,
+) -> Check<Value> {
     let c = db(area)?;
     let mut audit = std::collections::BTreeMap::new();
     let (days, mut all, total) = rows(&c, &cutoff, area, &mut audit).map_err(|_| NO_DATA)?;
@@ -594,9 +605,8 @@ pub(crate) fn selection(area: &str, date: NaiveDate, custom: Option<Rules>) -> C
 pub fn build(now: DateTime<Utc>) -> Value {
     let t = Instant::now();
     let p = now.with_timezone(&Paris);
-    let report = |area: &str| {
-        market(area, p.date_naive()).unwrap_or_else(|e| json!({"error":e,"area":area}))
-    };
+    let report =
+        |area: &str| selection(area, now, None).unwrap_or_else(|e| json!({"error":e,"area":area}));
     let fr = report("fr");
     let us = report("us");
     json!({"fr":fr,"us":us,"paris":p.format("%F %H:%M").to_string(),"ny":now.with_timezone(&New_York).format("%F %H:%M").to_string(),

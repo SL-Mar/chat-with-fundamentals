@@ -234,6 +234,20 @@ def product(exe, br, w, h):
             page.locator(".stock-row").first.wait_for()
             assert "3 of 3" in page.locator(".list-tools").inner_text()
             assert "5D return" in page.locator(".grid-head").text_content()
+            page.reload()
+            page.locator("#compose textarea").fill(
+                "What are the 5 best candidates for swing trading in FR market tomorrow?"
+            )
+            page.locator("#compose .send").click()
+            page.locator("#u-check").wait_for()
+            assert "0 of 600 listings" in page.locator("#u-check").inner_text()
+            assert "no constituents" in page.locator("#u-check").inner_text()
+            assert page.locator("#u-history").count() == 0
+            assert page.locator("#viewList .view-entry").count() == 2
+            page.locator("#u-estimate").click()
+            page.locator("#u-connect").wait_for()
+            assert "14,601" in page.locator(".u-quote").inner_text()
+            assert page.locator(".stock-row").count() == 0
             assert len(imports) == 17
             assert not errors, errors[:1]
             page.close()

@@ -215,6 +215,41 @@ def exercise(exe, out, w, h):
                     page.locator("[data-act=freezeReply]").click()
                     page.locator("[data-kind=note]").wait_for()
                     assert "invalidation" in page.locator("[data-kind=note] textarea").input_value().lower()
+
+                    # A market question must escape the company context, even with no model.
+                    question = "what are the 5 best candidates for swing trading in FR market tomorrow ?"
+                    page.locator("[data-kind=candles] .binding [data-act=ticker]").first.click()
+                    page.locator("#question").fill(question)
+                    page.locator("#question").press("Enter")
+                    page.locator("[data-kind=longs] .stock-row").nth(4).wait_for()
+                    picks = page.locator(".stock-row .ticker").all_inner_texts()
+                    assert len(picks) == 5 and all(t.endswith(".PA") for t in picks)
+                    assert "FR 600" in page.locator(".list-tools").inner_text()
+                    assert "21D return" in page.locator(".grid-head").text_content()
+                    assert "Next session" in page.locator(".answer").inner_text()
+                    assert action("listPrices").count() == 0
+                    assert "Check data" not in page.locator(".rank-table").inner_text()
+                    capture("french-screen")
+                    fit("french-screen")
+                    action("why").click()
+                    page.locator("#auditTicker").fill(picks[0])
+                    assert "22 of 22" in page.locator("#trace").inner_text()
+                    page.keyboard.press("Escape")
+                    count = page.locator("#viewList .view-open").count()
+                    sidebar()
+                    page.locator("[data-nav=home]").click()
+                    page.locator("#compose textarea").fill(question)
+                    page.locator("#compose textarea").press("Enter")
+                    page.locator(".stock-row").nth(4).wait_for()
+                    assert page.locator(".stock-row .ticker").all_inner_texts() == picks
+                    assert page.locator("#viewList .view-open").count() == count
+                    page.locator("#compose textarea").fill("Which three US shorts for the next session by 5-day momentum?")
+                    page.locator("#compose textarea").press("Enter")
+                    page.locator("[data-kind=shorts] .stock-row").nth(2).wait_for()
+                    shorts = page.locator(".stock-row .ticker").all_inner_texts()
+                    assert len(shorts) == 3 and all(t.endswith(".US") for t in shorts)
+                    assert "5D return" in page.locator(".grid-head").text_content()
+                    print("PASS company and Chat swing requests, audit, reuse and explicit US shorts", w)
                     sidebar()
                     if w == 1440:
                         action("newView").first.click()

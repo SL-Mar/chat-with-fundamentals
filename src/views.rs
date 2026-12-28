@@ -476,7 +476,7 @@ pub fn flows() -> Check<Value> {
     let today = now.date_naive().to_string();
     out["today"] = json!(today);
     for (area, ticker) in [("fr", "CAC.PA"), ("us", "SPY.US")] {
-        let mut clock = brief::archive_clock(area, now);
+        let mut clock = brief::archive_clock(area, now)?;
         let prices = chart_record(&c, ticker);
         let (feed, check) = headlines(&c, ticker, &today);
         clock["ticker"] = json!(ticker);
@@ -535,11 +535,9 @@ pub fn rank(input: Value) -> Check<Value> {
         days: b.days,
         ..Default::default()
     };
-    let today = chrono::Utc::now()
-        .with_timezone(&chrono_tz::Europe::Paris)
-        .date_naive();
+    let now = chrono::Utc::now();
     if b.symbols.is_empty() {
-        return brief::selection(&b.area, today, Some(rules));
+        return brief::selection(&b.area, now, Some(rules));
     }
     let mut store = db()?;
     let tx = sql(store.transaction())?;
@@ -560,7 +558,7 @@ pub fn rank(input: Value) -> Check<Value> {
             }
         })
         .collect::<Vec<_>>();
-    brief::personal_selection(&b.area, today, rules, &stocks)
+    brief::personal_selection(&b.area, now, rules, &stocks)
 }
 
 const EDITOR: &str = "You design saved financial Views in English. Answer the user in one brief sentence. If a concrete View or change is requested, set build=true. Write an exact, short implementation instruction preserving the user's constraints. No need to ask about defaults. The default swing View is five strongest 21-session momentum longs in the active market with integrated candles, fundamentals and news. Otherwise answer questions about features or ask for one missing detail, set build=false. Capabilities: longs, shorts, stock candles, fundamentals, news, risk sizing, daily Monte Carlo, relative performance charts rebased to 100 (YTD or 21/63/126/252 sessions), pair spread charts, ratios and correlation, FX, yields, market briefing, heatmap, SPY study, watchlist, blank notes and an attached qualitative AI critique. No orders, forecasts or arbitrary code. No custom factors or price filters. If unsupported, say what is missing and set build=false. Return JSON.";

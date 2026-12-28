@@ -1,5 +1,5 @@
 "use strict";
-window.cwfUniverses = ({ api, esc, popup, modal, safely, say, setup, open, updated }) => {
+window.cwfUniverses = ({ api, esc, popup, modal, safely, say, setup, open, show, updated }) => {
   const $ = (s) => document.querySelector(s),
     call = (action, data = {}) => api("universes", { action, ...data });
   const titles = { us: "United States", fr: "France", it: "Italy", nl: "Netherlands", be: "Belgium" };
@@ -16,6 +16,39 @@ window.cwfUniverses = ({ api, esc, popup, modal, safely, say, setup, open, updat
     if (dots) dots.innerHTML = list.slice(0, 2).map(light).join("");
     return list;
   }
+  // Check saved daily coverage before creating a View or invoking a planner.
+  async function check(id, inspect) {
+    const u = (await load()).find((x) => x.spec.id === id);
+    if (!u) throw Error("The requested Universe is unavailable.");
+    if (u.daily > 0) return true;
+    const stale = !!u.latest;
+    const available = stale
+      ? `${u.histories} members have daily history. The latest saved close is ${esc(u.latest)}.`
+      : u.total
+        ? "Membership is saved. No daily bars are available."
+        : "This Universe has no constituents or daily bars yet.";
+    const desktop = setup.state().canConfigure;
+    popup(
+      u.spec.name + (stale ? " · Stale prices" : " · No daily prices"),
+      `<p id="u-check">0 of ${u.spec.size} listings have the ${esc(u.expected)} close. ${available}</p>
+       <p>There is no current shortlist. ${desktop ? "Review the estimated credits before downloading. No credits used." : "Review the update on your desktop."}</p>
+       <div class="actions">${desktop ? '<button id="u-estimate" class="primary">Review update</button>' : ""}${stale ? `<button id="u-history">Inspect ${esc(u.latest)} screen</button>` : ""}<button id="u-cancel">Cancel</button></div>`,
+    );
+    $("#u-cancel").onclick = () => modal.close();
+    if ($("#u-history"))
+      $("#u-history").onclick = () => {
+        modal.close();
+        safely(inspect);
+      };
+    if ($("#u-estimate"))
+      $("#u-estimate").onclick = () =>
+        safely(async () => {
+          modal.close();
+          show();
+          await review(id, false);
+        });
+    return false;
+  }
   function ui() {
     return `<section id="universes"><div class="spread"><h1>Universes</h1>${setup.state().canConfigure ? '<button class="primary" id="create-universe">＋ Universe</button>' : ""}</div>
     <p>A green dot means every target listing has its latest completed daily bar. Other coverage is shown separately.</p>
@@ -29,7 +62,7 @@ window.cwfUniverses = ({ api, esc, popup, modal, safely, say, setup, open, updat
       .map((u) => {
         const s = u.spec;
         const stats = [
-          ["Daily", u.daily],
+          ["Daily due", u.daily],
           ["Hourly", u.hourly],
           ["Fundamentals", u.fundamentals],
           ["News checked", u.news],
@@ -37,9 +70,9 @@ window.cwfUniverses = ({ api, esc, popup, modal, safely, say, setup, open, updat
         return `<article class="u-item" data-id="${esc(s.id)}">
         <div class="spread"><h2>${light(u)}${esc(s.name)}</h2><small>${titles[s.area]} · ${s.years} years</small></div>
         <div class="u-target">${s.order === "liquidity" ? "20-session average traded value" : "Market cap · highest first"} · ${u.total} / ${s.size} constituents</div>
-        <div class="u-date ${u.current ? "pos" : "warn"}">${u.current ? "Current" : u.total ? "Incomplete" : "Not loaded"} · Close due ${u.expected}</div>
+        <div class="u-date ${u.current ? "pos" : "warn"}">${u.current ? "Current" : !u.total ? "Not loaded" : !u.latest ? "No daily bars" : !u.daily ? "Stale" : "Incomplete"} · Close due ${u.expected}</div>
         <div class="u-stats">${stats.map(([n, v]) => `<div>${n}<b>${v.toLocaleString("en-US")} <small>/ ${s.size}</small></b></div>`).join("")}</div>
-        <small>${s.years}-year span · ${u.deepDaily} daily · ${u.deepHourly} hourly<br>Membership ${s.formed || "pending"}${u.latest ? " · Latest daily bar " + u.latest : ""}</small>
+        <small>${s.years}-year span · ${u.deepDaily} daily · ${u.deepHourly} hourly<br>Membership ${s.formed || "pending"}${u.latest ? " · " + u.histories + " with daily history · Latest " + esc(u.latest) : ""}</small>
         <div class="actions">${u.total ? '<button data-universe="open">Scan ↗</button>' : ""}
         ${
           setup.state().canConfigure
@@ -136,5 +169,5 @@ window.cwfUniverses = ({ api, esc, popup, modal, safely, say, setup, open, updat
     cards();
     await poll();
   }
-  return { load, ui, mount, items: () => list };
+  return { load, ui, mount, check, items: () => list };
 };
