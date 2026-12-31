@@ -358,6 +358,10 @@ pub(crate) async fn verify(c: &Client, model: &str) -> Check<()> {
     if !models(c).await?.iter().any(|name| name == model) {
         return Err("Choose a model installed locally in Ollama.");
     }
+    verify_weights(c, model).await
+}
+
+async fn verify_weights(c: &Client, model: &str) -> Check<()> {
     let show = receive(
         c.post(format!("{LOCAL}/show"))
             .timeout(Duration::from_secs(8))
@@ -376,6 +380,66 @@ pub(crate) async fn verify(c: &Client, model: &str) -> Check<()> {
     }
     Ok(())
 }
+
+// Read-only metadata. Do not warm up a model or probe the generation queue with a prompt.
+pub(crate) async fn local_status(c: &Client, model: Option<&str>) -> &'static str {
+    if model == Some("") || std::env::var_os("CWF_NO_MODEL").is_some() {
+        return "off";
+    }
+    let probe = async {
+        let Ok(tags) = receive(
+            c.get(format!("{LOCAL}/tags"))
+                .timeout(Duration::from_secs(3)),
+            1_000_000,
+        )
+        .await
+        else {
+            return "offline";
+        };
+        if !tags["models"].is_array() {
+            return "unknown";
+        }
+        let Some(model) = model else {
+            return "missing";
+        };
+        if !local_models(&tags).iter().any(|name| name == model) {
+            return "missing";
+        }
+        if verify_weights(c, model).await.is_err() {
+            return "unverified";
+        }
+        match receive(c.get(format!("{LOCAL}/ps")), 1_000_000).await {
+            Ok(ps) => residency(&tags, &ps, model),
+            Err(_) => "unknown",
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(6), probe)
+        .await
+        .unwrap_or("unknown")
+}
+
+fn residency(tags: &Value, ps: &Value, model: &str) -> &'static str {
+    let digest = tags["models"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == model))
+        .and_then(|row| row["digest"].as_str())
+        .filter(|s| !s.is_empty());
+    let (Some(digest), Some(running)) = (digest, ps["models"].as_array()) else {
+        return "unknown";
+    };
+    // Tags can be updated while the previous revision is still in memory.
+    if running.iter().any(|m| m["digest"] == digest) {
+        "loaded"
+    } else if running
+        .iter()
+        .any(|m| m["digest"].as_str().is_none_or(str::is_empty))
+    {
+        "unknown"
+    } else {
+        "standby"
+    }
+}
+
 pub async fn ask(c: &Client, a: Ask) -> Check<Value> {
     let docs = evidence(&a)?;
     let history = messages(&a, &docs)?;
@@ -401,4 +465,32 @@ pub async fn ask(c: &Client, a: Ask) -> Check<Value> {
     let selected = serde_json::from_str(text)
         .map_err(|_| "Incomplete structured response. No amounts shown.")?;
     render(&selected, &docs)
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn memory_check_tracks_the_installed_revision_and_rejects_bad_data() {
+        let tags = json!({"models":[{"name":"test:1","digest":"current"}]});
+        let state = |v| residency(&tags, &v, "test:1");
+        assert_eq!(state(json!({"models":[]})), "standby");
+        assert_eq!(
+            state(json!({"models":[{"name":"test:1","digest":"older"}]})),
+            "standby"
+        );
+        assert_eq!(
+            state(json!({"models":[{"digest":"other"},{"digest":"current"}]})),
+            "loaded"
+        );
+        assert_eq!(state(json!({})), "unknown");
+        assert_eq!(state(json!({"models":[{}]})), "unknown");
+        assert_eq!(residency(&tags, &tags, "absent"), "unknown");
+    }
+
+    #[tokio::test]
+    async fn rules_only_skips_ollama() {
+        assert_eq!(local_status(&Client::new(), Some("")).await, "off");
+    }
 }

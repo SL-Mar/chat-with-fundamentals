@@ -53,6 +53,7 @@ def run(browser, exe, folder, photos):
         data = []
         reads = []
         local_models = []
+        local_status = {"state": "missing", "queued": 0}
         page.on("pageerror", lambda e: errors.append(type(e).__name__))
 
         def isolate(route):
@@ -62,6 +63,9 @@ def run(browser, exe, folder, photos):
                 return route.abort()
             if r.url.endswith("/api/models"):
                 return route.fulfill(json=local_models)
+            if r.url.endswith("/api/llm_status"):
+                assert set(r.post_data_json) == {"model"}
+                return route.fulfill(json=local_status)
             if r.url.endswith("/api/market_read"):
                 reads.append(r.post_data_json)
                 return route.fulfill(
@@ -133,6 +137,27 @@ def run(browser, exe, folder, photos):
 
         expect(el(".launch-pad")).to_be_visible()
         expect(el(".coder-trigger")).to_be_visible()
+        expect(el("#llmStatus")).to_have_attribute("data-state", "missing")
+        el("#llmStatus").click()
+        expect(el("#llmPanel .llmState")).to_have_text("No model")
+        for state, queued, label in [
+            ("standby", 0, "Standby"),
+            ("loaded", 3, "Busy"),
+            ("offline", 0, "Offline"),
+            ("unknown", 0, "Unknown"),
+            ("missing", 0, "No model"),
+        ]:
+            local_status.update(state=state, queued=queued)
+            el("#llmPanel .llmCheck").click()
+            expect(el("#llmStatus b")).to_have_text(label)
+            expect(el("#llmPanel .llmQueue")).to_have_text(
+                "1 active · 2 waiting" if queued else "Idle"
+            )
+        page.keyboard.press("Escape")
+        expect(el("#llmPanel")).to_have_count(0)
+        expect(el("#llmStatus")).to_be_focused()
+        assert not data and not calls
+        print("PASS local model status, queue, retry and keyboard close", flush=True)
         shot("start")
         el(".launch-pad [data-act=setup]").click()
         expect(el(".provider-list")).to_be_visible()

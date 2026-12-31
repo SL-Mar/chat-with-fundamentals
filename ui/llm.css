@@ -1,0 +1,72 @@
+#llmStatus, #llmPanel { --signal: #afc1d9; }
+:is(#llmStatus, #llmPanel)[data-state="loaded"] { --signal: #54e2b3; }
+:is(#llmStatus, #llmPanel)[data-state="standby"] { --signal: #93bcff; }
+:is(#llmStatus, #llmPanel):is([data-state="busy"], [data-state="missing"], [data-state="unknown"], [data-state="unverified"]) { --signal: #ffc574; }
+:is(#llmStatus, #llmPanel)[data-state="offline"] { --signal: #ff909b; }
+#llmStatus[hidden] { display: none !important; }
+#llmStatus, #rail #llmStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 31px;
+  border: 1px solid #344050;
+  border-radius: 6px;
+  background: #141d28;
+  padding: 5px 9px;
+  font: 520 12px/1.35 system-ui, sans-serif;
+  color: #e6edf7;
+  white-space: nowrap;
+}
+#llmStatus:hover, #rail #llmStatus:hover { background: #1b2b3c; border-color: #627895; }
+#llmStatus i, #llmPanel .llmState::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+#llmStatus b, #llmPanel .llmState { color: var(--signal); font-weight: 600; }
+#rail #llmStatus { margin: 4px 0; }
+#rail #llmStatus b { margin-left: auto; }
+#llmPanel {
+  width: min(415px, calc(100vw - 24px));
+  max-height: 92dvh;
+  overflow: auto;
+  padding: 0;
+  background: #111720;
+  border: 1px solid #354050;
+  border-radius: 12px;
+  box-shadow: 0 25px 65px #0009;
+  color: #eef4fd;
+  font: 13px/1.5 system-ui, sans-serif;
+}
+#llmPanel::backdrop { background: #030811a8; backdrop-filter: blur(2px); }
+#llmPanel .llmRow { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+#llmPanel .llmTitle { border-bottom: 1px solid #29313e; padding: 10px 12px 10px 20px; }
+#llmPanel h2 { font-size: 15px; margin: 0; color: inherit; }
+#llmPanel button {
+  min-height: 32px;
+  border-radius: 6px;
+  padding: 6px 12px;
+  background: #1c2b40;
+  color: #bad5ff;
+  font: 600 12px/1.35 system-ui, sans-serif;
+  border: 1px solid #344863;
+}
+#llmPanel .llmClose { background: transparent; border: 0; color: #bcc7d7; padding: 0; width: 32px; font-size: 21px; }
+#llmPanel button:hover { color: white; background: #2a3c53; }
+#llmPanel .llmBody { padding: 18px 20px 20px; }
+#llmPanel .llmModel { font: 600 17px/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
+#llmPanel .llmState { display: inline-flex; gap: 7px; align-items: center; white-space: nowrap; }
+#llmPanel .llmReason { color: #bac6d6; margin: 9px 0 16px; }
+#llmPanel dl { margin: 0 0 16px; border-block: 1px solid #29313e; padding: 8px 0; }
+#llmPanel dl div { padding: 5px 0; }
+#llmPanel dt, #llmPanel small { color: #a7b5ca; }
+#llmPanel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#llmPanel small { font-size: 12px; }
+@media (max-width: 420px) {
+  #llmPanel .llmBody { padding: 14px; }
+  #llmPanel dl { font-size: 12px; }
+}

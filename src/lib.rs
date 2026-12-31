@@ -156,6 +156,13 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             let ticket=decode::<u32>(input["ticket"].clone())?;
             Ok(state.generation.status(ticket).map(|(ahead,active)|json!({"ahead":ahead,"active":active})).unwrap_or_default())
         }
+        "llm_status" => {
+            if !desktop_access(&state) || state.quit.is_none() {return Err("Use the desktop app.");}
+            let selected = decode::<Option<String>>(input["model"].clone())?;
+            if selected.as_ref().is_some_and(|s| s.len() > 256) {return Err("Invalid model name.");}
+            let status = chat::local_status(&state.client, selected.as_deref()).await;
+            Ok(json!({"state":status,"queued":state.generation.depth()}))
+        }
         "market_plan" => {
             if !desktop_access(&state) {return Err("Ask market questions in your desktop session.");}
             let hosted=input["hosted"]==true;

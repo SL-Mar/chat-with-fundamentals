@@ -185,6 +185,24 @@
       };
     });
   }
+  let checkLlm;
+  function modelChanged() {
+    if (desktop && setup.state().canConfigure) {
+      if (checkLlm) return void checkLlm();
+      checkLlm = window.cwfLlmStatus({
+        button: $("#llmStatus"),
+        async read() {
+          // A blank selection explicitly disables AI. A failed discovery can be retried.
+          const selected = model || (preferred === "off" ? "" : null);
+          const result = await api("llm_status", { model: selected });
+          return { ...result, model: selected || (preferred === "off" ? "" : preferred) };
+        },
+      });
+    } else {
+      $("#status").textContent = model ? "⚙  Settings · Local AI" : "⚙  Settings";
+      $("#status").classList.toggle("online", !!model);
+    }
+  }
   async function getModels() {
     try {
       models = await api("models");
@@ -199,8 +217,7 @@
     }
     model =
       preferred === "off" ? "" : models.includes(preferred) ? preferred : preferred ? "" : models[0] || "";
-    $("#status").textContent = model ? "⚙  Settings · Local AI" : "⚙  Settings";
-    $("#status").classList.toggle("online", !!model);
+    modelChanged();
   }
   const setup = window.cwfSetup({
     $,
@@ -1542,8 +1559,7 @@
         preferred = choice.model || "off";
         model = choice.model;
         automatic = choice.automatic;
-        $("#status").textContent = model ? "⚙  Settings · Local AI" : "⚙  Settings";
-        $("#status").classList.toggle("online", !!model);
+        modelChanged();
         await persist(clear);
         modal.close();
         break;
@@ -1640,6 +1656,7 @@
         if (t.id === "focus") return openStock(t.value);
         if (t.id === "chooseModel") {
           model = t.value;
+          modelChanged();
           thread = [];
           await persist();
           render();

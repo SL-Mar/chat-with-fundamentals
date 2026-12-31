@@ -79,6 +79,11 @@ impl Queue {
         turn.entry.ready.notified().await;
         turn
     }
+    // Aggregate count only, including the owner. Never expose other tabs' tickets.
+    pub(crate) fn depth(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
     // Only the matching tab's queue position and the type of the current
     // task are visible. Never retain prompts, tickers or model output.
     pub(crate) fn status(&self, ticket: u32) -> Option<(usize, &'static str)> {
@@ -108,6 +113,19 @@ impl Drop for Turn<'_> {
 mod tests {
     use super::*;
     use tokio::time::{Duration, timeout};
+
+    #[test]
+    fn aggregate_depth_counts_the_owner_and_forgets_cancelled_requests() {
+        let queue = Queue::default();
+        let first = queue.enqueue(Job::Chat, Some(99));
+        let second = queue.enqueue(Job::Briefing, None);
+        assert_eq!(queue.depth(), 2);
+        drop(second);
+        assert_eq!(queue.depth(), 1);
+        drop(first);
+        assert_eq!(queue.depth(), 0);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn market_route_waits_and_direct_screens_bypass_the_queue() {

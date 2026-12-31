@@ -2,6 +2,12 @@
 
 This is a development build. The interactive design preview runs offline with fictional data. The existing installed desktop has its own version. No scheduler is installed by this build.
 
+## Local LLM
+
+The development desktop shows the selected local model in a separate button above Settings. The Station mockup uses the same component in its header with simulated readings. Click to see the last check, memory status and the number of CWF requests in progress or waiting. Check again repeats the metadata check. The desktop checks every 30 seconds while visible and every five seconds with the panel open. It skips Ollama when the model is disabled.
+
+The desktop session calls `llm_status` on its own local server. It checks the [installed models](https://docs.ollama.com/api/tags), verifies the selected [local model details](https://docs.ollama.com/api/show) and looks for the same digest in [running models](https://docs.ollama.com/api/ps). Standby means installed and unloaded. Loaded confirms residency only. Busy describes this CWF process's generation queue, across all its models. It cannot measure work sent directly by other apps. No prompt, provider data request, generation or model download is involved.
+
 ## Two sources
 
 EODHD supplies the stored research series. The [read-only TWS bridge](TRADING-STATION.md) supplies live quotes, optional market depth and individual trades. Research results and saved bars never use broker ticks. Display each source and the actual time of its most recent observation. A stale, frozen, delayed or unavailable stream has no current price.
