@@ -67,6 +67,10 @@ fn covered(db: &Connection, s: &str, kind: &str, end: &str, times: &[i64]) -> Ch
     if outside {
         bars = read(db, s, kind)?;
     }
+    Ok((complete_session(&bars, kind, end, times), false))
+}
+
+fn complete_session(bars: &[Value], kind: &str, end: &str, times: &[i64]) -> bool {
     let valid = |b: &Value| {
         let price = |i: usize| b[i].as_f64().filter(|n| n.is_finite() && *n > 0.);
         let (Some(c), Some(o), Some(h), Some(l)) = (price(1), price(4), price(5), price(6)) else {
@@ -74,7 +78,7 @@ fn covered(db: &Connection, s: &str, kind: &str, end: &str, times: &[i64]) -> Ch
         };
         b[2].as_f64().is_some_and(|v| v > 0.) && h >= c.max(o) && l <= c.min(o)
     };
-    let complete = if kind == "D" {
+    if kind == "D" {
         bars.iter()
             .rev()
             .any(|b| b[0].as_str() == Some(end) && valid(b))
@@ -84,8 +88,7 @@ fn covered(db: &Connection, s: &str, kind: &str, end: &str, times: &[i64]) -> Ch
                 .ok()
                 .is_some_and(|i| valid(&bars[i]))
         })
-    };
-    Ok((complete, false))
+    }
 }
 fn markets(id: &str) -> Check<&'static [&'static str]> {
     match id {
@@ -555,11 +558,13 @@ pub(crate) fn bars(input: Value) -> Check<Value> {
     let mut list = json!({});
     let mut omitted = vec![];
     for (s, _) in &names[start..stop] {
-        if !covered(&tx, s, kind, &date, &times)?.0 {
+        // A scan needs the full series even when a short coverage tail exists.
+        // Validate and select from the same read, including legacy empty tails.
+        let data: Vec<Value> = read_series(&tx, s, kind, Some(&date))?;
+        if !complete_session(&data, kind, &date, &times) {
             omitted.push(s);
             continue;
         }
-        let mut data: Vec<Value> = read(&tx, s, kind)?;
         let last = if kind == "D" {
             data.iter()
                 .rposition(|b| b[0].as_str() == Some(date.as_str()))
@@ -571,8 +576,7 @@ pub(crate) fn bars(input: Value) -> Check<Value> {
             omitted.push(s);
             continue;
         };
-        data.truncate(i + 1);
-        list[s] = json!(&data[i - 84..]);
+        list[s] = json!(&data[i - 84..=i]);
     }
     Ok(
         json!({"market":id,"date":date,"target":target.to_string(),"interval":input["interval"],

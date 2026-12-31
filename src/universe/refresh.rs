@@ -234,17 +234,38 @@ impl Job {
     }
 }
 pub(super) fn read<T: DeserializeOwned>(db: &Connection, s: &str, kind: &str) -> Check<Vec<T>> {
+    read_series(db, s, kind, None)
+}
+
+fn read_series<T: DeserializeOwned>(
+    db: &Connection,
+    s: &str,
+    kind: &str,
+    through: Option<&str>,
+) -> Check<Vec<T>> {
     let bytes: Option<Vec<u8>> = sql(db
         .query_row(
-            "SELECT data FROM series_data WHERE symbol=? AND kind=?",
-            params![s, kind],
+            "SELECT data FROM series_data WHERE symbol=?1 AND kind=?2
+             AND (?3 IS NULL OR finish>=?3)",
+            params![s, kind, through],
             |r| r.get(0),
         )
         .optional())?;
     let Some(bytes) = bytes else {
         return Ok(vec![]);
     };
-    serde_json::from_reader(GzDecoder::new(bytes.as_slice()).take(32_000_000)).map_err(|_| IO)
+    // Decode in blocks. Feeding serde_json a gzip stream one byte at a time
+    // makes reading years of hourly prices across both markets very costly.
+    const LIMIT: u64 = 32_000_000;
+    let mut buffer = Vec::new();
+    GzDecoder::new(bytes.as_slice())
+        .take(LIMIT + 1)
+        .read_to_end(&mut buffer)
+        .map_err(|_| IO)?;
+    if buffer.len() as u64 > LIMIT {
+        return Err(IO);
+    }
+    serde_json::from_slice(&buffer).map_err(|_| IO)
 }
 fn save<T: Serialize>(
     db: &Connection,

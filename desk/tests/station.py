@@ -86,7 +86,8 @@ def fixture(home):
                         daily[0][0],
                         END.isoformat() + "-22",
                         len(rows),
-                        json.dumps(rows[-24:]),
+                        # Older hourly archives have no coverage tail.
+                        "" if kind == "H" else json.dumps(rows[-24:]),
                         gzip.compress(json.dumps(rows).encode()),
                     ),
                 )
