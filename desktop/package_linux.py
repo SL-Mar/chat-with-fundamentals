@@ -36,6 +36,11 @@ Open CWF in the extracted folder. If your file manager asks, choose Run.
 You can also run ./CWF in a terminal. The Rust executable starts on this
 computer and opens your default browser. Keep its private address to yourself.
 
+The experimental v3.1 station starts with saved EODHD prices. Open Workspace
+for the classic interface, Chat, Views and first-time data setup. Click Station
+to return. IB Live requires a separate connection to TWS or IB Gateway.
+Use Quit CWF to stop the station.
+
 Try the offline demo first. No accounts or model installation required.
 Choose Use your own data to save a personal EODHD key. Type a ticker such as
 AF.PA or AAPL.US into Chat and review the cost of a daily price import.
@@ -49,7 +54,7 @@ Try "What are the 5 best candidates for swing trading in FR market tomorrow?"
 in Chat or a company question. Check the closing date, then Why these? for
 the figures and filters. This screen uses saved prices and requires no model.
 For illustrated workflows see
-https://github.com/SL-Mar/chat-with-fundamentals/blob/v3.0.1/docs/WORKFLOWS.md
+https://github.com/SL-Mar/chat-with-fundamentals/blob/main/docs/WORKFLOWS.md
 
 Scanner can turn plain English into rules with local Ollama. Review the
 proposal, edit filters and freeze it as a tab. Replays use local prices.

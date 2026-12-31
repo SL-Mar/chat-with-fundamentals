@@ -510,8 +510,9 @@ pub(crate) fn bars(input: Value) -> Check<Value> {
         let stamps = session(id, target)?.1;
         day.retain(|b| b[0].as_str().is_some_and(|d| d <= iso.as_str()));
         hour.retain(|b| b[0].as_i64().is_some_and(|t| t <= *stamps.last().unwrap()));
+        let history = crate::views::cached(&tx, "news-history", s).unwrap_or_default();
         return Ok(
-            json!({"symbol":s,"through":iso,"daily":&day[day.len().saturating_sub(1250)..],
+            json!({"symbol":s,"through":iso,"history":history["value"],"daily":&day[day.len().saturating_sub(1250)..],
             "hourly":&hour[hour.len().saturating_sub(2400)..],
             "dailyCurrent":covered(&tx,s,"D",&iso,&stamps)?.0,"hourlyCurrent":covered(&tx,s,"H",&iso,&stamps)?.0}),
         );
@@ -533,6 +534,19 @@ pub(crate) fn bars(input: Value) -> Check<Value> {
             return Err(BAD);
         }
         d
+    } else if input["latestSaved"] == true && cursor == 0 {
+        // Choose one real session per market and interval. The caller pins
+        // that date on subsequent pages and discloses gaps against the target.
+        let finish: Option<String> = sql(tx.query_row(
+            "SELECT max(finish) FROM series_data JOIN members USING(symbol)
+             WHERE universe=? AND kind=? AND finish<=?",
+            params![id, kind, target.to_string()],
+            |r| r.get(0),
+        ))?;
+        finish
+            .and_then(|s| s.parse().ok())
+            .filter(|d| *d <= target && brief::trading(id, *d))
+            .unwrap_or(target)
     } else {
         target
     };

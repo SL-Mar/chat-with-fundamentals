@@ -13,10 +13,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 
-def check(exe, home):
-    env = dict(PATH=os.defpath, HOME=str(home), CWF_HOME=str(home),
-               SLMAR_QUANT_HOME=str(home), CWF_NO_PUBLIC_QUOTES="1",
-               CWF_NO_MODEL="1", CWF_NO_QUOTES="1")
+def create_store(home):
     store = home / "views.sqlite"
     with sqlite3.connect(store) as db:
         db.executescript("""
@@ -28,6 +25,14 @@ def check(exe, home):
         CREATE TABLE series_data(symbol TEXT,kind TEXT,start TEXT,finish TEXT,requested TEXT,checked TEXT,n INTEGER,tail TEXT,data BLOB,PRIMARY KEY(symbol,kind));
         CREATE TABLE cache(source TEXT,symbol TEXT,asof TEXT,body TEXT,PRIMARY KEY(source,symbol));
         """)
+    return store
+
+
+def check(exe, home):
+    env = dict(PATH=os.defpath, HOME=str(home), CWF_HOME=str(home),
+               SLMAR_QUANT_HOME=str(home), CWF_NO_PUBLIC_QUOTES="1",
+               CWF_NO_MODEL="1", CWF_NO_QUOTES="1")
+    store = create_store(home)
     rates = home / "rates.sqlite"
     with sqlite3.connect(rates) as db:
         db.executescript("""

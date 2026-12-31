@@ -1,8 +1,10 @@
-# Chat with Fundamentals 3.0
+# Chat with Fundamentals · CWF v3.1
 
 **Start with a market question. Check the rules. Reopen the same chart tomorrow.**
 
-Chat with Fundamentals (CWF) is a local Rust workspace for discretionary swing trading. It combines TradingView candlesticks, a market briefing, a reproducible Scanner and a library of editable Views. You own the local workspace and bring your own data subscriptions. CWF does not place orders.
+CWF is a local Rust trading station for research. Open an equity, inspect its chart, compare six paper strategies and scan saved US and French prices. Connect TWS or IB Gateway for read-only quotes. CWF does not submit orders.
+
+**The v3.1 source build is experimental.** [Build the station](#build-from-source) or read the [station guide](docs/STATION-V31.md). The published v3.0.1 download opens the classic workspace. The screenshots and demo below show that workspace.
 
 [Download v3.0.1 for Linux](https://github.com/SL-Mar/chat-with-fundamentals/releases/tag/v3.0.1) · [Worked examples](docs/WORKFLOWS.md) · [What’s new in v3.0](docs/RELEASE-3.0.md) · [Universe setup and costs](docs/UNIVERSES.md) · [View SDK](docs/VIEW-SDK.md)
 
@@ -60,13 +62,13 @@ These three prompts work without a language model. The first two use local daily
 To compile locally, use Rust 1.89 or newer and a C compiler for the bundled SQLite. Linux is the tested platform.
 
 ```sh
-git clone --branch v3.0.1 --depth 1 https://github.com/SL-Mar/chat-with-fundamentals.git
+git clone --branch main --depth 1 https://github.com/SL-Mar/chat-with-fundamentals.git
 cd chat-with-fundamentals
 cargo build --release --locked
-./target/release/chat-with-fundamentals --desktop
+./target/release/chat-with-fundamentals --station
 ```
 
-The app opens a private session on this computer. The default address is `127.0.0.1:8766`. With `--desktop`, CWF chooses another local port if needed. Use the complete link printed by the program and keep it private. Ctrl+C stops the process.
+The app opens a private session on this computer. The default address is `127.0.0.1:8766`. CWF tries another local port if needed. Keep the complete link private. **Quit CWF** or Ctrl+C stops the process. Use **Workspace** or start with `--desktop` for Chat, saved Views, the classic scanner and initial data setup. Launching the executable without arguments opens the station.
 
 ### Rank your stocks
 
@@ -268,10 +270,11 @@ The Rust [Universe reader](src/universe.rs), [ranking](src/screen.rs), [Scanner]
 
 ## Experimental trading station
 
-The [source build guide](docs/TRADING-STATION.md) covers the local read-only
-TWS or IB Gateway feed and offline research tools. Daily and hourly research
-continues to use EODHD. These additions are under review and are absent from
-the published 3.0.1 download.
+**EODHD archives** supplies saved charts, the US and Paris breakout scans, Paper lab and per-stock Monte Carlo ranges. Use **Workspace → Universes** to set up the lists. **Update universe** previews missing daily and hourly prices and their estimated cost. A separate confirmation starts a purchase. The app installs no schedule.
+
+**IB Live** uses a [read-only TWS or IB Gateway connection](docs/TRADING-STATION.md). Quotes, stock prints and optional depth require appropriate API permissions. The connection starts only when you choose **Connect**. The Dashboard uses public quotes and headlines, which can be delayed, and locally saved interest rates. Set `CWF_NO_PUBLIC_QUOTES=1` to disable these public requests.
+
+Open **Scanner → Build custom rules** to describe a screen. Inspect the proposed rule and matching rows before freezing it as a tab. Local Ollama is optional. See the [archive and analytics guide](docs/STATION-V31.md) for calculation assumptions, missing data and offline tests.
 
 ## Optional existing archives
 
@@ -324,9 +327,9 @@ On x86-64 Linux, use Python 3.11 or later and the Rust build prerequisites. The 
 ```sh
 python3 -B desktop/package_linux.py
 cd dist
-sha256sum --check CWF-3.0.1-linux-x86_64.tar.gz.sha256
-tar -xzf CWF-3.0.1-linux-x86_64.tar.gz
-./CWF-3.0.1/CWF
+sha256sum --check CWF-3.1.0-dev.1-linux-x86_64.tar.gz.sha256
+tar -xzf CWF-3.1.0-dev.1-linux-x86_64.tar.gz
+./CWF-3.1.0-dev.1/CWF
 ```
 
 The archive is local. Building it does not publish a release or include your configured accounts, data or model weights.
@@ -340,7 +343,8 @@ cargo test --workspace --locked
 cargo build --release --locked
 python3 -B desktop/package_linux.py --offline
 python3 -B desktop/test_check_public.py
-python3 -B desktop/check_public.py --package dist/CWF-3.0.1-linux-x86_64.tar.gz
+python3 -B desktop/check_public.py --package dist/CWF-3.1.0-dev.1-linux-x86_64.tar.gz
+python3 -B desk/tests/station.py target/release/chat-with-fundamentals
 python3 -B desk/tests/universe_queries.py target/release/chat-with-fundamentals
 python3 -B desk/tests/baseline.py target/release/chat-with-fundamentals
 python3 -B desk/tests/chart_workspace.py target/release/chat-with-fundamentals

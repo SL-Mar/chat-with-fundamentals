@@ -377,7 +377,10 @@ pub(crate) fn station_rates() -> Check<Value> {
         ("US10Y.GBOND", "US 10Y"),
         ("US30Y.GBOND", "US 30Y"),
     ];
-    let rates = rate_series(&db("us")?, &asof, &names);
+    // The optional legacy rates database is separate from the stock archive.
+    let rates = db("us")
+        .map(|c| rate_series(&c, &asof, &names))
+        .unwrap_or_default();
     Ok(json!({"source":"EODHD archive","target":asof,"rates":rates}))
 }
 fn rate_series(c: &Connection, asof: &str, series: &[(&str, &str)]) -> Vec<Value> {

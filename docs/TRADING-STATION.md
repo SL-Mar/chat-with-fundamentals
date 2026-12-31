@@ -2,7 +2,7 @@
 
 See the [shared price archive and station analytics](STATION-V31.md) for the development commands, assumptions and validation limits.
 
-This is an experimental desktop backend and an offline research toolkit. The proposed interface has a separate design review. The published desktop release does not include these additions.
+The experimental v3.1 source build includes the desktop station and offline research tools. The published v3.0.1 download opens the classic workspace.
 
 | Task | Input | Lifetime |
 | --- | --- | --- |
@@ -22,8 +22,10 @@ There is no order entry, account query, position import, news entitlement reques
 
 ```sh
 cargo build --locked --release
-CWF_NO_PUBLIC_QUOTES=1 target/release/chat-with-fundamentals --desktop --port 0 --no-browser
+CWF_NO_PUBLIC_QUOTES=1 target/release/chat-with-fundamentals --station --port 0
 ```
+
+Choose **IB Live**, verify the port and client ID, then choose **Connect**. For stocks the station requests a live quote and a stream of individual trades for the selection. Use **Turn off** beside Time & sales to stop the trade stream. Depth starts off. Spot FX uses quotes only. Click the connection button to disconnect.
 
 Keep the local URL and session secret private. Setting `CWF_NO_QUOTES` disables the broker endpoint as well. A custom localhost port can be allowed at process startup with `CWF_IBKR_PORT` in the range 1024 through 65535. Example and paired-phone sessions cannot start a feed. The Rust adapter uses the unofficial MIT [ibapi 6.3.1](https://docs.rs/ibapi/6.3.1/ibapi/) client, which requires server protocol 213 or later.
 
@@ -73,7 +75,7 @@ Use the existing same-origin, session-protected JSON POST to `/api/terminal`. Se
 
 [Streaming quotes](https://www.interactivebrokers.com/docs/tws-api/doc/md/streaming-data) require an explicit live market data type. [Delayed or frozen](https://www.interactivebrokers.com/docs/tws-api/doc/md/delayed-data) prices are suppressed. Bid, ask and last expire independently after 30 seconds. Receipt time measures local freshness. It cannot certify exchange latency. The last trade timestamp, when available, supplies another age check.
 
-[Tick-by-tick Last](https://www.interactivebrokers.com/docs/tws-api/doc/md/live-ticks) starts without history. CWF keeps at most 50 trades and 390 observed one-minute bars. It leaves gaps empty. [SMART depth](https://www.interactivebrokers.com/docs/tws-api/doc/md/market-depth) uses a separate subscription. A book reset clears the book. A broken sequence stops its stream. Both features are opt-in. The adapter starts up to eight lines per second and leaves 16 seconds between requests for the same trade stream. IBKR limits still apply. Inspect [IBKR error codes](https://www.interactivebrokers.com/docs/tws-api/doc/error/codes) for permissions, competing sessions, pacing and depth limits.
+[Tick-by-tick Last](https://www.interactivebrokers.com/docs/tws-api/doc/md/live-ticks) starts without history. CWF keeps at most 50 trades and 390 observed one-minute bars. It leaves gaps empty. [SMART depth](https://www.interactivebrokers.com/docs/tws-api/doc/md/market-depth) uses a separate subscription. A book reset clears the book. A broken sequence stops its stream. The adapter starts up to eight lines per second and leaves 16 seconds between requests for the same trade stream. IBKR limits still apply. Inspect [IBKR error codes](https://www.interactivebrokers.com/docs/tws-api/doc/error/codes) for permissions, competing sessions, pacing and depth limits.
 
 ## Offline research
 

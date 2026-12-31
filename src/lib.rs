@@ -23,6 +23,7 @@ mod scenarios;
 pub mod screen;
 pub mod sdk;
 mod sentiment;
+mod station;
 pub mod swing;
 mod technical;
 mod terminal;
@@ -145,6 +146,11 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             if !terminal_access(&state) {return Err("Use a local desktop session with quotes enabled.");}
             state.terminal.request(decode(input)?)
         }
+        "station_settings" if desktop_access(&state) && state.quit.is_some() =>
+            tokio::task::spawn_blocking(move||station::settings(input)).await.map_err(|_|"Station settings unavailable.")?,
+        "station_digest" if desktop_access(&state) && state.quit.is_some() => station::digest(&state,input).await,
+        "tws_layout" if desktop_access(&state) && state.quit.is_some() =>
+            tokio::task::spawn_blocking(move||state.terminal.layout(input)).await.map_err(|_|"Window layout interrupted.")?,
         "credentials" => {
             if !desktop_access(&state) {return Err("Manage keys in the desktop app.");}
             let change:credential::Change=decode(input)?;
@@ -472,6 +478,16 @@ fn build_router(
         downloads: Arc::new(Semaphore::new(2)),
     };
     Ok(Router::new()
+        .route(
+            "/station",
+            get(|State(app): State<App>| async move {
+                if desktop_access(&app) && app.quit.is_some() {
+                    Html(include_str!("../ui/station.html")).into_response()
+                } else {
+                    StatusCode::NOT_FOUND.into_response()
+                }
+            }),
+        )
         .route(
             "/",
             get(|| async { Html(include_str!("../ui/index.html")) }),

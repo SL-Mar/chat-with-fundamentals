@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CWF v3.1 · Trading station</title>
+    <link rel="icon" href="/assets/icon.svg" />
+    <link rel="stylesheet" href="/assets/llm.css" />
+    <link rel="stylesheet" href="/assets/station.css" />
+    <script defer src="/assets/station-math.js"></script>
+    <script defer src="/assets/llm.js"></script>
+    <script defer src="/assets/station-charts.js"></script>
+    <script defer src="/assets/station.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="row brand">
+        <svg width="30" height="32" fill="none" stroke="#54e2b3" stroke-width="2.6" viewBox="0 0 32 32">
+          <path d="M27 8a13 13 0 1 0 0 16M10 19v-5m6 8V10m6 10V6" /></svg
+        >CWF <b class="newversion">v3.1</b><span>Chat with Fundamentals</span>
+      </div>
+      <nav id="nav"></nav>
+      <button id="curve" data-go="curve" title="US yield curve · saved observations">
+        <svg viewBox="0 0 42 25" aria-hidden="true">
+          <path d="M1 12L11 21L21 19L31 14L41 2" fill="none" stroke="currentColor" stroke-width="2.25" /></svg
+        ><span><small>US curve · 10Y−2Y</small><b>Checking…</b></span>
+      </button>
+      <div class="end">
+        <button id="dashUpdate" data-go="universe">Update universe</button
+        ><button class="workspace" data-go="workspace" title="Chat, custom scans, Views and alerts">
+          Workspace ↗</button
+        ><button id="llmStatus" type="button">Local LLM</button
+        ><button
+          id="conn"
+          aria-label="TWS connection"
+          title="TWS connection and IB permissions"
+          data-go="settings"
+        ></button
+        ><button
+          class="ic"
+          aria-label="Station settings"
+          title="Station settings"
+          data-go="preferences"
+          id="settings"
+        ></button>
+      </div>
+    </header>
+    <div id="sourcebar" hidden>
+      <div role="group" aria-label="Station data source" class="switch">
+        <button type="button" data-go="feed:archive" aria-pressed="true">
+          <svg
+            aria-hidden="true"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path d="M3 4H21V9H3ZM5 9V20H19V9M9 13H15" /></svg
+          >EODHD archives
+        </button>
+        <button type="button" data-go="feed:ib" aria-pressed="false">
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path d="M1 12H6L10 3L14 21L18 12H23" /></svg
+          >IB Live
+        </button>
+      </div>
+      <div id="feedStatus" role="status"></div>
+      <div id="archiveStatus"></div>
+      <button type="button" data-go="universe">Update universe</button>
+    </div>
+    <div id="dash"></div>
+    <main hidden>
+      <div class="col left">
+        <section id="sideMarkets"></section>
+        <section id="watches"></section>
+        <section id="chat">
+          <div class="between">
+            <h2 class="row" id="chatTitle"></h2>
+            <small>Local</small>
+          </div>
+          <p class="smallcopy" id="answer" aria-live="polite"></p>
+          <div class="chips">
+            <button class="stroke" data-go="askSpread">Spread</button
+            ><button class="stroke" data-go="Paper lab">Paper lab</button
+            ><button class="stroke" data-go="askPe">P/E</button>
+          </div>
+          <form class="composer">
+            <input
+              aria-label="Ask about this share"
+              placeholder="Ask about this share…"
+              maxlength="600"
+            /><button class="primary ic" aria-label="Ask" id="send"></button>
+          </form>
+        </section>
+      </div>
+      <div class="col center">
+        <section id="price">
+          <div class="instrument" id="instrument"></div>
+          <div class="between tools" id="tools"></div>
+          <div id="chartArea"></div>
+        </section>
+        <section id="research"></section>
+      </div>
+      <div class="col right">
+        <section id="depth"></section>
+        <section id="sales"></section>
+      </div>
+      <aside id="pinWindow" hidden></aside>
+    </main>
+    <footer>
+      <span class="row amber"><i class="dot"></i> CWF v3.1 · Experimental</span
+      ><span class="statuswide">Read-only · No orders</span><span class="clock" id="clock"></span>
+      <div class="end">
+        <button data-go="workspace">Chat &amp; Views ↗</button><button data-go="exit">Quit CWF</button>
+      </div>
+    </footer>
+    <dialog id="dialog"></dialog>
+    <div id="error" role="alert" hidden></div>
+  </body>
+</html>

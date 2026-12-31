@@ -1734,6 +1734,10 @@
       document.title = "CWF · Fictional practice session";
     }
     desktop = !!defaults.desktop;
+    if (desktop && defaults.providers?.canConfigure) {
+      $("#goStation").hidden = false;
+      $("#goStation").onclick = () => location.assign("/station");
+    }
     setup.sync({ ...defaults.providers, eodhd: !!defaults.eodhd });
     state.rules = defaults.rules;
     await storage();
@@ -1747,6 +1751,12 @@
     await clock();
     lastSlot = lastSlot || "loaded";
     await Promise.all([getModels(), views.init().catch((e) => warn(e.message))]);
+    let destination;
+    try {
+      destination = sessionStorage.getItem("cwf.destination");
+      sessionStorage.removeItem("cwf.destination");
+    } catch {}
+    if (desktop && destination === "scanner") startScanner();
     await refresh();
     void universes.load().catch(() => {});
     await alerts.sync();

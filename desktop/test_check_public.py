@@ -19,6 +19,7 @@ class PublicationGuard(unittest.TestCase):
             b"EODHD_API_KEY = " + b"a" * 18,
             b"SQLite format 3\0",
             b"http://127.0.0.1:8000/#session=" + b"0" * 48,
+            b"http://127.0.0.1:8000/station#" + b"0" * 48,
             b'"adjusted_close": 9,' * 4,
             b'"sentiment": {"polarity":0.1,"neg":0.0,"neu":0.9,"pos":0.1}' * 2,
             b",".join(

@@ -60,6 +60,9 @@ pub(crate) struct Watch {
     depth: bool,
 }
 
+pub(crate) fn supported(t: &str) -> bool {
+    t.is_ascii() && contract(t).is_ok()
+}
 fn contract(t: &str) -> Check<Contract> {
     if crate::views::is_fx(t) {
         return Ok(Contract::forex(&t[..3], &t[3..6]).build());
@@ -132,6 +135,7 @@ fn custom_port() -> Option<u16> {
 
 #[derive(Default)]
 pub(crate) struct Station {
+    layout: Mutex<Option<Value>>,
     session: Mutex<Option<Session>>,
     // The trade pacing rule also applies across manual reconnects.
     recent: Arc<Mutex<HashMap<String, Instant>>>,
@@ -220,6 +224,44 @@ impl Screen {
 }
 
 impl Station {
+    // The browser can choose a broker window only. Original coordinates stay
+    // in the desktop process and are never accepted from the browser.
+    pub fn layout(&self, input: Value) -> Check<Value> {
+        const UNAVAILABLE: &str = "Native tiling needs a focused CWF station, TWS, X11, Python 3 and Wnck on a display at least 1360 pixels wide.";
+        let mut saved = self.layout.lock().map_err(|_| UNAVAILABLE)?;
+        let action = input["action"].as_str().ok_or(UNAVAILABLE)?;
+        let arg = match action {
+            "list" => String::new(),
+            "pin" if saved.is_none() => input["window"].as_u64().ok_or(UNAVAILABLE)?.to_string(),
+            "restore" if saved.is_some() => saved.as_ref().unwrap().to_string(),
+            _ => return Err("Reopen the TWS workspace and check the window selection."),
+        };
+        if !cfg!(target_os = "linux")
+            || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
+        {
+            return Err(UNAVAILABLE);
+        }
+        let out = std::process::Command::new("/usr/bin/python3")
+            .args([
+                "-I",
+                "-B",
+                "-c",
+                include_str!("terminal/layout.py"),
+                action,
+                &arg,
+            ])
+            .output()
+            .map_err(|_| UNAVAILABLE)?;
+        if !out.status.success() {
+            return Err(UNAVAILABLE);
+        }
+        let result: Value = serde_json::from_slice(&out.stdout).map_err(|_| UNAVAILABLE)?;
+        if action == "list" {
+            return Ok(json!({"choices":result,"pinned":saved.is_some()}));
+        }
+        *saved = if action == "pin" { Some(result) } else { None };
+        Ok(json!({"pinned":saved.is_some()}))
+    }
     pub fn request(&self, command: Command) -> Check<Value> {
         let mut session = self.session.lock().unwrap();
         match command {

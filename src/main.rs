@@ -27,12 +27,17 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let mut port = 8766u16;
     let mut open = true;
     let mut desktop = std::env::args_os().len() == 1;
+    let mut station = desktop;
     let mut phone = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--port" => port = args.next().ok_or("Missing port")?.parse()?,
             "--no-browser" => open = false,
             "--desktop" => desktop = true,
+            "--station" => {
+                desktop = true;
+                station = true;
+            }
             "--paired-phone" => {
                 phone = Some(chat_with_fundamentals::phone::Phone::from_env()?);
                 open = false;
@@ -75,7 +80,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "chat-with-fundamentals [--port 8766] [--no-browser] [--desktop] [--brief | --notify-brief] [--version]\nUnix · chat-with-fundamentals --research help"
+                    "chat-with-fundamentals [--port 8766] [--no-browser] [--station | --desktop] [--brief | --notify-brief] [--version]\nUnix · chat-with-fundamentals --research help"
                 );
                 return Ok(());
             }
@@ -94,7 +99,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     OsRng.fill_bytes(&mut bytes);
     let key = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let assigned = listener.local_addr()?.port();
-    let url = format!("http://127.0.0.1:{assigned}/#{key}");
+    let path = if station && phone.is_none() && std::env::var_os("CWF_EXAMPLE").is_none() {
+        "station"
+    } else {
+        ""
+    };
+    let url = format!("http://127.0.0.1:{assigned}/{path}#{key}");
     let paired = phone.is_some();
     let quit = std::sync::Arc::new(tokio::sync::Notify::new());
     let app = if desktop && !paired {

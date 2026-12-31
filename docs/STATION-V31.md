@@ -1,10 +1,19 @@
 # CWF v3.1 station and shared prices
 
-This is a development build. The interactive design preview runs offline with fictional data. The existing installed desktop has its own version. No scheduler is installed by this build.
+Build with `cargo build --release --locked` and start `target/release/chat-with-fundamentals --station`. This experimental desktop build opens a private browser tab. Use **Quit CWF** to stop its local server. No scheduler is installed.
+
+## First session
+
+1. Open **Workspace → Universes** for data setup. Check list membership and review the cost before importing data. **Station** returns to the same desktop session. The watchlist starts with example symbols. Its rows use your actual saved prices or report missing data.
+2. Select **EODHD archives** for daily, hourly or aggregated weekly charts. Select a chart event to inspect its dated headline or filing. Drag a watchlist grip to reorder. The row menu also supports moving, removing and undoing. **Update universe** reviews US and French price coverage.
+3. **Scanner** checks both markets at 1D or 1H. Select a match to view the chart. **Build custom rules** opens the classic scanner where a local model can draft a rule. Inspect its filters, lookback, ranking and results before saving.
+4. **Paper lab** simulates six fixed setups for the selected stock. **Research** combines company data, saved news and daily Monte Carlo ranges. Both keep using saved prices if the feed selector changes.
+5. **Dashboard** shows indices, commodities, currency pairs, US sector ETFs, saved rates, news and upcoming US and Paris exchange sessions. The calendar covers market hours only. Public data can be delayed or missing. Check the source and time in each group. Public requests can be disabled with `CWF_NO_PUBLIC_QUOTES=1`.
+6. **IB Live** opens the local connection controls when offline. See [market data setup](TRADING-STATION.md) before connecting. Authentication stays inside TWS or IB Gateway. Changing the chart source keeps the chosen connection open until you disconnect, quit or the idle timeout expires.
 
 ## Local LLM
 
-The development desktop shows the selected local model in a separate button above Settings. The Station mockup uses the same component in its header with simulated readings. Click to see the last check, memory status and the number of CWF requests in progress or waiting. Check again repeats the metadata check. The desktop checks every 30 seconds while visible and every five seconds with the panel open. It skips Ollama when the model is disabled.
+The **Local LLM** button appears in the station header and above Settings in the classic workspace. Click to see the last check, memory status and the number of CWF requests in progress or waiting. **Check again** repeats the metadata check. The desktop checks every 30 seconds while visible and every five seconds with the panel open. It skips Ollama when the model is disabled. Choose a model, automatic summaries and headline labels under the station gear. Summary text can be inaccurate. When generation is unavailable the board uses simple price comparisons.
 
 The desktop session calls `llm_status` on its own local server. It checks the [installed models](https://docs.ollama.com/api/tags), verifies the selected [local model details](https://docs.ollama.com/api/show) and looks for the same digest in [running models](https://docs.ollama.com/api/ps). Standby means installed and unloaded. Loaded confirms residency only. Busy describes this CWF process's generation queue, across all its models. It cannot measure work sent directly by other apps. No prompt, provider data request, generation or model download is involved.
 
@@ -12,7 +21,7 @@ The desktop session calls `llm_status` on its own local server. It checks the [i
 
 EODHD supplies the stored research series. The [read-only TWS bridge](TRADING-STATION.md) supplies live quotes, optional market depth and individual trades. Research results and saved bars never use broker ticks. Display each source and the actual time of its most recent observation. A stale, frozen, delayed or unavailable stream has no current price.
 
-The proposed TWS view reserves space beside CWF for one chosen [Mosaic window](https://www.ibkrguides.com/traderworkstation/custom-layouts.htm). Its panels, login and trading controls belong to TWS. The offline preview demonstrates the layout without managing the native windows. The gear controls CWF preferences. The connection control selects a broker socket and shows market data access.
+**TWS** lists eligible native Trader Workstation windows on Linux X11. With the station tab focused, choose one [Mosaic window](https://www.ibkrguides.com/traderworkstation/custom-layouts.htm) to place beside CWF. This optional action requires a monitor work area at least 1,360 pixels wide and system Python 3 with PyGObject, GDK 3 and libwnck 3 introspection. The window manager controls placement. Use the restore action during the same session. CWF stores the previous geometry in memory. TWS owns its login, panels and trading controls. Other desktops can use ordinary window tiling. The connection button controls the broker socket. The gear controls CWF preferences.
 
 ## A single archive for CWF and QuantCoder
 
@@ -38,13 +47,13 @@ The desktop `stationBars` action on `/api/universes` accepts a single market and
 
 The station math asset supports 20, 50 and 200-bar simple averages, 20-bar Bollinger bands at two population standard deviations, session VWAP and repeated pivot levels. VWAP estimated from hourly bars uses high, low and close divided by three, weighted by volume. It is an approximation. The daily value is withheld for truncated sessions, including short days without a full set of regular hours. Missing data can affect which presets are comparable. The calculations use price bars as supplied. Verify splits and missing bars before interpreting results.
 
-Paper lab compares six long-or-cash presets on daily and hourly bars. It tests a 20/50 moving-average crossover, close versus VWAP, a 20-bar channel breakout, Bollinger re-entry, RSI recovery and a MACD crossover. Signals are evaluated at the close. Execution uses the next available open. Each curve starts with 100 and has a matched buy-and-hold series. Results exclude fees, slippage, financing, dividends and tax. The newest signal is listed first. There is no order submission.
+Paper lab compares six long-or-cash presets on daily and hourly bars. It tests a 20/50 moving-average crossover, close versus VWAP, a 20-bar channel breakout, Bollinger re-entry, RSI recovery and a MACD crossover. Signals are evaluated at the close. Execution uses the next available open. Each curve starts with 100 and has a matched buy-and-hold series. Results exclude fees, slippage, financing, dividends and tax. The newest signal is listed first. There is no order submission. The station chooses the latest saved session at or before the completed close for each market and interval. It pins that date across pages, reports coverage and flags an older session. US and French dates can differ. The cards rank matches by percentage above the trigger. Moves of 100% or more appear in amber for review.
 
 Scanner checks 20-bar and 55-bar highs, a Bollinger squeeze, an inside-bar breakout, repeated resistance with volume and an upside gap that holds. Each compares the selected bar against earlier observations. A historical result is dated to that session.
 
 The local `headline_sentiment` endpoint accepts a verified local model and up to twelve title and subject pairs. It returns Bullish, Bearish, Neutral or Unrated for each headline. Missing or invalid inference returns Unrated. Labels describe the headline's apparent implications for the named subject. They are fallible and cannot establish the cause of a price change.
 
-The `station_rates` endpoint reads saved US rates through the completed session. Calculations use matching observation dates for [10Y minus 2Y](https://fred.stlouisfed.org/series/T10Y2Y) and [10Y minus 3M](https://www.newyorkfed.org/research/capital_markets/ycfaq.html). Report both in basis points. A negative slope indicates inversion of that segment. [Contango](https://www.cmegroup.com/education/courses/introduction-to-ferrous-metals/what-is-contango-and-backwardation) describes the futures curve. The separate [valuation comparison](https://www.federalreserve.gov/publications/files/financial-stability-report-20260508.pdf#page=15) requires a forward index P/E and matching real ten-year yield. If either is missing, suppress the estimate. The header example uses sample inputs.
+The `station_rates` endpoint reads saved US rates through the completed session. Calculations use matching observation dates for [10Y minus 2Y](https://fred.stlouisfed.org/series/T10Y2Y) and [10Y minus 3M](https://www.newyorkfed.org/research/capital_markets/ycfaq.html). Report both in basis points. A negative slope indicates inversion of that segment. [Contango](https://www.cmegroup.com/education/courses/introduction-to-ferrous-metals/what-is-contango-and-backwardation) describes the futures curve. The separate [valuation comparison](https://www.federalreserve.gov/publications/files/financial-stability-report-20260508.pdf#page=15) requires a forward index P/E and matching real ten-year yield. If either is missing, suppress the estimate. The header uses 10Y minus 2Y when available and labels the 10Y minus 3M fallback. Without matching maturities the slope is unavailable.
 
 ## Per-stock Monte Carlo in Research
 
@@ -66,6 +75,7 @@ node --test desk/tests/engine_check/station.test.cjs
 cargo build --locked --offline --release
 python3 -I -B desk/tests/price_archive.py target/release/chat-with-fundamentals
 python3 -I -B desk/tests/ibkr_feed.py target/release/chat-with-fundamentals
+python3 -B desk/tests/station.py target/release/chat-with-fundamentals
 ```
 
-The price check uses a synthetic temporary profile without keys. The broker test defaults to a loopback fixture. The opt-in sentiment example requires verified local Qwen 3 8B weights. Additional live tests and credit purchases are separate actions.
+The station browser test requires Python 3, Playwright and its Chromium browser. It creates a temporary profile, generates both markets locally and tests connection and disconnection using a fictional TWS socket. The price check uses a synthetic temporary profile without keys. Live checks and provider purchases require separate actions.

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=CWF · Chat with Fundamentals
-Comment=Market briefings and swing trading plans
-Exec=cwf --desktop
+Name=CWF v3.1 · Chat with Fundamentals
+Comment=Experimental trading station with local research and read-only IBKR quotes
+Exec=cwf --station
 Icon=cwf
 Terminal=true
 Categories=Office;Finance;

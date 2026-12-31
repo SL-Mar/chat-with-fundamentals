@@ -22,7 +22,7 @@ CREDENTIAL = re.compile(
     rb"""[\s"']{0,6}[:=][\s"']{0,6}(?!your|replace|example|redacted|insert|test|dummy|fake)"""
     rb"""[a-z0-9._-]{14,}"""
 )
-SESSION = re.compile(rb"127\.0\.0\.1:\d+/#(?:session=)?[a-zA-Z0-9._-]{24,}")
+SESSION = re.compile(rb"127\.0\.0\.1:\d+/(?:station)?#(?:session=)?[a-zA-Z0-9._-]{24,}")
 ACCOUNT = re.compile(
     rb'"(?:Highlights|SplitsDividends|SharesStats|Valuation|Technicals|Financials|AnalystRatings)"\s*:\s*{'
 )
