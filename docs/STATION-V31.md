@@ -1,0 +1,53 @@
+# CWF v3.1 station and shared prices
+
+This is a development build. The interactive design preview runs offline with fictional data. The existing installed desktop has its own version. No scheduler is installed by this build.
+
+## Two sources
+
+EODHD supplies the stored research series. The [read-only TWS bridge](TRADING-STATION.md) supplies live quotes, optional market depth and individual trades. Research results and saved bars never use broker ticks. Display each source and the actual time of its most recent observation. A stale, frozen, delayed or unavailable stream has no current price.
+
+The proposed TWS view reserves space beside CWF for one chosen [Mosaic window](https://www.ibkrguides.com/traderworkstation/custom-layouts.htm). Its panels, login and trading controls belong to TWS. The offline preview demonstrates the layout without managing the native windows. The gear controls CWF preferences. The connection control selects a broker socket and shows market data access.
+
+## A single archive for CWF and QuantCoder
+
+The two clients use the same local CWF profile. The Rust executable owns the API key and writes the shared price archive. The built-in lists are US 1000 and FR 600. This workflow leaves membership, accounts, news and other Universes unchanged. The older historical research lake remains read-only. A missing list requires initial selection through [Universes](UNIVERSES.md).
+
+A coverage check runs locally without requesting data. Select `us`, `fr` or `both`.
+
+```sh
+target/release/chat-with-fundamentals --price-archive preview both
+```
+
+The returned plan gives the target exchange session, market close, time eligible for an automatic attempt, membership count, last check hour in UTC, price coverage, request count and credit estimate. The last check hour is the most recent check of any member. A market is complete only if the expected number of members and both coverage counts match. A valid daily close and each expected hourly timestamp require positive OHLC and volume with consistent bounds. A missing middle hour leaves a gap. These checks cover the target session. They do not prove an unbroken historical series.
+
+- For desktop reviews, POST to the existing protected `/api/universes` endpoint with `action=pricePreview` and the selected `id`. A separately confirmed `priceStart` requires the entire unchanged plan, the same scope and `confirmed=true`. Use the existing progress and cancel actions. The local command equivalent for a confirmed purchase takes the original JSON plan on standard input. A modified plan is rejected. Keep the key inside CWF.
+- The lock is shared with the existing Universe importer and spans the whole update. Read the resulting coverage even after a successful download. The provider may have no bar for an illiquid or suspended listing. Completed downloads survive interruption.
+- The [EODHD credit schedule](https://eodhd.com/financial-apis/api-limits) estimates one credit per daily series and five per hourly series. For 1,600 names requiring both, the estimate is 9,600 credits across 3,200 requests. This excludes separate membership or fundamental-data work. Never start a paid run from a preview.
+- The automatic path is dormant. Its policy checks the cash close in the exchange time zone, holidays and short sessions through 2027. The first attempt waits 185 minutes for [daily](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) and [intraday](https://eodhd.com/financial-apis/intraday-historical-data-api) publication. Each outstanding combination of session, symbol and interval is eligible for one further attempt at least four hours later. Before each request the local ledger reserves credits against the automatic daily ceiling, which resets at midnight UTC. A failed request may leave a conservative reservation. Other clients and manual purchases can spend additional credits. No update service starts with the UI.
+- To preserve inputs for a new QuantCoder run, the optional `--price-archive freeze` command takes the market scope and a new private SQLite filename. It copies only membership and stored price series in one read transaction. Use a new path for each run. A successful export contains a manifest with the snapshot time, counts and a content hash. Require a successful exit and a manifest. Retain the file hash alongside the run. Membership is today's selected list. Historical point-in-time studies still require a separately dated membership history, security identifiers, corporate actions and information availability dates. Never rewrite a historical selection with today's members.
+
+## Station data and analytics
+
+The desktop `stationBars` action on `/api/universes` accepts a single market and either a symbol or a scan interval. A symbol returns up to 1,250 daily and 2,400 hourly records in chronological order. A scan page selects up to 32 names at a time and returns the last 85 bars through a specified completed session. Keep the date fixed across pages, pass the returned `next` as `offset`, and report omitted names. If a price update has started, restart a scan after it completes. Always show the date when inspecting a historical session.
+
+The station math asset supports 20, 50 and 200-bar simple averages, 20-bar Bollinger bands at two population standard deviations, session VWAP and repeated pivot levels. VWAP estimated from hourly bars uses high, low and close divided by three, weighted by volume. It is an approximation. The daily value is withheld for truncated sessions, including short days without a full set of regular hours. Missing data can affect which presets are comparable. The calculations use price bars as supplied. Verify splits and missing bars before interpreting results.
+
+Paper lab compares six long-or-cash presets on daily and hourly bars. It tests a 20/50 moving-average crossover, close versus VWAP, a 20-bar channel breakout, Bollinger re-entry, RSI recovery and a MACD crossover. Signals are evaluated at the close. Execution uses the next available open. Each curve starts with 100 and has a matched buy-and-hold series. Results exclude fees, slippage, financing, dividends and tax. The newest signal is listed first. There is no order submission.
+
+Scanner checks 20-bar and 55-bar highs, a Bollinger squeeze, an inside-bar breakout, repeated resistance with volume and an upside gap that holds. Each compares the selected bar against earlier observations. A historical result is dated to that session.
+
+The local `headline_sentiment` endpoint accepts a verified local model and up to twelve title and subject pairs. It returns Bullish, Bearish, Neutral or Unrated for each headline. Missing or invalid inference returns Unrated. Labels describe the headline's apparent implications for the named subject. They are fallible and cannot establish the cause of a price change.
+
+The `station_rates` endpoint reads saved US rates through the completed session. Calculations use matching observation dates for [10Y minus 2Y](https://fred.stlouisfed.org/series/T10Y2Y) and [10Y minus 3M](https://www.newyorkfed.org/research/capital_markets/ycfaq.html). Report both in basis points. A negative slope indicates inversion of that segment. [Contango](https://www.cmegroup.com/education/courses/introduction-to-ferrous-metals/what-is-contango-and-backwardation) describes the futures curve. The separate [valuation comparison](https://www.federalreserve.gov/publications/files/financial-stability-report-20260508.pdf#page=15) requires a forward index P/E and matching real ten-year yield. If either is missing, suppress the estimate. The header example uses sample inputs.
+
+## Offline verification
+
+```sh
+cargo test --locked --offline
+node --test desk/tests/engine_check/station.test.cjs
+cargo build --locked --offline --release
+python3 -I -B desk/tests/price_archive.py target/release/chat-with-fundamentals
+python3 -I -B desk/tests/ibkr_feed.py target/release/chat-with-fundamentals
+```
+
+The price check uses a synthetic temporary profile without keys. The broker test defaults to a loopback fixture. The opt-in sentiment example requires verified local Qwen 3 8B weights. Additional live tests and credit purchases are separate actions.

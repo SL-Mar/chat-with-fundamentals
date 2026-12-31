@@ -22,6 +22,10 @@ pub async fn asset(Path(name): Path<String>) -> Response {
             ),
         ),
         "market.js" => ("text/javascript", include_str!("../ui/market.js")),
+        "station-math.js" => (
+            "text/javascript",
+            include_str!("../desk/engines/station/analytics.js"),
+        ),
         "market.css" => ("text/css", include_str!("../ui/market.css")),
         "setup.js" => ("text/javascript", include_str!("../ui/setup.js")),
         "setup.css" => ("text/css", include_str!("../ui/setup.css")),

@@ -1,4 +1,6 @@
-# Trading station source build
+# CWF v3.1 trading station source build
+
+See the [shared price archive and station analytics](STATION-V31.md) for the development commands, assumptions and validation limits.
 
 This is an experimental desktop backend and an offline research toolkit. The proposed interface has a separate design review. The published desktop release does not include these additions.
 

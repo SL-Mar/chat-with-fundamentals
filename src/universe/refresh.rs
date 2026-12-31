@@ -1,3 +1,4 @@
+pub(crate) mod archive;
 use super::*;
 use crate::{
     accounts::{num, string},
@@ -256,11 +257,9 @@ fn save<T: Serialize>(
     let mut writer = GzEncoder::new(Vec::new(), Compression::fast());
     serde_json::to_writer(&mut writer, rows).map_err(|_| IO)?;
     let blob = writer.finish().map_err(|_| IO)?;
-    let tail = if kind == "D" {
-        json!(&rows[rows.len().saturating_sub(23)..]).to_string()
-    } else {
-        String::new()
-    };
+    // Keep enough of the hourly tail to validate the completed cash session.
+    let tail =
+        json!(&rows[rows.len().saturating_sub(if kind == "D" { 23 } else { 48 })..]).to_string();
     let hour = Utc::now().format("%Y-%m-%d-%H").to_string();
     sql(db.execute(
         "INSERT INTO series_data VALUES(?,?,?,?,?,?,?,?,?)

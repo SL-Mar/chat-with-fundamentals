@@ -365,6 +365,22 @@ fn rates(c: &Connection, area: &str, asof: &str) -> Vec<Value> {
     } else {
         &[("US10Y.GBOND", "US 10Y"), ("US3M.GBOND", "US 3M")]
     };
+    rate_series(c, asof, series)
+}
+
+pub(crate) fn station_rates() -> Check<Value> {
+    let asof = crate::universe::last_close("us", chrono::Utc::now())?.to_string();
+    let names = [
+        ("US3M.GBOND", "US 3M"),
+        ("US2Y.GBOND", "US 2Y"),
+        ("US5Y.GBOND", "US 5Y"),
+        ("US10Y.GBOND", "US 10Y"),
+        ("US30Y.GBOND", "US 30Y"),
+    ];
+    let rates = rate_series(&db("us")?, &asof, &names);
+    Ok(json!({"source":"EODHD archive","target":asof,"rates":rates}))
+}
+fn rate_series(c: &Connection, asof: &str, series: &[(&str, &str)]) -> Vec<Value> {
     let Ok(mut sql) = c.prepare(
         "SELECT date,value FROM series WHERE name=? AND date<=? ORDER BY date DESC LIMIT 22",
     ) else {

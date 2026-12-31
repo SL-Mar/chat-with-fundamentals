@@ -22,6 +22,7 @@ mod scanner;
 mod scenarios;
 pub mod screen;
 pub mod sdk;
+mod sentiment;
 pub mod swing;
 mod technical;
 mod terminal;
@@ -56,6 +57,7 @@ struct App {
     outlook: Arc<tokio::sync::Mutex<Option<Value>>>,
     pulse: Arc<tokio::sync::Mutex<Value>>,
     commentary: Arc<tokio::sync::Mutex<Value>>,
+    headline_cache: Arc<tokio::sync::Mutex<Value>>,
     downloads: Arc<Semaphore>,
     updating: universe::Progress,
     terminal: Arc<terminal::Station>,
@@ -257,6 +259,9 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             *last=data.clone();
             Ok(data)
         }
+        "headline_sentiment" => sentiment::handle(&state,input).await,
+        "station_rates" if desktop_access(&state) && state.quit.is_some() =>
+            tokio::task::spawn_blocking(brief::station_rates).await.map_err(|_|"Read interrupted.")?,
         "pulse_summary" => {
             let model=input["model"].as_str().ok_or("Choose a local model.")?;
             let data=state.pulse.lock().await.clone();
@@ -437,13 +442,7 @@ fn build_router(
     phone: Option<phone::Phone>,
     quit: Option<Arc<tokio::sync::Notify>>,
 ) -> Result<Router, reqwest::Error> {
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .connect_timeout(std::time::Duration::from_secs(8))
-        .user_agent("ChatWithFundamentals/3")
-        .build()?;
+    let client = local_client()?;
     let ws = workspace::Workspace::configured();
     let state = App {
         quit,
@@ -460,6 +459,7 @@ fn build_router(
         updating: Default::default(),
         terminal: Default::default(),
         commentary: Default::default(),
+        headline_cache: Default::default(),
         generation: Arc::new(Queue::default()),
         coding: Arc::new(Semaphore::new(1)),
         downloads: Arc::new(Semaphore::new(2)),
@@ -506,4 +506,23 @@ fn build_router(
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), boundary))
         .with_state(state))
+}
+
+fn local_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .user_agent("ChatWithFundamentals/3")
+        .build()
+}
+
+/// Shared local CWF and QuantCoder entry point. Desktop credentials stay in CWF.
+pub async fn price_archive(args: Vec<String>) -> Result<serde_json::Value, &'static str> {
+    universe::archive::cli(
+        local_client().map_err(|_| "Local client unavailable.")?,
+        args,
+    )
+    .await
 }

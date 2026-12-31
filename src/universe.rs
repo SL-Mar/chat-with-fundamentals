@@ -10,6 +10,7 @@ use crate::{
 };
 use chrono::{DateTime, Days, Months, NaiveDate, Utc};
 use chrono_tz::{America::New_York, Europe::Paris};
+pub(crate) use refresh::archive;
 use reqwest::Client;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -505,6 +506,14 @@ pub(super) async fn request(
     }
     if !desktop {
         return Err("Manage Universes on the desktop.");
+    }
+    if action == "stationBars" {
+        return tokio::task::spawn_blocking(move || archive::bars(input))
+            .await
+            .map_err(|_| IO)?;
+    }
+    if matches!(action, "pricePreview" | "priceStart") {
+        return archive::request(client, state, input).await;
     }
     if action == "cancel" {
         let mut p = state.lock().await;

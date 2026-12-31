@@ -129,6 +129,7 @@ mod tests {
             updating: Default::default(),
             terminal: Default::default(),
             commentary: Default::default(),
+            headline_cache: Default::default(),
             coding: Arc::new(Semaphore::new(1)),
             downloads: Arc::new(Semaphore::new(1)),
         };

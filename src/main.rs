@@ -2,6 +2,13 @@ use rand::{RngCore, rngs::OsRng};
 use std::{io::Write, process::Command};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("--price-archive") {
+        let out = tokio::runtime::Runtime::new()?.block_on(
+            chat_with_fundamentals::price_archive(std::env::args().skip(2).collect()),
+        )?;
+        println!("{out}");
+        return Ok(());
+    }
     // The local research worker calls the same executable for bounded CLI operations.
     #[cfg(unix)]
     match std::env::args().nth(1).as_deref() {
