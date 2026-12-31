@@ -688,10 +688,8 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
         "ai review",
         "what could invalidate",
     ]);
-    // A spread has two legs, but each standalone price chart has only one.
-    // Bind explicitly supplied symbols even if the model combines both legs.
-    if new && has(&["pairs", "pair ", "spread"]) {
-        let mut tickers = Vec::new();
+    let mut tickers = Vec::new();
+    if new {
         for token in q
             .to_uppercase()
             .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-' | '_'))
@@ -704,6 +702,53 @@ fn normalize(p: &mut Program, q: &str, new: bool, area: &str) {
                 tickers.push(ticker.to_owned());
             }
         }
+    }
+    // A model can prepend default market rankings to a company study. Drop
+    // them only when the requested blocks already point at the named stock.
+    if let [ticker] = tickers.as_slice()
+        && has(&[
+            "research view",
+            "stock study",
+            "company view",
+            "company research",
+        ])
+        && !has(&[
+            "momentum",
+            "rank",
+            "strongest",
+            "weakest",
+            "longs",
+            "shorts",
+            "winners",
+            "losers",
+            "leader",
+            "laggard",
+            "screen",
+            "scan",
+            "candidate",
+            "bullish",
+            "bearish",
+            "gainers",
+            "decliners",
+            "shortlist",
+        ])
+        && !["top", "bottom", "long", "short", "best", "worst"]
+            .iter()
+            .any(|w| named(w))
+        && p.blocks
+            .iter()
+            .any(|b| b.kind == "candles" && b.symbols == [ticker.as_str()])
+        && p.blocks
+            .iter()
+            .filter(|b| !matches!(b.kind.as_str(), "longs" | "shorts"))
+            .all(|b| b.symbols == [ticker.as_str()])
+    {
+        p.blocks
+            .retain(|b| !matches!(b.kind.as_str(), "longs" | "shorts"));
+    }
+    // A spread has two legs, but each standalone price chart has only one.
+    // Bind explicitly supplied symbols even if the model combines both legs.
+    if new && has(&["pairs", "pair ", "spread"]) {
         if tickers.len() == 2
             && named("spread")
             && !p.blocks.iter().any(|b| b.kind == "pairs")
@@ -1126,6 +1171,39 @@ mod tests {
     use super::*;
     fn program() -> Value {
         json!({"name":"My View","blocks":[{"kind":"candles","area":"us","count":5,"days":21,"symbols":["SPY.US"],"interval":"1W","width":"full","appraisal":true}]})
+    }
+    #[test]
+    fn new_company_views_only_include_requested_rankings() {
+        let mut draft: Program = serde_json::from_value(program()).unwrap();
+        draft.blocks[0].symbols = vec!["AIR.PA".into()];
+        for kind in ["fundamentals", "news", "longs", "shorts"] {
+            draft.blocks.push(Block {
+                kind: kind.into(),
+                symbols: if matches!(kind, "longs" | "shorts") {
+                    vec![]
+                } else {
+                    vec!["AIR.PA".into()]
+                },
+                ..draft.blocks[0].clone()
+            });
+        }
+        let q = "Build a research view for AIR.PA with a daily candlestick chart, fundamentals and news.";
+        for (request, new, n) in [
+            (q, true, 3),
+            (q, false, 5),
+            ("Research view for AIR.PA with longs and shorts", true, 5),
+            (
+                "Research view for AIR.PA with the top and bottom three",
+                true,
+                5,
+            ),
+            ("Research view for AIR.PA and TTE.PA", true, 5),
+        ] {
+            let mut view = draft.clone();
+            normalize(&mut view, request, new, "fr");
+            view.validate().unwrap();
+            assert_eq!(view.blocks.len(), n, "{request}");
+        }
     }
     #[test]
     fn single_stock_study_keeps_simulation_beside_prices_and_news() {
