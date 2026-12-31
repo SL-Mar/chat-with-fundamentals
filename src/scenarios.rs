@@ -52,9 +52,13 @@ fn distribution(
 ) -> Check<Value> {
     let n = bars.len();
     let adjusted = bars.iter().all(|b| b.3.is_some());
+    if bars.iter().any(|b| !b.2.is_finite() || b.2 <= 0.) {
+        return Err(
+            "A daily bar has no positive volume. Check trading activity and the saved history.",
+        );
+    }
     if bars.iter().any(|b| {
         !day(&b.0)
-            || b.2 <= 0.
             || !(1e-8..1e12).contains(&b.1)
             || b.3.is_some_and(|x| !(1e-8..1e12).contains(&x))
             || b.3.is_some() != adjusted
@@ -147,6 +151,16 @@ mod tests {
         data[3].3 = None;
         assert!(research("TEST.PA", data.clone(), &end).is_err());
         assert!(research("TEST.PA", data[..63].to_vec(), &end).is_err());
+    }
+    #[test]
+    fn no_volume_explains_the_gap_instead_of_reporting_bad_dates() {
+        let mut data = series(5).bars;
+        let end = data.last().unwrap().0.clone();
+        for bad in [0., -1., f64::NAN] {
+            data[7].2 = bad;
+            let err = research("TEST.US", data.clone(), &end).unwrap_err();
+            assert!(err.contains("no positive volume"));
+        }
     }
     #[test]
     fn invalid_history_and_horizon_are_rejected() {
