@@ -26,7 +26,31 @@ pub fn simulate(r: Scenario) -> Check<Value> {
     if !symbol(&r.symbol) || !(2..=5).contains(&r.days) || !(64..=253).contains(&n) {
         return Err("Use 64 to 253 closes and a horizon of 2 to 5 sessions.");
     }
-    let bars = &r.bars;
+    distribution(&r.symbol, &r.bars, Some((r.days, r.levels)))
+}
+
+/// Use only the selected share's saved closes through the last completed cash session.
+pub(crate) fn research(ticker: &str, mut bars: Vec<Bar>, through: &str) -> Check<Value> {
+    if !symbol(ticker) || !day(through) {
+        return Err("Check the symbol and completed session.");
+    }
+    bars.retain(|b| b.0.as_str() <= through);
+    if bars.len() < 64 {
+        return Err("Monte Carlo needs at least 64 completed daily closes for this share.");
+    }
+    let window = &bars[bars.len().saturating_sub(253)..];
+    let mut out = distribution(ticker, window, None)?;
+    out["target"] = json!(through);
+    out["current"] = json!(out["date"] == through);
+    Ok(out)
+}
+
+fn distribution(
+    ticker: &str,
+    bars: &[Bar],
+    short: Option<(usize, Option<Barriers>)>,
+) -> Check<Value> {
+    let n = bars.len();
     let adjusted = bars.iter().all(|b| b.3.is_some());
     if bars.iter().any(|b| {
         !day(&b.0)
@@ -43,20 +67,26 @@ pub fn simulate(r: Scenario) -> Check<Value> {
     let mut prices: Vec<_> = bars.iter().map(|b| b.mark() * factor).collect();
     prices[n - 1] = last.1;
     let shock = prices.windows(2).any(|p| (p[1] / p[0] - 1.).abs() >= 0.15);
-    let levels = match r.levels {
-        None => None,
-        Some(l) if matches!(l.side.as_str(), "long" | "short") => Some(cwf_simulation::Levels {
-            long: l.side == "long",
-            trigger: l.trigger,
-            stop: l.stop,
-        }),
-        _ => return Err("Unknown direction."),
+    let result = if let Some((days, levels)) = short {
+        let levels = match levels {
+            None => None,
+            Some(l) if matches!(l.side.as_str(), "long" | "short") => {
+                Some(cwf_simulation::Levels {
+                    long: l.side == "long",
+                    trigger: l.trigger,
+                    stop: l.stop,
+                })
+            }
+            _ => return Err("Unknown direction."),
+        };
+        cwf_simulation::with_levels(&prices, days, 10_000, levels)
+    } else {
+        cwf_simulation::research(&prices)
     };
-    let mut res = cwf_simulation::with_levels(&prices, r.days, 10_000, levels)
-        .map_err(|_| "Large price discontinuity. Check corporate actions.")?;
+    let mut res = result.map_err(|_| "Large price discontinuity. Check corporate actions.")?;
     res["first"] = json!(bars[0].0);
     res["date"] = json!(last.0);
-    res["symbol"] = json!(r.symbol);
+    res["symbol"] = json!(ticker);
     res["adjusted"] = json!(adjusted);
     res["shock"] = json!(shock);
     Ok(res)
@@ -97,6 +127,26 @@ mod tests {
         assert_eq!(v["spot"], 57.9);
         let short = simulate(series(2)).unwrap();
         assert_eq!(v["band"][1], short["band"][1]);
+    }
+    #[test]
+    fn research_uses_only_completed_closes_and_flags_old_or_bad_inputs() {
+        let mut data = series(5).bars;
+        let end = data[68].0.clone();
+        let reference = research("TEST.PA", data.clone(), &end).unwrap();
+        assert_eq!(reference["current"], true);
+        assert_eq!(reference["spot"], data[68].1);
+        assert_eq!(reference["periods"], 68);
+        assert_eq!(reference["symbol"], "TEST.PA");
+        data[69].1 = 1000.;
+        assert_eq!(research("TEST.PA", data.clone(), &end).unwrap(), reference);
+        data.truncate(68);
+        assert_eq!(
+            research("TEST.PA", data.clone(), &end).unwrap()["current"],
+            false
+        );
+        data[3].3 = None;
+        assert!(research("TEST.PA", data.clone(), &end).is_err());
+        assert!(research("TEST.PA", data[..63].to_vec(), &end).is_err());
     }
     #[test]
     fn invalid_history_and_horizon_are_rejected() {

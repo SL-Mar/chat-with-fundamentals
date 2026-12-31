@@ -40,6 +40,18 @@ The local `headline_sentiment` endpoint accepts a verified local model and up to
 
 The `station_rates` endpoint reads saved US rates through the completed session. Calculations use matching observation dates for [10Y minus 2Y](https://fred.stlouisfed.org/series/T10Y2Y) and [10Y minus 3M](https://www.newyorkfed.org/research/capital_markets/ycfaq.html). Report both in basis points. A negative slope indicates inversion of that segment. [Contango](https://www.cmegroup.com/education/courses/introduction-to-ferrous-metals/what-is-contango-and-backwardation) describes the futures curve. The separate [valuation comparison](https://www.federalreserve.gov/publications/files/financial-stability-report-20260508.pdf#page=15) requires a forward index P/E and matching real ten-year yield. If either is missing, suppress the estimate. The header example uses sample inputs.
 
+## Per-stock Monte Carlo in Research
+
+The desktop request to `/api/universes` uses `action=researchScenarios`, `id=us` or `id=fr`, and the selected stock's `symbol`. It reads only saved daily prices through that market's latest completed cash session. The response includes both the observation date and target date. Mark earlier data as stale. Switching to IB Live leaves this simulation on its daily basis.
+
+The existing Rust engine produces 10,000 paths with the same seed across horizon changes. Research starts at 21 sessions and also shows 5 and 63 sessions. Use the same path set for all three. The original short-term simulation keeps its two to five session options and optional barriers.
+
+The sample uses up to 253 daily closes and requires at least 64. Use adjusted closes when all are present, rebased to the last raw close. Identify a fully unadjusted sample, reject mixed coverage, and review any single move of 15% or more. A change of 55% or more blocks the calculation. Dates must increase and volume must be positive. Check gaps in the saved series separately.
+
+Each path multiplies the last close by sampled gross returns. Each draw selects a starting position at random and takes three consecutive returns, wrapping to the start at the end of the sample. This preserves short runs of adjacent moves. `band[d-1]` contains the 5th, 25th, 50th, 75th and 95th percentiles at session `d`. The two shaded regions are pointwise ranges. They do not measure how many whole trajectories stay between the bounds. `horizons` counts paths ending below, at or above the starting close. Equal outcomes stay separate.
+
+The paths describe a repeat of historical behavior under the model. Distributions are sensitive to sample dates and gaps and cannot anticipate new earnings, price shocks or changing market conditions. No trading signal, cost model, order or subscription is attached.
+
 ## Offline verification
 
 ```sh

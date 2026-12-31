@@ -473,6 +473,20 @@ pub(crate) async fn cli(client: Client, args: Vec<String>) -> Check<Value> {
     execute(client, Arc::new(Mutex::new(json!({}))), ready).await
 }
 
+pub(crate) fn research(input: Value) -> Check<Value> {
+    let id = input["id"]
+        .as_str()
+        .filter(|s| matches!(*s, "us" | "fr"))
+        .ok_or(BAD)?;
+    let ticker = input["symbol"].as_str().ok_or(BAD)?;
+    if !symbol(ticker) || ticker.rsplit_once('.').map(|x| x.1) != Some(venue(id)?.1) {
+        return Err(BAD);
+    }
+    let target = last_close(id, Utc::now())?.to_string();
+    let bars = read(&readonly()?, ticker, "D")?;
+    crate::scenarios::research(ticker, bars, &target)
+}
+
 // Scan only a completed cash session in a single market. All requests are
 // read-only, bounded and stable in membership order. Do not mix stale symbols
 // with current breakouts or use the legacy lake as a silent substitute.

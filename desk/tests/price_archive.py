@@ -94,6 +94,14 @@ def check(exe, home):
         request = {"action":"stationBars","id":"us"}
         history = post("universes", dict(request, symbol="TEST.US"))
         assert history["dailyCurrent"] and not history["hourlyCurrent"] and len(history["daily"]) == 85
+        simulation = dict(action="researchScenarios", id="us", symbol="TEST.US")
+        study = post("universes", simulation)
+        assert study["current"] and study["date"] == day.isoformat() and study["adjusted"]
+        assert study["spot"] == 12 and study["periods"] == 84 and study["paths"] == 10_000
+        assert [x["days"] for x in study["horizons"]] == [5, 21, 63]
+        assert all(x["unchanged"] == 10_000 for x in study["horizons"])
+        post("universes", dict(simulation, symbol="DEMO.PA"), 400)
+        post("universes", dict(simulation, id="fr", symbol="DEMO.PA"), 400)
         post("universes", dict(request, symbol="DEMO.PA"), 400)
         daily = post("universes", dict(request, interval="1D"))
         assert len(daily["rows"]["TEST.US"]) == 85 and daily["next"] is None
@@ -110,7 +118,7 @@ def check(exe, home):
         if app.poll() is None:
             app.terminate()
             app.wait(timeout=10)
-    print("PASS offline price CLI, stale confirmation, frozen export, desktop coverage, scan omissions, matched rates and missing-model fallback")
+    print("PASS offline price CLI, stale confirmation, frozen export, desktop coverage, research Monte Carlo, scan omissions, matched rates and missing-model fallback")
 
 
 if __name__ == "__main__":

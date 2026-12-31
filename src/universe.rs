@@ -507,6 +507,11 @@ pub(super) async fn request(
     if !desktop {
         return Err("Manage Universes on the desktop.");
     }
+    if action == "researchScenarios" {
+        return tokio::task::spawn_blocking(move || archive::research(input))
+            .await
+            .map_err(|_| IO)?;
+    }
     if action == "stationBars" {
         return tokio::task::spawn_blocking(move || archive::bars(input))
             .await

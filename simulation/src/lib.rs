@@ -40,6 +40,22 @@ pub fn with_levels(
     paths: usize,
     levels: Option<Levels>,
 ) -> Result<Value> {
+    distribution(prices, days, paths, levels, &[])
+}
+
+/// One path set for all three Research horizons. Changing the visible horizon
+/// never changes an earlier result or applies a trading rule to the paths.
+pub fn research(prices: &[f64]) -> Result<Value> {
+    distribution(prices, 63, 10_000, None, &[5, 21, 63])
+}
+
+fn distribution(
+    prices: &[f64],
+    days: usize,
+    paths: usize,
+    levels: Option<Levels>,
+    checkpoints: &[usize],
+) -> Result<Value> {
     ensure!(
         (1..=63).contains(&days) && (1000..=50000).contains(&paths),
         "Use 1–63 sessions and 1,000–50,000 paths"
@@ -72,6 +88,7 @@ pub fn with_levels(
     let mut rng = StdRng::seed_from_u64(20261227);
     let mut values = vec![price; paths];
     let mut history = vec![];
+    let mut horizons = vec![];
     let mut indexes = vec![0usize; paths];
     for d in 0..days {
         for (i, x) in values.iter_mut().enumerate() {
@@ -93,6 +110,13 @@ pub fn with_levels(
         sorted.sort_unstable_by(f64::total_cmp);
         let at = |n: usize| sorted[(paths - 1) * n / 100];
         history.push([at(5), at(25), at(50), at(75), at(95)]);
+        if checkpoints.contains(&(d + 1)) {
+            let below = sorted.partition_point(|x| *x < price);
+            let above = paths - sorted.partition_point(|x| *x <= price);
+            horizons.push(
+                json!({"days":d+1,"below":below,"above":above,"unchanged":paths-above-below}),
+            );
+        }
     }
     let losses = values.iter().filter(|v| **v < price).count();
     let above = values.iter().filter(|v| **v > price).count();
@@ -110,15 +134,47 @@ pub fn with_levels(
         }
         json!({"pending":counts[0],"trigger":counts[1],"stop":counts[2]})
     });
-    Ok(
-        json!({"firstEvent":first,"band":history,"above":100.*above as f64/paths as f64,"loss":100.*losses as f64/paths as f64,"bins":bins,
-        "spot":price,"periods":returns.len(),"days":days,"paths":paths,"seed":20261227,"block":3}),
-    )
+    let mut out = json!({"firstEvent":first,"band":history,"above":100.*above as f64/paths as f64,"loss":100.*losses as f64/paths as f64,"bins":bins,
+        "spot":price,"periods":returns.len(),"days":days,"paths":paths,"seed":20261227,"block":3});
+    if !checkpoints.is_empty() {
+        out["horizons"] = json!(horizons);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn research_horizons_match_fixed_seed_runs_and_preserve_ties() {
+        let p: Vec<_> = (0..253).map(|i| 100. + (i as f64 / 3.).sin()).collect();
+        let report = research(&p).unwrap();
+        assert_eq!(report["band"].as_array().unwrap().len(), 63);
+        for (i, d) in [5, 21, 63].into_iter().enumerate() {
+            let row = &report["horizons"][i];
+            assert_eq!(row["days"], d);
+            let comparison = sample(&p, d, 10000).unwrap();
+            assert_eq!(report["band"][d - 1], comparison["band"][d - 1]);
+            assert_eq!(
+                comparison["loss"],
+                100.0 * row["below"].as_f64().unwrap() / 10000.
+            );
+            assert_eq!(
+                comparison["above"],
+                100.0 * row["above"].as_f64().unwrap() / 10000.
+            );
+            assert_eq!(
+                ["below", "unchanged", "above"]
+                    .iter()
+                    .map(|k| row[k].as_u64().unwrap())
+                    .sum::<u64>(),
+                10000
+            );
+        }
+        let flat = research(&[10.; 64]).unwrap();
+        assert_eq!(flat["horizons"][1]["unchanged"], 10000);
+        assert_eq!(flat["horizons"][1]["below"], 0);
+    }
     #[test]
     fn stable_and_ordered() {
         let p = (0..253)
