@@ -321,8 +321,9 @@ pub(super) async fn snapshot(c: &Client, full: bool, now: DateTime<Utc>) -> Valu
     let fr = session("fr", now);
     let us = session("us", now);
     let ts = now.timestamp();
-    let disabled =
-        std::env::var_os("CWF_NO_QUOTES").is_some() || std::env::var_os("CWF_EXAMPLE").is_some();
+    let disabled = std::env::var_os("CWF_NO_QUOTES").is_some()
+        || std::env::var_os("CWF_NO_PUBLIC_QUOTES").is_some()
+        || std::env::var_os("CWF_EXAMPLE").is_some();
     let (mut quotes, stories) = if disabled {
         (Map::new(), vec![])
     } else {

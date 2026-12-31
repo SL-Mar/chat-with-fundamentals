@@ -127,6 +127,7 @@ mod tests {
             outlook: Default::default(),
             pulse: Default::default(),
             updating: Default::default(),
+            terminal: Default::default(),
             commentary: Default::default(),
             coding: Arc::new(Semaphore::new(1)),
             downloads: Arc::new(Semaphore::new(1)),

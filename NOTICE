@@ -11,6 +11,10 @@ The bundled trash icon is distributed under CC BY 4.0.
 The included research engines retain their original MIT licenses.
 See desk/engines/eodhd-lean-lake-LICENSE, desk/engines/quantcity-LICENSE,
 desk/engines/quantmar-LICENSE and desk/engines/quantcity-THIRD_PARTY_NOTICES.md.
+SLMar Quant Community screening, membership and paper journal are covered
+by desk/engines/membership/LICENSE.
+The unofficial Rust ibapi client is distributed under the MIT license.
+See desk/engines/ibapi-LICENSE.
 
 No commercial market data, personal API credentials or language model weights
 are distributed in this release.

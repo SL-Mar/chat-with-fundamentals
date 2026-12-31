@@ -24,6 +24,7 @@ pub mod screen;
 pub mod sdk;
 pub mod swing;
 mod technical;
+mod terminal;
 mod universe;
 mod views;
 mod workspace;
@@ -57,6 +58,7 @@ struct App {
     commentary: Arc<tokio::sync::Mutex<Value>>,
     downloads: Arc<Semaphore>,
     updating: universe::Progress,
+    terminal: Arc<terminal::Station>,
 }
 fn fail(code: StatusCode, text: &'static str) -> Response {
     (code, Json(json!({"error":text}))).into_response()
@@ -120,6 +122,9 @@ fn desktop_access(state: &App) -> bool {
 fn coder_access(state: &App) -> bool {
     desktop_access(state) && std::env::var_os("CWF_NO_MODEL").is_none()
 }
+fn terminal_access(state: &App) -> bool {
+    desktop_access(state) && state.quit.is_some() && std::env::var_os("CWF_NO_QUOTES").is_none()
+}
 fn providers(state: &App) -> Value {
     json!({"canConfigure":desktop_access(state),
        "eodhd":std::env::var_os("CWF_EXAMPLE").is_none() && credential::local().is_some(),
@@ -133,6 +138,10 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
             if state.phone.is_some() || input["confirmed"]!=true {return Err("Confirm closing this desktop session.");}
             state.quit.as_ref().ok_or("Quit from the desktop app.")?.notify_one();
             Ok(json!({"closing":true}))
+        }
+        "terminal" => {
+            if !terminal_access(&state) {return Err("Use a local desktop session with quotes enabled.");}
+            state.terminal.request(decode(input)?)
         }
         "credentials" => {
             if !desktop_access(&state) {return Err("Manage keys in the desktop app.");}
@@ -318,7 +327,7 @@ async fn run(state: App, op: &str, input: Value) -> accounts::Check<Value> {
         "init" => Ok(
             json!({"rules":screen::Rules::default(),"version":env!("CARGO_PKG_VERSION"),
             "example":std::env::var_os("CWF_EXAMPLE").is_some(),"eodhd":std::env::var_os("CWF_EXAMPLE").is_none() && credential::local().is_some(),"providers":providers(&state),"desktop":state.quit.is_some(),"research":state.workspace.is_some(),"archiveError":state.archive_error,
-            "pairedSession":state.phone.is_some().then_some(&state.session)}),
+            "terminal":terminal_access(&state),"pairedSession":state.phone.is_some().then_some(&state.session)}),
         ),
         "watch" => {
             if !input.is_object() || !matches!(input["action"].as_str(),None|Some("watch")|Some("read")) {return Err("Use a watchlist action.");}
@@ -449,6 +458,7 @@ fn build_router(
         outlook: Default::default(),
         pulse: Default::default(),
         updating: Default::default(),
+        terminal: Default::default(),
         commentary: Default::default(),
         generation: Arc::new(Queue::default()),
         coding: Arc::new(Semaphore::new(1)),

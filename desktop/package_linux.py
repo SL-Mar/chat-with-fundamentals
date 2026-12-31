@@ -24,6 +24,8 @@ NOTICES = [
     "desk/ui/vendor/lightweight-charts/NOTICE",
     "desk/ui/vendor/fontawesome/LICENSE.txt",
     "desk/engines/eodhd-lean-lake-LICENSE",
+    "desk/engines/ibapi-LICENSE",
+    "desk/engines/membership/LICENSE",
     "desk/engines/quantcity-LICENSE",
     "desk/engines/quantmar-LICENSE",
     "desk/engines/quantcity-THIRD_PARTY_NOTICES.md",

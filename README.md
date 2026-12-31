@@ -266,6 +266,13 @@ The Scanner starts with the selected Universe. US 1000 and FR 600 rank eligible 
 
 The Rust [Universe reader](src/universe.rs), [ranking](src/screen.rs), [Scanner](src/scanner/saved.rs), [support and resistance](src/technical.rs) and [trade plan](src/invalidation.rs) show the calculations.
 
+## Experimental trading station
+
+The [source build guide](docs/TRADING-STATION.md) covers the local read-only
+TWS or IB Gateway feed and offline research tools. Daily and hourly research
+continues to use EODHD. These additions are under review and are absent from
+the published 3.0.1 download.
+
 ## Optional existing archives
 
 The desktop can seed built-in membership from an existing read-only price archive. The archive also supplies historical breadth and bond yields for legacy blocks. The [example generator](examples/try_cwf.py) shows the required tables. Place `markets.json` in `~/.local/share/cwf/` with paths to your archives.
