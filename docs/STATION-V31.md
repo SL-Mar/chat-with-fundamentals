@@ -1,15 +1,95 @@
-# CWF v3.1 station and shared prices
+# CWF v3.1 station guide
 
-Build with `cargo build --release --locked` and start `target/release/chat-with-fundamentals --station`. This experimental desktop build opens a private browser tab. Use **Quit CWF** to stop its local server. No scheduler is installed.
+**Experimental source build** · [Build and launch](../README.md#build-from-source) · [Stable v3.0.1 workspace](WORKSPACE.md) · [Broker setup](TRADING-STATION.md)
+
+Follow one fictional stock, **LUMEN.US**, from a market overview to a live quote. All six screenshots use [generated fixtures](BUILD.md#reproduce-the-six-station-screenshots). Prices, companies, financials and headlines are illustrative. No broker account or market subscription supplied these images.
 
 ## First session
 
-1. Open **Workspace → Universes** for data setup. Check list membership and review the cost before importing data. **Station** returns to the same desktop session. The watchlist starts with example symbols. Its rows use your actual saved prices or report missing data.
-2. Select **EODHD archives** for daily, hourly or aggregated weekly charts. Select a chart event to inspect its dated headline or filing. Drag a watchlist grip to reorder. The row menu also supports moving, removing and undoing. **Update universe** reviews US and French price coverage.
-3. **Scanner** checks both markets at 1D or 1H. Select a match to view the chart. **Build custom rules** opens the classic scanner where a local model can draft a rule. Inspect its filters, lookback, ranking and results before saving.
-4. **Paper lab** simulates six fixed setups for the selected stock. **Research** combines company data, saved news and daily Monte Carlo ranges. Both keep using saved prices if the feed selector changes.
-5. **Dashboard** shows indices, commodities, currency pairs, US sector ETFs, saved rates, news and upcoming US and Paris exchange sessions. The calendar covers market hours only. Public data can be delayed or missing. Check the source and time in each group. Public requests can be disabled with `CWF_NO_PUBLIC_QUOTES=1`.
-6. **IB Live** opens the local connection controls when offline. See [market data setup](TRADING-STATION.md) before connecting. Authentication stays inside TWS or IB Gateway. Changing the chart source keeps the chosen connection open until you disconnect, quit or the idle timeout expires.
+Run `target/release/chat-with-fundamentals --station`. A private browser tab opens. A fresh installation has no price archive. The default watchlist supplies names only.
+
+1. Choose **Workspace → Settings → Manage keys** to configure your data provider. Open [Universes](UNIVERSES.md) for the initial US or French membership and imports. Review the estimate before committing credits.
+2. Select **Station** to return. Use **Update universe** for a price-only review of existing members. Read the daily and hourly counts independently. Automatic updates are off by default.
+3. Choose **EODHD archives** to inspect saved data. You can scan, replay strategies and run scenarios without TWS or a language model. A live subscription is optional.
+4. Use **Quit CWF** to stop the server. Closing the tab leaves the desktop process running.
+
+## Read the dashboard
+
+![Market overview with fictional index changes, commodity futures, currency pairs, Treasury yields, sector ETFs, news and session calendar](station/dashboard.png)
+
+Seven of eleven sector ETFs are up. The header shows **+42.0 bp** because the 10-year yield is 4.14% and the 2-year is 3.72%. One number describes market breadth and the other describes the slope of the US yield curve. Neither establishes the relative value of stocks and bonds.
+
+Choose a row to check its source, instrument and time. The US cash market is open in this example. Paris has closed, so the French row shows futures. Quotes and headlines may be delayed. The calendar lists exchange openings and closings in UTC. It omits macroeconomic releases. **Refresh** rereads the board. It leaves the stock archive unchanged.
+
+With the local model off, the board highlights the largest moves. **Unrated** means no usable sentiment label was produced. Enable automatic summaries and headline sentiment separately under the gear. An AI summary deserves the same timestamp check as a quote.
+
+## Find the trigger
+
+Choose **Scanner**. **1D** checks completed daily bars. **1H** checks hourly bars through the last covered cash session. A date and coverage count appear for each market. The demonstration uses eight symbols in each. A partial list can have every available row covered while membership is still incomplete.
+
+![CWF Scanner, including one stock matching an inside bar, a squeeze and a gap](station/scanner.png)
+
+Read **Gap and hold**. LUMEN opened at 99.32 and its low of 98.71 stayed above the previous high of 97.38. The close of 105.40 finished 8.24% above that threshold. **Inside bar** uses the parent high of 97.60 and reports 7.99% for the same close. **Above** always refers to the level in that row. Multiple matches can describe the same underlying price move.
+
+| Setup | Condition at the selected bar |
+| --- | --- |
+| 20-bar high or 55-bar high | Close exceeds the highest high of the preceding 20 or 55 bars. The trigger bar is excluded. |
+| Bollinger squeeze | The prior band width ranked in the bottom fifth of its last 60 values and the close clears the prior upper band. |
+| Inside bar | The preceding bar fits strictly inside its parent’s range and the new close clears the parent high. |
+| Volume breakout | The close clears repeated resistance on at least 1.5 times the previous 20 bars’ median volume. |
+| Gap and hold | The open and low both exceed the previous high. |
+
+The counter includes every match. Each card displays up to five. Choose a row to inspect the chart. For a different test, use **Build custom rules** and follow [the custom scanner workflow](WORKFLOWS.md#turn-a-sentence-into-a-scanner-tab).
+
+## Read the stock chart
+
+![LUMEN daily candlesticks with Bollinger bands, moving averages, VWAP, support, company events and reported financials](station/station.png)
+
+The **+9.09%** beside LUMEN uses the previous close of 96.62. The **20-day high** at right includes the current bar’s high of 105.86. The scanner uses prior highs when determining breakouts. That distinction explains how a stock can trigger a high breakout and still close below the high shown on the chart.
+
+- Use the grip to reorder the watchlist. The row menu can move or remove an item. Use **Undo** to recover a recent removal. Arrow keys move the selection.
+- Switch between **1D**, **1H** and **1W**. The moving-average lengths count bars. On a weekly chart, SMA 20 covers 20 weekly observations.
+- Drag to pan, use **+** and **−** to change the window, then **Latest** to return. **Levels** uses repeated pivots in the visible range. Zooming can change the levels.
+- On daily bars, click an **N** for news or **E** for a filing. A number groups several events. Publication timing alone cannot explain a price move.
+- **P/E** reads the latest saved valuation. Compare its update date with the selected company’s reporting period. A current quote can sit beside an older financial statement.
+
+## Compare the six paper tests
+
+![Paper lab showing the same comparison period and six distinct equity curves for LUMEN](station/paper-lab.png)
+
+**Paper lab** tests SMA 20/50, close above VWAP, a 20-bar channel breakout, Bollinger re-entry, RSI recovery and a MACD crossover. Each panel starts at 100. Green tracks the rule, blue tracks buy and hold. Cards are ordered by signal recency. Changing the interval reruns the rules.
+
+The VWAP card shows 58 entries and 58 exits, with **Buy next open** pending. The 20-bar breakout also signals entry. Bollinger re-entry signals an exit. They answer different questions about the same close. The simulation waits for a later opening price before changing its position. A missing VWAP can leave exposure unchanged.
+
+Compare the path as well as the ending value. The SMA crossover reached a 32.5% drawdown in the pictured run. The MACD result comes from seven completed trades. This small, selected period cannot establish which rule will perform best in another period. Costs and taxes are excluded.
+
+## Interpret the Research panel
+
+![Research panel with 10,000 simulated paths and the 63-session range alongside valuation and news](station/research.png)
+
+Select **1W**, **1M** or **3M** for 5, 21 or 63 trading sessions. Research always starts from the saved daily close. At 63 sessions the 5th and 95th percentiles are 89.10 and 138.63. These are endpoint percentiles. A path can temporarily fall below its daily shaded band and finish inside the final range.
+
+The current example uses 252 daily returns. The model can only resample moves in that history. Check the last saved date, adjustments and gaps before relying on the distribution. Quarterly trends, valuation and headlines provide separate context and do not enter the path generator.
+
+## Read a live quote
+
+![Simulated IBKR session with quote status per symbol, a one-minute chart, five levels of depth and the DEMO tape](station/ibkr.png)
+
+The simulated bid is 106.43 and the ask is 106.45. **Spread** returns 0.02. The live example shows **106.44** while the saved daily close remains **105.40**. ATLAS is marked **Delayed** on the same connection. The SMA 200 is still warming up because fewer than 200 minute bars have accumulated.
+
+Select **IB Live** to open the [connection controls](TRADING-STATION.md#start-the-data-service). Authentication stays in TWS or IB Gateway. Changing back to **EODHD archives** keeps the connection open. Use the connection button to disconnect. The **TWS** tab controls optional side-by-side window placement. The gear controls CWF settings.
+
+## Troubleshooting
+
+| Symptom | Check first |
+| --- | --- |
+| The station is missing | Check `--version`. Build v3.1 and start it with `--station`. The v3.0.1 download opens the classic workspace. |
+| Fresh prices but a **Gaps** badge | Compare configured list size, actual membership and interval counts. A list of eight demo stocks is smaller than the configured universe. |
+| A blank hourly chart or missing daily VWAP | Check hourly coverage and data quality. Truncated sessions can lack the full set of bars needed for VWAP. |
+| A match is missing | Check the market, interval, session date and covered count. A card lists at most five matches. |
+| No intraday chart after connecting | Check the selected contract’s live status and **Time & sales**. A new stream starts empty. Stock trade subscriptions are separate from quotes. |
+| Research has no simulation | Check for at least 64 daily closes, consistent adjustments, positive volume and any extreme price changes. |
+| No yield spread | The archive needs two observations from the same date. The header labels a 10Y minus 3M fallback when a 2Y match is absent. |
 
 ## Local LLM
 
@@ -19,13 +99,13 @@ The desktop session calls `llm_status` on its own local server. It checks the [i
 
 ## Two sources
 
-EODHD supplies the stored research series. The [read-only TWS bridge](TRADING-STATION.md) supplies live quotes, optional market depth and individual trades. Research results and saved bars never use broker ticks. Display each source and the actual time of its most recent observation. A stale, frozen, delayed or unavailable stream has no current price.
+EODHD supplies the stored research series. The [read-only TWS bridge](TRADING-STATION.md) supplies live quotes, optional market depth and individual trades. Research results and saved bars never use broker ticks. The station withholds stale, frozen, delayed or unavailable Level 1 prices.
 
 **TWS** lists eligible native Trader Workstation windows on Linux X11. With the station tab focused, choose one [Mosaic window](https://www.ibkrguides.com/traderworkstation/custom-layouts.htm) to place beside CWF. This optional action requires a monitor work area at least 1,360 pixels wide and system Python 3 with PyGObject, GDK 3 and libwnck 3 introspection. The window manager controls placement. Use the restore action during the same session. CWF stores the previous geometry in memory. TWS owns its login, panels and trading controls. Other desktops can use ordinary window tiling. The connection button controls the broker socket. The gear controls CWF preferences.
 
 ## A single archive for CWF and QuantCoder
 
-The two clients use the same local CWF profile. The Rust executable owns the API key and writes the shared price archive. The built-in lists are US 1000 and FR 600. This workflow leaves membership, accounts, news and other Universes unchanged. The older historical research lake remains read-only. A missing list requires initial selection through [Universes](UNIVERSES.md).
+CWF can provide price coverage and frozen exports to a second local client using the same profile. The Rust executable owns the API key and writes the shared price archive. The built-in lists are US 1000 and FR 600. This workflow leaves membership, accounts, news and other Universes unchanged. The older historical research lake remains read-only. A missing list requires initial selection through [Universes](UNIVERSES.md). CWF runs independently of QuantCoder.
 
 A coverage check runs locally without requesting data. Select `us`, `fr` or `both`.
 
@@ -53,7 +133,7 @@ Scanner checks 20-bar and 55-bar highs, a Bollinger squeeze, an inside-bar break
 
 The local `headline_sentiment` endpoint accepts a verified local model and up to twelve title and subject pairs. It returns Bullish, Bearish, Neutral or Unrated for each headline. Missing or invalid inference returns Unrated. Labels describe the headline's apparent implications for the named subject. They are fallible and cannot establish the cause of a price change.
 
-The `station_rates` endpoint reads saved US rates through the completed session. Calculations use matching observation dates for [10Y minus 2Y](https://fred.stlouisfed.org/series/T10Y2Y) and [10Y minus 3M](https://www.newyorkfed.org/research/capital_markets/ycfaq.html). Report both in basis points. A negative slope indicates inversion of that segment. [Contango](https://www.cmegroup.com/education/courses/introduction-to-ferrous-metals/what-is-contango-and-backwardation) describes the futures curve. The separate [valuation comparison](https://www.federalreserve.gov/publications/files/financial-stability-report-20260508.pdf#page=15) requires a forward index P/E and matching real ten-year yield. If either is missing, suppress the estimate. The header uses 10Y minus 2Y when available and labels the 10Y minus 3M fallback. Without matching maturities the slope is unavailable.
+The `station_rates` endpoint reads saved US rates through the completed session. Calculations use matching observation dates for [10Y minus 2Y](https://fred.stlouisfed.org/series/T10Y2Y) and [10Y minus 3M](https://www.newyorkfed.org/research/capital_markets/ycfaq.html). Both spreads use basis points. A negative slope indicates inversion of that segment. [Contango](https://www.cmegroup.com/education/courses/introduction-to-ferrous-metals/what-is-contango-and-backwardation) describes the futures curve. The separate [valuation comparison](https://www.federalreserve.gov/publications/files/financial-stability-report-20260508.pdf#page=15) requires a forward index P/E and matching real ten-year yield. The desktop withholds that estimate if either input is missing. The header uses 10Y minus 2Y when available and labels the 10Y minus 3M fallback. Without matching maturities the slope is unavailable.
 
 ## Per-stock Monte Carlo in Research
 

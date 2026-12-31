@@ -75,3 +75,17 @@ spy-5m.json
 *.pkl
 /backtests/
 /articles/
+
+# Local research imports, provider exports and credential stores
+user_workdir/
+*.ofx
+*.qfx
+*.qif
+*.xls
+*.p12
+*.pfx
+*.keychain
+.netrc
+.git-credentials
+*FlexQuery*.xml
+*FlexStatement*.xml

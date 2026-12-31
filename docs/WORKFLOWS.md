@@ -1,4 +1,6 @@
-# Worked examples for CWF v3.0
+# CWF worked examples
+
+For the **v3.1 station**, start with [a breakout, a paper test and a Monte Carlo comparison](STATION-V31.md). The ten examples below use **Workspace** in v3.1 and the classic interface in the [stable v3.0.1 release](../README.md#run-the-linux-executable).
 
 Start with the outcome you want. All screenshots and example prices on this page are fictional. CWF does not submit orders.
 
@@ -92,7 +94,7 @@ Check the preview, enter a **Tab name** such as `Near yearly highs` and select *
 
 ## Turn a sentence into a Scanner tab
 
-With [local Ollama enabled](../README.md#enable-local-ai), select **US 1000** and **21D** in **Scanner**. Try this request.
+With [local Ollama enabled](WORKSPACE.md#enable-local-ai), select **US 1000** and **21D** in **Scanner**. Try this request.
 
 > Three strongest long candidates by 21 day momentum no more than 3 percent below the high
 
@@ -100,7 +102,7 @@ With [local Ollama enabled](../README.md#enable-local-ai), select **US 1000** an
 2. Open **Edit proposed rules**. Set **Long**, **Top 3**, **Momentum %** descending and one filter for **Below 20D closing high % ≤ 3**. Remove any extra conditions. Check the refreshed match count and closing date.
 3. Enter `Recent breakouts` in **Tab name** and choose **Freeze as tab**. Open it again after updating the Universe. The tab reruns those rules on local data, including the base eligibility checks and sector cap.
 
-The model proposes a rule once. Rust evaluates it. The match count can exceed three because the limit and sector cap apply after filtering. The [ranking guide](../README.md#where-the-rankings-come-from) and [Scanner code](../src/scanner/saved.rs) explain the two steps.
+The model proposes a rule once. Rust evaluates it. The match count can exceed three because the limit and sector cap apply after filtering. The [ranking guide](WORKSPACE.md#where-the-rankings-come-from) and [Scanner code](../src/scanner/saved.rs) explain the two steps.
 
 ## Review a setup and place an alert
 
@@ -112,7 +114,7 @@ Select a row in **Scanner** and use the arrow keys to browse other names. Verify
 4. Choose **Track** and click at a price on the chart. Drag the tag to change the level or select **×** to delete it. With a last close of 100, a level at 103 triggers on a later imported daily close at or above 103. An intraday high of 104 followed by a close of 102 does not trigger it.
 5. Choose **Details** and ask **What would invalidate this trend over the next five sessions?** Check the data and the stated level. If available, use **Freeze as View** to keep a dated answer alongside a chart. The saved note stays fixed as chart data changes.
 
-Alerts are local and one-shot. CWF has no live tick feed or broker connection. Update the prices to check later closes.
+Workspace alerts are local and one-shot. Update saved prices to check later closes. The [v3.1 IBKR stream](TRADING-STATION.md) is separate and leaves the archive and these close-based alerts unchanged.
 
 ## Build a linked weekly chart
 

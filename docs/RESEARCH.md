@@ -1,4 +1,6 @@
-# Research in Chat with Fundamentals
+# CWF research tools
+
+For a single stock in v3.1, open [Station → Research](STATION-V31.md#interpret-the-research-panel) to see quarterly results, news and 5, 21 or 63-session simulations together. This guide covers the additional research tools available under **Workspace**.
 
 The examples use fictional data. A screen describes the records that satisfy a rule. It cannot tell you whether the next trade will be profitable.
 
@@ -36,7 +38,7 @@ The [Rust implementation](../src/pairs/engle_granger.rs) was compared with [stat
 
 ## Replay a frozen rule
 
-1. Configure a [local historical archive](../README.md#optional-existing-archives). It must include trading sessions, monthly membership, prices, sectors, dividends and splits. The regular Universe download contains the current selection. It does not build historical membership.
+1. Configure a [local historical archive](WORKSPACE.md#optional-existing-archives). It must include trading sessions, monthly membership, prices, sectors, dividends and splits. The regular Universe download contains the current selection. It does not build historical membership.
 2. Open **Scanner**, select US 1000 or FR 600 and freeze a supported rule. For example, try **3 longs within 3% of the 20D high, highest volume ratio first**. Open the saved tab and choose **Backtest**.
 3. Select 2, 3 or 5 sessions and 0 to 100 basis points **per side**. Choose **Run locally**. Check the dates, archive membership range, aligned count and positions. Expand the decisions and fill ledger to audit the run. The screenshot uses a small fictional archive.
 

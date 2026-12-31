@@ -15,14 +15,28 @@ ROOT = Path(__file__).resolve().parents[1]
 DISALLOWED = re.compile(
     r"(?i)(?:^|/)(?:\.env(?:\..*)?|markets\.json|research\.json|phone\.json|"
     r"[^/]*\.(?:db(?:-.*)?|sqlite3?(?:-.*)?|key|pem|token|enc|parquet|arrow|"
-    r"jsonl|ndjson|json\.gz|csv|tsv|xlsx?|log(?:\.\d+)?|pkl|zip|gz|bz2|7z|xz))$"
+    r"jsonl|ndjson|json\.gz|csv|tsv|xlsx?|log(?:\.\d+)?|pkl|zip|gz|bz2|7z|xz|"
+    r"ofx|qfx|qif|p12|pfx|keychain)|\.netrc|\.git-credentials|user_workdir/.*)$"
 )
 CREDENTIAL = re.compile(
     rb"""(?ix)(?:api[_-]?token|eodhd[_-]?(?:api[_-]?)?key|app_api_key)"""
-    rb"""[\s"']{0,6}[:=][\s"']{0,6}(?!your|replace|example|redacted|insert|test|dummy|fake)"""
+    rb"""[\s"']{0,6}[:=][\s"']{0,6}(?!your|replace|example|redacted|insert|test|dummy|fake|settings\.)"""
     rb"""[a-z0-9._-]{14,}"""
 )
-SESSION = re.compile(rb"127\.0\.0\.1:\d+/(?:station)?#(?:session=)?[a-zA-Z0-9._-]{24,}")
+SESSION = re.compile(
+    rb"(?i)(?:127\.0\.0\.1|localhost|\[::1\]):\d+/(?:station/?)?#(?:session=)?[a-z0-9._-]{24,}"
+)
+PROVIDER = re.compile(
+    rb"""(?ix)\bsk-or-[a-z0-9_-]{18,}|\b(?:api_token|eodhd[_-]?(?:api[_-]?)?(?:key|token)|"""
+    rb"""openrouter[_-]?(?:api[_-]?)?key|x-api-key|authorization)\b"""
+    rb"""["'\s]{0,5}[:=]["'\s]{0,6}(?:Bearer[ ]+)?"""
+    rb"""(?!example|placeholder|replace|redacted|dummy|your|test-|fixture-)[a-z0-9_-]{8,}"""
+    rb"""(?=$|[\s&"'#,;}])"""
+)
+BROKER = re.compile(
+    rb"""(?i)<(?:FlexQueryResponse|FlexStatements?|OFX)\b|"""
+    rb"""["']?\baccount(?:id|_id|number|_number)["']?\s*[:=]\s*["']?(?:DU|U|F|DF|I)\d{6,10}\b"""
+)
 ACCOUNT = re.compile(
     rb'"(?:Highlights|SplitsDividends|SharesStats|Valuation|Technicals|Financials|AnalystRatings)"\s*:\s*{'
 )
@@ -40,13 +54,33 @@ JSON_ALLOW = {
 }
 
 
+def screenshot_issue(data):
+    """Inspect PNG chunks without decompressing or logging any screenshot content."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "unexpected screenshot format"
+    pos = 8
+    while pos + 12 <= len(data):
+        size = int.from_bytes(data[pos : pos + 4], "big")
+        kind = data[pos + 4 : pos + 8]
+        pos += size + 12
+        if kind in (b"tEXt", b"zTXt", b"iTXt", b"eXIf"):
+            return "screenshot has unreviewed text or EXIF metadata"
+        if kind == b"IEND" and not size and pos == len(data):
+            return None
+    return "incomplete PNG or trailing data"
+
+
 def finding(name, data):
     if DISALLOWED.search(name) or name.endswith(".json") and name not in JSON_ALLOW:
         return "private file type or unreviewed dataset"
     if data.startswith((b"SQLite format 3\0", b"PAR1", b"PK\x03\x04", b"\x1f\x8b")):
         return "database or archive header"
-    if CREDENTIAL.search(data) or SESSION.search(data):
+    if CREDENTIAL.search(data) or SESSION.search(data) or PROVIDER.search(data):
         return "possible credential or session URL"
+    if BROKER.search(data):
+        return "possible broker account or statement"
+    if name.startswith("docs/") and name.lower().endswith(".png"):
+        return screenshot_issue(data)
     if len(ACCOUNT.findall(data)) >= 3 or len(BAR.findall(data)) >= 3:
         return "possible provider account or price export"
     if len(NEWS.findall(data)) >= 8 and b'"sentiment"' in data:

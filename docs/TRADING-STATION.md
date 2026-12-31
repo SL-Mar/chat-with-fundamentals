@@ -1,8 +1,18 @@
-# CWF v3.1 trading station source build
+# Interactive Brokers with CWF v3.1
 
-See the [shared price archive and station analytics](STATION-V31.md) for the development commands, assumptions and validation limits.
+[Build the experimental source](../README.md#build-from-source) and use **Station → IB Live**. The stable v3.0.1 download supports the classic workspace. For charts, Scanner and Paper lab see the [station guide](STATION-V31.md).
 
-The experimental v3.1 source build includes the desktop station and offline research tools. The published v3.0.1 download opens the classic workspace.
+![Simulated IB feed in CWF with LUMEN live, ATLAS delayed, five levels of depth and a time and sales tape](station/ibkr.png)
+
+*Fictional session. The source selector, price status and TWS connection are separate. A port number confirms which socket was selected. Check each symbol’s data status before reading its price.*
+
+## Three checks after connecting
+
+1. **Connection** shows the local socket. A port alone cannot distinguish a paper session from a live account.
+2. **Quote** shows the selected symbol’s status and UTC receipt time. In the example ATLAS is delayed and has no current displayed price. LUMEN has bid and ask data.
+3. **Streams** have separate permissions. Time and sales supplies stock prints for 1, 5 and 15-minute bars. Enable market depth separately. Spot FX has bid and ask quotes only.
+
+## Data sources
 
 | Task | Input | Lifetime |
 | --- | --- | --- |

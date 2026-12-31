@@ -1,5 +1,15 @@
 # Universes
 
+## Which update do I need?
+
+| Task | Use this control |
+| --- | --- |
+| First import, membership changes, accounts or headlines | **Workspace → Universes** in v3.1, or **Universes** in v3.0.1 |
+| Review missing daily and hourly prices for existing US and France members | **Station → Update universe** in v3.1. Choose US, France or both. Review the target sessions, gaps and credit estimate. |
+| Read quotes from a broker | [IB Live](TRADING-STATION.md) in v3.1. A broker quote never fills a historical gap. |
+
+The [shared price updater](STATION-V31.md#a-single-archive-for-cwf-and-quantcoder) requires complete list membership and a configured EODHD key for purchases. The estimate alone requests no prices. The steps below describe the wider **Workspace** importer.
+
 A Universe is a named set of securities and a requested history window. The desktop stores the data locally. Chat quotes and the news feed in Market briefing are independent of these downloads.
 
 ## Your first update
