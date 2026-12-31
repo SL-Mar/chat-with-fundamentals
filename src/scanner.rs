@@ -89,11 +89,20 @@ fn pool(report: &Value, plan: &Value) -> Check<Vec<Value>> {
             continue;
         }
         if !rules.iter().all(|(field, op, value)| {
-            metric(r, field).is_some_and(|x| match *op {
-                "gt" => x > *value,
-                "lt" => x < *value,
-                "gte" => x >= *value,
-                _ => x <= *value,
+            metric(r, field).is_some_and(|x| {
+                // 100 * (1 - 97 / 100) can exceed 3 by a few ulps.
+                // Compare exact ties consistently for both strict and inclusive rules.
+                let x = if *field == "belowHighPct" && (x - value).abs() <= 100. * f64::EPSILON {
+                    *value
+                } else {
+                    x
+                };
+                match *op {
+                    "gt" => x > *value,
+                    "lt" => x < *value,
+                    "gte" => x >= *value,
+                    _ => x <= *value,
+                }
             })
         }) {
             continue;
@@ -163,10 +172,8 @@ const PLAN: &str = "Translate a stock scanner request into filters. Return JSON.
 // Common direction words have exact meanings. Do not silently use a
 // one-day percentage when a reader explicitly asks about five sessions.
 fn clarify(plan: &mut Value, question: &str) -> Check<()> {
-    let q = question
-        .to_lowercase()
-        .replace(['-', '‑', '–'], " ")
-        .replace("five ", "5 ");
+    let lower = question.to_lowercase();
+    let q = lower.replace(['-', '‑', '–'], " ").replace("five ", "5 ");
     let matches = |terms: &[&str]| terms.iter().any(|s| q.contains(s));
     if matches(&[
         "earnings",
@@ -195,29 +202,7 @@ fn clarify(plan: &mut Value, question: &str) -> Check<()> {
         filters.push(json!({"field":"weekPct","op":op,"value":0}));
     }
     // A cap on distance to a high is not a negative momentum floor.
-    if matches(&[
-        "below the high",
-        "below the 20",
-        "off the high",
-        "off their high",
-        "from the high",
-    ]) && matches(&["no more than", "at most", "within"])
-        && let Some(n) = q
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .windows(3)
-            .find_map(|s| {
-                if s[1] == "percent" || s[1] == "%" {
-                    s[0].parse::<f64>().ok()
-                } else if s[1] == "below" || s[1] == "off" || s[1] == "from" {
-                    s[0].strip_suffix('%')?.parse().ok()
-                } else {
-                    None
-                }
-            })
-            .filter(|v| v.is_finite() && *v >= 0.)
-        && q.matches("percent").count() + q.matches('%').count() == 1
-    {
+    if let Some(n) = closing_high_cap(&lower)? {
         let filters = plan["filters"].as_array_mut().ok_or(BAD)?;
         filters.retain(|f| {
             f["field"] != "belowHighPct"
@@ -231,6 +216,58 @@ fn clarify(plan: &mut Value, question: &str) -> Check<()> {
     }
     Ok(())
 }
+
+// Only rewrite a limit attached to a closing high. A second percentage or a
+// separate clause may refer to a different metric.
+fn closing_high_cap(q: &str) -> Check<Option<f64>> {
+    let text = q.replace('%', " percent ");
+    let Some((before, after)) = text.split_once(" percent ") else {
+        return Ok(None);
+    };
+    if text.matches("percent").count() != 1 {
+        return Ok(None);
+    }
+    let mut prefix = before.split_whitespace().rev();
+    let Some(value) = prefix.next() else {
+        return Ok(None);
+    };
+    if !matches!(
+        (prefix.next(), prefix.next(), prefix.next()),
+        (Some("within"), _, _)
+            | (Some("most"), Some("at"), _)
+            | (Some("than"), Some("more"), Some("no"))
+    ) {
+        return Ok(None);
+    }
+    // Normalize "20-day" here so that a minus sign on the threshold survives.
+    let after = after.replace(['-', '‑', '–'], " ");
+    let mut suffix = after.split_whitespace().peekable();
+    if !matches!(suffix.next(), Some("of" | "below" | "off" | "from")) {
+        return Ok(None);
+    }
+    suffix.next_if(|s| matches!(*s, "the" | "their" | "its"));
+    if suffix.next_if_eq(&"20").is_some() {
+        suffix.next_if(|s| matches!(*s, "day" | "session"));
+    } else {
+        suffix.next_if_eq(&"20d");
+    }
+    suffix.next_if_eq(&"closing");
+    let field = suffix
+        .next()
+        .unwrap_or("")
+        .trim_end_matches([',', '.', '?', '!']);
+    if !matches!(field, "high" | "highs") {
+        return Ok(None);
+    }
+    let value = if value == "five" { "5" } else { value };
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|v| (0.0..=100.0).contains(v))
+        .map(Some)
+        .ok_or(BAD)
+}
+
 pub(crate) async fn select(
     c: &Client,
     req: Request,
@@ -443,6 +480,53 @@ mod tests {
         assert_eq!(
             v["filters"],
             json!([{"field":"belowHighPct","op":"lte","value":3.0}])
+        );
+    }
+    #[test]
+    fn within_the_closing_high_is_inclusive_even_after_a_strict_model_proposal() {
+        let mut plan = json!({"side":"long","sort":"volumeRatio","descending":true,
+            "filters":[{"field":"belowHighPct","op":"lt","value":3}]});
+        clarify(
+            &mut plan,
+            "Find 3 longs within 3% of the 20-day closing high, highest volume ratio first.",
+        )
+        .unwrap();
+        assert_eq!(
+            plan["filters"],
+            json!([{"field":"belowHighPct","op":"lte","value":3.0}])
+        );
+        let row = json!({"side":"long","sizeLimit":12,"price":97.0,"momentum":0.14,"week":0.01,
+            "day":0.001,"turnover":6e6,"volRatio":1.1,"gapHigh":97.0/100.0-1.0,"gapLow":0.07});
+        let mut rows = json!({"TIE.US":row, "BEYOND.US":row});
+        rows["BEYOND.US"]["gapHigh"] = json!(96.999999 / 100.0 - 1.0);
+        let report = json!({"audit":{"rules":crate::screen::Rules::default(),"rows":rows}});
+        let result = pool(&report, &plan).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0]["symbol"], "TIE.US");
+        plan["filters"][0]["op"] = json!("lt");
+        assert!(pool(&report, &plan).unwrap().is_empty());
+    }
+    #[test]
+    fn high_cap_preserves_other_distances_and_strict_thresholds() {
+        for q in [
+            "within 3% of the 20 day low",
+            "within 3% of the 52 week high",
+            "less than 3% below the high",
+            "within 2% of their high and 4% weekly return",
+        ] {
+            assert_eq!(closing_high_cap(q).unwrap(), None);
+        }
+        assert_eq!(
+            closing_high_cap("at most 2.5% off their 20 session closing high").unwrap(),
+            Some(2.5)
+        );
+        assert!(closing_high_cap("within 120% of the high").is_err());
+        assert!(
+            clarify(
+                &mut json!({"filters":[]}),
+                "Within -3% of the 20-day closing high"
+            )
+            .is_err()
         );
     }
     #[test]
