@@ -5,7 +5,7 @@ This is an experimental desktop backend and an offline research toolkit. The pro
 | Task | Input | Lifetime |
 | --- | --- | --- |
 | Daily and hourly research, fundamentals and scanners | Existing EODHD refresh and cache, with the usual cost preview | Existing CWF storage |
-| Current stock quotes | TWS or IB Gateway streaming market data | Desktop process memory |
+| Current stock and spot currency quotes | TWS or IB Gateway streaming market data | Desktop process memory |
 | Optional time and sales, one-minute bars and five levels of SMART depth | Selected stock only, subject to permissions | Current selection and connection |
 | Historical membership, walk-forward tests and benchmark comparisons | Saved local data or fictional fixtures | Explicit offline report files |
 
@@ -33,6 +33,19 @@ After signing in, use the actual API socket port shown in TWS and a symbol cover
 python3 -I -B desk/tests/ibkr_feed.py target/release/chat-with-fundamentals --live-port 7497 --symbol AAPL.US
 ```
 
+To verify a moving feed independently of stock exchange hours, check a spot currency pair during its trading session. The optional `--require-change` flag requires two distinct live values of the same price field within the observation window. The diagnostic only prints the names of fields that changed. It never falls back to delayed or frozen prices.
+
+```sh
+python3 -I -B desk/tests/ibkr_feed.py target/release/chat-with-fundamentals --live-port 7497 --symbol EURUSD.FOREX --require-change
+```
+
+| Result | Interpretation |
+| --- | --- |
+| Connected, awaiting price | TWS reported the live data type. Wait for a fresh bid, ask or last trade during the instrument’s session. |
+| Live, changed field | A second value for that field was observed. This confirms movement for this contract alone. |
+| IBKR 10089 | [IBKR reports missing API coverage](https://www.interactivebrokers.com/docs/tws-api/doc/error/codes) for the requested data. Verify the Market Data API Acknowledgement and the listing’s off-platform subscription in Client Portal. An exchange opening does not grant API permissions. |
+| Delayed, frozen or stale | CWF withholds the affected prices. Check the market session, subscription and connection before retrying. |
+
 ## Desktop integration contract
 
 Use the existing same-origin, session-protected JSON POST to `/api/terminal`. Send a nonzero, unused client ID between 1 and 32767. All connections use IPv4 loopback. A sample paper request follows.
@@ -53,6 +66,7 @@ Use the existing same-origin, session-protected JSON POST to `/api/terminal`. Se
 
 - Send `{"action":"status"}` while viewing. Read `phase`, `server`, `error`, `quotes`, `tape` and `book` separately. A connected socket alone says nothing about price freshness.
 - Use `watch` with a complete replacement watch object to change the active list. Choose 1 to 16 distinct symbols and select one of them. The adapter maps US stocks to SMART in USD and Paris stocks to SMART with [SBF](https://www.interactivebrokers.com/support/faq/content/sbf-41563457) as the primary exchange in EUR. Ambiguous contracts need manual review.
+- CWF currency symbols such as `EURUSD.FOREX` use the IDEALPRO cash contract, with three letters for each distinct currency. Both `trades` and `depth` must be false when selecting spot FX. Stock and FX quotes can share a watchlist. IBKR describes [spot currency eligibility](https://www.interactivebrokers.com/support/faq/content/market-data-package-need-see-74608048) separately from [market data subscription requirements](https://www.interactivebrokers.com/docs/market-data/requirements).
 - End with `{"action":"disconnect"}`. The app closes an unattended stream after 90 seconds. Disconnect before switching ports. After a lost connection, start a new one. There is no automatic login or reconnect.
 
 [Streaming quotes](https://www.interactivebrokers.com/docs/tws-api/doc/md/streaming-data) require an explicit live market data type. [Delayed or frozen](https://www.interactivebrokers.com/docs/tws-api/doc/md/delayed-data) prices are suppressed. Bid, ask and last expire independently after 30 seconds. Receipt time measures local freshness. It cannot certify exchange latency. The last trade timestamp, when available, supplies another age check.
@@ -88,4 +102,4 @@ PYTHONPATH=desk/engines PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q
 node --test desk/tests/engine_check/membership.test.js
 ```
 
-The loopback test uses a fictional TWS socket and the actual desktop executable. It checks the permitted messages, delayed data, depth resets, cancellation, lost connections and desktop guards. A licensed live market session still requires independent verification.
+The default loopback test uses a fictional TWS socket and the actual desktop executable. It checks the permitted messages, FX price changes, delayed data, permission errors, depth resets, cancellation, lost connections and desktop guards. Verify each licensed market independently.

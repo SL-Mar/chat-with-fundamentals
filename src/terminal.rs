@@ -61,7 +61,12 @@ pub(crate) struct Watch {
 }
 
 fn contract(t: &str) -> Check<Contract> {
-    let (base, market) = t.rsplit_once('.').ok_or("Use .US or .PA tickers.")?;
+    if crate::views::is_fx(t) {
+        return Ok(Contract::forex(&t[..3], &t[3..6]).build());
+    }
+    let (base, market) = t
+        .rsplit_once('.')
+        .ok_or("Use .US, .PA or .FOREX tickers.")?;
     if !(1..=12).contains(&base.len())
         || !base.as_bytes()[0].is_ascii_uppercase()
         || !base
@@ -78,7 +83,7 @@ fn contract(t: &str) -> Check<Contract> {
             .primary("SBF")
             .in_currency("EUR")
             .build()),
-        _ => Err("Choose a US or Paris listing."),
+        _ => Err("Choose a US or Paris listing or a currency pair such as EURUSD.FOREX."),
     }
 }
 
@@ -92,6 +97,9 @@ impl Watch {
         }
         for ticker in &self.symbols {
             contract(ticker)?;
+        }
+        if crate::views::is_fx(&self.selected) && (self.trades || self.depth) {
+            return Err("Spot FX supports quotes only. Disable stock trades and SMART depth.");
         }
         Ok(())
     }
@@ -297,7 +305,10 @@ fn notice(code: i32) -> String {
         200 => "Unknown or ambiguous contract. Check the listing in TWS.",
         316 => "Depth halted. Restart depth when available.",
         326 => "Client ID in use. Choose another ID.",
-        354 | 10089 | 10090 | 10167 | 10168 | 10186 => {
+        10089 => {
+            "This feed lacks API access. Check Market Data API Acknowledgement and the listing’s API subscription in Client Portal."
+        }
+        354 | 10090 | 10167 | 10168 | 10186 => {
             "Check API market data permissions and acknowledgement in IBKR."
         }
         10197 => "Competing IBKR session. Check other logins.",
@@ -509,7 +520,7 @@ async fn run(
 mod tests {
     use super::*;
     #[test]
-    fn us_and_paris_stocks_only() {
+    fn us_and_paris_stocks() {
         let us = contract("AAPL.US").unwrap();
         assert_eq!(us.exchange, "SMART");
         assert_eq!(us.currency, "USD");
@@ -519,6 +530,37 @@ mod tests {
         for t in ["", "AAPL", "AAPL\0.US", "A.US.PA", "MC.LSE", "<.PA"] {
             assert!(contract(t).is_err());
         }
+    }
+    #[test]
+    fn spot_fx_uses_idealpro_and_only_requests_quotes() {
+        let pair = contract("EURUSD.FOREX").unwrap();
+        assert_eq!(pair.symbol, "EUR");
+        assert_eq!(pair.exchange, "IDEALPRO");
+        assert_eq!(pair.currency, "USD");
+        for bad in [
+            "EUR/USD",
+            "EUR.FOREX",
+            "EURUSD-X.FOREX",
+            "USDUSD.FOREX",
+            "EUR1SD.FOREX",
+        ] {
+            assert!(contract(bad).is_err());
+        }
+        let mut watch = Watch {
+            symbols: vec!["EURUSD.FOREX".into(), "ABC.US".into()],
+            selected: "EURUSD.FOREX".into(),
+            ..Default::default()
+        };
+        assert!(watch.validate().is_ok());
+        assert!(watch.lines().iter().all(|l| matches!(l, Line::Quote(_))));
+        watch.trades = true;
+        assert!(watch.validate().is_err());
+        watch.trades = false;
+        watch.depth = true;
+        assert!(watch.validate().is_err());
+        watch.selected = "ABC.US".into();
+        assert!(watch.validate().is_ok());
+        assert!(notice(10089).contains("API subscription"));
     }
     #[test]
     fn reject_unsafe_connections_and_actions() {

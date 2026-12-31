@@ -67,7 +67,7 @@ pub struct Program {
     name: String,
     blocks: Vec<Block>,
 }
-fn is_fx(s: &str) -> bool {
+pub(crate) fn is_fx(s: &str) -> bool {
     s.strip_suffix(".FOREX").is_some_and(|p| {
         p.len() == 6 && p.bytes().all(|c| c.is_ascii_uppercase()) && p[..3] != p[3..]
     })

@@ -164,19 +164,32 @@ def report(state, symbol):
     }
 
 
-def live(exe, folder, port, symbol):
+def live(exe, folder, port, symbol, require_change):
     with desktop(exe, folder, port) as post:
         watch = dict(symbols=[symbol], selected=symbol, trades=False, depth=False)
         try:
             post(dict(action="connect", client=23716, port=port, watch=watch))
             deadline = time.monotonic() + 35
             previous = None
+            observed = {}
             while time.monotonic() < deadline:
-                status = report(post(dict(action="status")), symbol)
+                state = post(dict(action="status"))
+                status = report(state, symbol)
+                if require_change:
+                    changed = []
+                    if status["confirmed"]:
+                        for field in status["fields"]:
+                            value = state["quotes"][symbol][field]
+                            if field in observed and value != observed[field]:
+                                changed.append(field)
+                            observed[field] = value
+                    else:
+                        observed.clear()
+                    status["changed"] = changed
                 if previous != status:
                     print(json.dumps(status), flush=True)
                     previous = status
-                if status["confirmed"]:
+                if status["confirmed"] and (not require_change or status["changed"]):
                     return True
                 if (
                     status["phase"] == "offline"
@@ -300,8 +313,10 @@ def verify_diagnostic(exe, server, mode):
         "--live-port",
         str(server.getsockname()[1]),
         "--symbol",
-        "FICT.US",
+        "EURUSD.FOREX" if mode == "fx" else "FICT.US",
     ]
+    if mode == "fx":
+        command.append("--require-change")
     with subprocess.Popen(
         command, stdout=subprocess.PIPE, text=True, env={"PATH": os.defpath}
     ) as child:
@@ -315,17 +330,30 @@ def verify_diagnostic(exe, server, mode):
             send(s, 15, message((1, "PRIVATE_FIXTURE")))
             assert request(s, 59)[1][1] == 1
             _, q = request(s, 1)
-            assert fields(q[2])[2] == b"FICT" and not q.get(4) and not q.get(5)
-            if mode == "live":
+            assert not q.get(4) and not q.get(5)
+            contract = fields(q[2])
+            if mode == "fx":
+                assert contract[2] == b"EUR" and contract[10] == b"USD"
+                assert contract[3] == b"CASH" and contract[8] == b"IDEALPRO"
+            else:
+                assert contract[2] == b"FICT"
+            if mode in ("live", "fx"):
                 send(s, 58, message((1, q[1]), (2, 1)))
                 send(s, 1, message((1, q[1]), (2, 1), (3, 10.02), (4, "100")))
+                if mode == "fx":
+                    time.sleep(0.75)
+                    send(s, 1, message((1, q[1]), (2, 1), (3, 10.03), (4, "100")))
             else:
-                send(s, 4, message((1, q[1]), (3, 354), (4, "PRIVATE_FIXTURE")))
+                send(s, 4, message((1, q[1]), (3, 10089), (4, "PRIVATE_FIXTURE")))
             output, _ = child.communicate(timeout=6)
-            assert child.returncode == (0 if mode == "live" else 1)
-            assert "PRIVATE_FIXTURE" not in output and "10.02" not in output
+            assert child.returncode == (1 if mode == "denied" else 0)
+            assert all(v not in output for v in ("PRIVATE_FIXTURE", "10.02", "10.03"))
             assert "CWF disconnected." in output
-            assert ('"confirmed": true' in output) == (mode == "live")
+            assert ('"confirmed": true' in output) == (mode != "denied")
+            if mode == "fx":
+                assert '"changed": ["bid"]' in output
+            if mode == "denied":
+                assert "10089" in output and "API subscription" in output
 
 
 if __name__ == "__main__":
@@ -336,10 +364,15 @@ if __name__ == "__main__":
         type=int,
         help="Explicitly request one streaming quote from local TWS",
     )
-    parser.add_argument("--symbol", help="Single .US or .PA symbol to check")
+    parser.add_argument("--symbol", help="Single .US, .PA or .FOREX symbol to check")
+    parser.add_argument(
+        "--require-change",
+        action="store_true",
+        help="Require a second live value for the same price field",
+    )
     args = parser.parse_args()
     exe = args.binary.resolve(strict=True)
-    if args.live_port is not None or args.symbol:
+    if args.live_port is not None or args.symbol or args.require_change:
         if (
             not args.symbol
             or args.live_port is None
@@ -355,7 +388,7 @@ if __name__ == "__main__":
             )
         with tempfile.TemporaryDirectory() as home:
             try:
-                ok = live(exe, home, args.live_port, args.symbol)
+                ok = live(exe, home, args.live_port, args.symbol, args.require_change)
             except (OSError, RuntimeError, http.client.HTTPException) as exc:
                 parser.error(str(exc))
         raise SystemExit(0 if ok else 1)
@@ -366,8 +399,8 @@ if __name__ == "__main__":
         for flag in (None, "CWF_NO_QUOTES", "CWF_EXAMPLE"):
             with tempfile.TemporaryDirectory() as home:
                 run(exe, home, server, flag)
-        for mode in ("live", "denied"):
+        for mode in ("live", "denied", "fx"):
             verify_diagnostic(exe, server, mode)
     print(
-        "PASS loopback TWS handshake, request allowlist, no snapshots, live and delayed data, tape, SMART book, reset, permissions, cancel, socket loss, offline guards"
+        "PASS loopback TWS handshake, request allowlist, no snapshots, live and delayed data, FX price changes, tape, SMART book, reset, permissions, cancel, socket loss, offline guards"
     )
